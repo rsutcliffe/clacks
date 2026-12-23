@@ -78,6 +78,8 @@ import UIKit
     private(set) var displays: Displays?
     /// What is open on the Mac, when its helper says.
     private(set) var apps: RunningApps?
+    /// The app whose window is shown on its own, 0 for the whole screen.
+    private(set) var windowApp: UInt32 = 0
 
     /// How long a sleeping Mac is given to answer.
     @ObservationIgnored var wakeSeconds = 45.0
@@ -159,6 +161,7 @@ import UIKit
         sizer = nil; fast = nil; standard = nil; tunnel = nil
         displays = nil
         apps = nil
+        windowApp = 0
         sizes = nil; sizesProblem = nil; sizeAsked = nil; isChangingSize = false
         screen.pixelsPerPoint = nil
         player?.stop(); player = nil; soundBuffer = nil; canSound = false
@@ -310,6 +313,7 @@ import UIKit
     }
 
     func showApp(_ id: UInt32) { fast?.activate(app: id) }
+    func showWindow(app id: UInt32) { fast?.showWindow(app: id) }
 
     // MARK: Sound
 
@@ -425,6 +429,7 @@ import UIKit
         case .wakeInfo(let info): learn(info, fromHelper: true)
         case .displays(let found): displays = found
         case .apps(let found): apps = found
+        case .window(let app): windowApp = app
         case .typingAt(let area): if let area { screen.follow(area) }
         case .quic(let fingerprint):
             var next = computer

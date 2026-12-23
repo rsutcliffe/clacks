@@ -33,6 +33,8 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var screens: [Displays.One] = []
     private var open = RunningApps(current: 0, all: [])
     private var field: CGRect?
+    /// Set while one app's window is shown on its own.
+    private var alone: (app: UInt32, window: CGWindowID, frame: CGRect)?
     private var tuned = (rate: 60, fullColour: false, highRange: false)
 
     struct Options: Sendable { var fitsViewer = false, hidesScreen = false, highRange = false }
@@ -43,7 +45,12 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
 
     private func configuration() -> SCStreamConfiguration {
         let mode = CGDisplayCopyDisplayMode(display)
-        let width = mode?.pixelWidth ?? 1920, height = mode?.pixelHeight ?? 1080
+        var width = mode?.pixelWidth ?? 1920, height = mode?.pixelHeight ?? 1080
+        if let window = lock.withLock({ alone }) {
+            let density = Double(width) / max(CGDisplayBounds(display).width, 1)
+            width = max(Int(window.frame.width * density), 2)
+            height = max(Int(window.frame.height * density), 2)
+        }
         let scale = min(1, Double(FastPicture.longestEdge) / Double(max(width, height)))
         let c = SCStreamConfiguration()
         c.width = Int(Double(width) * scale) / 2 * 2
@@ -60,6 +67,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             c.colorSpaceName = CGColorSpace.itur_2100_PQ
         }
         c.queueDepth = 5
+        if #available(macOS 14.2, *) { c.includeChildWindows = true }      // sheets and menus belong to the window
         c.showsCursor = false                    // the iPad draws the pointer, so it never waits for a frame
         return c
     }
@@ -145,7 +153,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             MainActor.assumeIsolated {
                 self.tick += 1
                 self.readShape()
-                if self.tick.isMultiple(of: 5) { self.readField() }
+                if self.tick.isMultiple(of: 5) { self.readField(); self.followWindow() }
                 if self.tick.isMultiple(of: 10) { self.readPasteboard(); self.readScreens(); self.readApps(); self.followResolution() }
             }
         }
@@ -154,7 +162,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     }
 
     func pointer() -> PointerPosition {
-        let bounds = CGDisplayBounds(display)
+        let bounds = area
         guard let location = CGEvent(source: nil)?.location, bounds.contains(location) else {
             return PointerPosition(visible: false, point: ScreenPoint(x: 0, y: 0))
         }
@@ -172,7 +180,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     @MainActor private func readShape() {
         // Apple marks this as "to be deprecated". It is still the only way to learn another app's pointer.
         let cursor = NSCursor.currentSystem ?? .arrow
-        let bounds = CGDisplayBounds(display)
+        let bounds = area
         let points = cursor.image.size
         // The iPad takes shapes up to 1024 pixels.
         let scale = min(CGFloat(size.0) / max(bounds.width, 1), 1024 / max(points.width, points.height, 1))
@@ -209,11 +217,14 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         let c = configuration()
         guard (c.width, c.height) != size else { return }
         size = (c.width, c.height)
-        let display = display
+        let display = display, window = lock.withLock { alone?.window }
         Task {
-            guard let stream = lock.withLock({ self.stream }) else { return }
-            // The filter holds the display's old measurements, so it is made again.
-            if let shared = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).displays.first(where: { $0.displayID == display }) {
+            guard let stream = lock.withLock({ self.stream }),
+                  let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return }
+            // The filter holds the old measurements, so it is made again.
+            if let window, let one = content.windows.first(where: { $0.windowID == window }) {
+                try? await stream.updateContentFilter(SCContentFilter(desktopIndependentWindow: one))
+            } else if let shared = content.displays.first(where: { $0.displayID == display }) {
                 try? await stream.updateContentFilter(SCContentFilter(display: shared, excludingWindows: []))
             }
             try? await stream.updateConfiguration(c)
@@ -241,6 +252,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         let known = lock.withLock {
             guard screens.contains(where: { $0.id == id }) else { return false }
             shown = id
+            alone = nil
             return true
         }
         guard known else { return }
@@ -255,7 +267,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     /// Only where the box is, never what is in it.
     @MainActor private func readField() {
         let found = Self.focusedField().map { box in
-            let screen = CGDisplayBounds(lock.withLock { shown })
+            let screen = self.area
             return CGRect(x: (box.minX - screen.minX) / screen.width, y: (box.minY - screen.minY) / screen.height, width: box.width / screen.width, height: box.height / screen.height)
         }
         let onIt = found.map { CGRect(x: 0, y: 0, width: 1, height: 1).contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? false
@@ -280,6 +292,50 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
 
     func typingArea() -> CGRect? { lock.withLock { field } }
 
+    // MARK: One window
+
+    /// The part of the Mac being shown: the whole screen, or one window.
+    private var area: CGRect { lock.withLock { alone?.frame } ?? CGDisplayBounds(display) }
+
+    /// Ordinary windows on this Mac's screens, the front one first.
+    private static func windows() -> [(app: pid_t, window: CGWindowID, frame: CGRect)] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        return list.compactMap { w in
+            guard w[kCGWindowLayer] as? Int == 0, (w[kCGWindowAlpha] as? Double ?? 0) > 0,
+                  let app = w[kCGWindowOwnerPID] as? pid_t, let id = w[kCGWindowNumber] as? CGWindowID,
+                  let box = w[kCGWindowBounds] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: box),
+                  frame.width >= 100, frame.height >= 60 else { return nil }
+            return (app, id, frame)
+        }
+    }
+
+    func showWindow(app id: UInt32) {
+        guard id != 0 else { return setAlone(nil) }
+        guard lock.withLock({ open.all.contains { $0.id == id } }),
+              let found = Self.windows().first(where: { $0.app == pid_t(bitPattern: id) }) else { return }
+        activate(app: id)
+        setAlone((id, found.window, found.frame))
+    }
+
+    func windowShown() -> UInt32 { lock.withLock { alone?.app ?? 0 } }
+
+    private func setAlone(_ next: (app: UInt32, window: CGWindowID, frame: CGRect)?) {
+        lock.withLock { alone = next }
+        Task { @MainActor in
+            size = (0, 0)
+            followResolution()
+        }
+    }
+
+    /// Keeps up with the window as it moves or changes size, and goes back to the whole screen once it has gone.
+    @MainActor private func followWindow() {
+        guard let now = lock.withLock({ alone }) else { return }
+        guard let found = Self.windows().first(where: { $0.window == now.window }) else { return setAlone(nil) }
+        guard found.frame != now.frame else { return }
+        lock.withLock { alone?.frame = found.frame }
+        followResolution()
+    }
+
     // MARK: Apps
 
     @MainActor private func readApps() {
@@ -294,6 +350,8 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     /// Opening it again is what brings it forward: asking it to activate is refused to a helper in the background.
     func activate(app id: UInt32) {
         guard lock.withLock({ open.all.contains { $0.id == id } }) else { return }
+        // Choosing another app while one window is shown moves on to that app's window.
+        if let shown = lock.withLock({ alone?.app }), shown != id { showWindow(app: id); return }
         Task { @MainActor in
             guard let url = NSRunningApplication(processIdentifier: pid_t(bitPattern: id))?.bundleURL else { return }
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
@@ -329,6 +387,18 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
 
     // MARK: Input
 
-    func handle(_ event: InputEvent) { input.handle(event, on: CGDisplayBounds(display)) }
+    func handle(_ event: InputEvent) {
+        let bounds = area
+        // A click must never land on a window that covers the one shown, which the iPad cannot see. It brings the
+        // app forward instead, and the next click goes through.
+        if case .button(_, true, _, let at) = event, let shown = lock.withLock({ alone }) {
+            let point = CGPoint(x: bounds.minX + at.unit.x * bounds.width, y: bounds.minY + at.unit.y * bounds.height)
+            if let top = Self.windows().first(where: { $0.frame.contains(point) }), top.app != pid_t(bitPattern: shown.app) {
+                activate(app: shown.app)
+                return
+            }
+        }
+        input.handle(event, on: bounds)
+    }
     func releaseAll() { input.releaseAll() }
 }

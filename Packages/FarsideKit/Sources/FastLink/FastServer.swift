@@ -36,6 +36,10 @@ public protocol SharedScreen: AnyObject, Sendable {
     func runningApps() -> RunningApps?
     /// Brings one of them to the front. One that is not there changes nothing.
     func activate(app: UInt32)
+    /// Shows only that app's window, or the whole screen again for 0.
+    func showWindow(app: UInt32)
+    /// The app whose window is being shown on its own, 0 for none. It can end by itself, when the window closes.
+    func windowShown() -> UInt32
     /// The box being typed in, in the screen shown, 0 to 1 from the top left. Nil for none. Called often, so it must be quick.
     func typingArea() -> CGRect?
     /// The viewer's size in points. A screen that can take its shape does.
@@ -54,6 +58,8 @@ extension SharedScreen {
     public func show(display: UInt32) {}
     public func runningApps() -> RunningApps? { nil }
     public func activate(app: UInt32) {}
+    public func showWindow(app: UInt32) {}
+    public func windowShown() -> UInt32 { 0 }
     public func typingArea() -> CGRect? { nil }
     public func fit(width: Int, height: Int) {}
     public func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool) {}
@@ -275,6 +281,7 @@ final class FastSession: @unchecked Sendable {
     private var sentSizes: ScreenSizes?
     private var sentDisplays: Displays?
     private var sentApps: RunningApps?
+    private var sentWindow: UInt32 = 0
     private var sentArea = Data()
     private let knowsCover: Bool
     private var sentCover = ""
@@ -335,7 +342,7 @@ final class FastSession: @unchecked Sendable {
         every(0.05) { if let shape = $0.screen.pointerShape(fresh: false) { $0.send(.pointerShape, shape.encode()) } }
         every(0.5) { if let text = $0.screen.newClipboardText(), text.utf8.count <= FastLinkInfo.maxClipboard { $0.send(.clipboard, Data(text.utf8)) } }
         every(1) { $0.everySecond() }
-        every(0.3) { $0.sendArea() }
+        every(0.3) { $0.sendArea(); $0.sendWindow() }
         sendCover()                                       // before the sizes, so a remembered one is not applied under a cover
         sendSizes()
         if let shape = screen.pointerShape(fresh: true) { send(.pointerShape, shape.encode()) }
@@ -394,6 +401,9 @@ final class FastSession: @unchecked Sendable {
                 fullColour = flags & 1 != 0
                 screen.tune(framesPerSecond: frameRate, fullColour: fullColour, highRange: flags & 2 != 0)
                 if let lastFrame { captured(lastFrame) }       // a still screen would keep the old picture
+            case .window:
+                var r = ByteReader(payload)
+                screen.showWindow(app: try r.u32())
             case .useApp:
                 var r = ByteReader(payload)
                 screen.activate(app: try r.u32())
@@ -532,6 +542,14 @@ final class FastSession: @unchecked Sendable {
         guard theirs.contains(.displays), let displays = screen.displays(), displays != sentDisplays else { return }
         sentDisplays = displays
         send(.displays, displays.encode())
+    }
+
+    private func sendWindow() {
+        let shown = screen.windowShown()
+        guard theirs.contains(.window), shown != sentWindow else { return }
+        sentWindow = shown
+        var w = ByteWriter(); w.u32(shown)
+        send(.window, w.data)
     }
 
     private func sendApps() {
