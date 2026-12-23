@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreMedia
 import FastLink
 import ScreenCaptureKit
@@ -31,6 +32,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var size = (0, 0)
     private var screens: [Displays.One] = []
     private var open = RunningApps(current: 0, all: [])
+    private var field: CGRect?
     private var tuned = (rate: 60, fullColour: false, highRange: false)
 
     struct Options: Sendable { var fitsViewer = false, hidesScreen = false, highRange = false }
@@ -143,6 +145,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             MainActor.assumeIsolated {
                 self.tick += 1
                 self.readShape()
+                if self.tick.isMultiple(of: 5) { self.readField() }
                 if self.tick.isMultiple(of: 10) { self.readPasteboard(); self.readScreens(); self.readApps(); self.followResolution() }
             }
         }
@@ -246,6 +249,36 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             followResolution()
         }
     }
+
+    // MARK: Typing
+
+    /// Only where the box is, never what is in it.
+    @MainActor private func readField() {
+        let found = Self.focusedField().map { box in
+            let screen = CGDisplayBounds(lock.withLock { shown })
+            return CGRect(x: (box.minX - screen.minX) / screen.width, y: (box.minY - screen.minY) / screen.height, width: box.width / screen.width, height: box.height / screen.height)
+        }
+        let onIt = found.map { CGRect(x: 0, y: 0, width: 1, height: 1).contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? false
+        lock.withLock { field = onIt ? found : nil }
+    }
+
+    @MainActor private static func focusedField() -> CGRect? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.05)                 // a busy app must not hold up the picture
+        func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var out: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &out) == .success ? out : nil
+        }
+        guard let found = value(system, kAXFocusedUIElementAttribute), CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
+        let element = found as! AXUIElement
+        guard let role = value(element, kAXRoleAttribute) as? String, [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role),
+              let at = value(element, kAXPositionAttribute), let size = value(element, kAXSizeAttribute) else { return nil }
+        var origin = CGPoint.zero, extent = CGSize.zero
+        guard AXValueGetValue(at as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &extent), extent.width > 0, extent.height > 0 else { return nil }
+        return CGRect(origin: origin, size: extent)
+    }
+
+    func typingArea() -> CGRect? { lock.withLock { field } }
 
     // MARK: Apps
 

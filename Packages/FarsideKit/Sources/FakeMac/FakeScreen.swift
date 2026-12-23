@@ -68,6 +68,8 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     public var onFit: (@Sendable (Int, Int) -> Void)?
     public var otherAddresses: [String] = []
     public var apps: RunningApps?
+    public var field: CGRect?
+    public func typingArea() -> CGRect? { field }
     public func runningApps() -> RunningApps? { apps }
     public func activate(app: UInt32) { if apps?.all.contains(where: { $0.id == app }) == true { apps?.current = app } }
     /// Screens to choose between, none unless a test gives some.

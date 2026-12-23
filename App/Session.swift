@@ -425,6 +425,7 @@ import UIKit
         case .wakeInfo(let info): learn(info, fromHelper: true)
         case .displays(let found): displays = found
         case .apps(let found): apps = found
+        case .typingAt(let area): if let area { screen.follow(area) }
         case .quic(let fingerprint):
             var next = computer
             next.quicPin = fingerprint

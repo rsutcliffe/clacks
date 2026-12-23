@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @AppStorage("needsUnlock") private var needsUnlock = false
     @AppStorage("scrollSpeed") private var scrollSpeed = 1.0
+    @AppStorage("followTyping") private var followTyping = false
     @State private var key: String?
     @State private var toast: Toast?
     @Environment(\.dismiss) private var dismiss
@@ -25,6 +26,9 @@ struct SettingsView: View {
                 } header: { Text("This device's SSH key") } footer: {
                     Text("Only needed if a Mac does not accept passwords for Remote Login. Add this line to the file .ssh/authorized_keys in your home folder on the Mac.")
                 }
+                Section {
+                    Toggle("Zoom to what you type in", isOn: $followTyping)
+                } header: { Text("Typing") } footer: { Text("Comes closer to a text box on the Mac when you click in it. Needs the Farside Helper.") }
                 Section("Clipboard") {
                     Text("Command-V brings text you copied on this device to the Mac. To stop being asked each time, choose Allow under Paste from Other Apps in the Settings app.")
                     Link("Open Farside in Settings", destination: URL(string: UIApplication.openSettingsURLString)!)

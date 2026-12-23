@@ -21,6 +21,8 @@ public enum FastEvent: Sendable {
     case addresses([String])
     case displays(Displays)
     case apps(RunningApps)
+    /// The box being typed in on the Mac, or none.
+    case typingAt(CGRect?)
     /// The fingerprint to come back with over QUIC.
     case quic(Data)
 }
@@ -177,7 +179,9 @@ public final class FastClient: @unchecked Sendable {
             case .ready:
                 guard connection.isProperlyEncrypted else { finish(.failure(LinkError.refused("The connection was not encrypted as expected."))); return }
                 send(.hello, greeting)
-            case .failed, .waiting: finish(.failure(unreachable))
+            // Only before the Mac has spoken. After that the reading ends by itself, and first hands over what
+            // had arrived, which may be the Mac's goodbye.
+            case .failed, .waiting: if ready != nil { finish(.failure(unreachable)) }
             default: break
             }
         }
@@ -278,6 +282,7 @@ public final class FastClient: @unchecked Sendable {
             case .quic:
                 guard payload.count == 32 else { throw LinkError.unexpected }
                 onEvent(.quic(Data(payload)))
+            case .focus: onEvent(.typingAt(try FieldArea.decode(payload)))
             case .apps: onEvent(.apps(try RunningApps.decode(payload)))
             case .displays: onEvent(.displays(try Displays.decode(payload)))
             case .addresses: onEvent(.addresses(try Reach.decode(payload)))

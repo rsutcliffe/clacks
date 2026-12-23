@@ -201,6 +201,18 @@ import UIKit
         #expect(Discovery.status(of: Computer(name: "Away", host: "away.local"), in: []) == nil)
     }
 
+    @Test func theViewComesCloserToABoxBeingTypedIn() {
+        var view = Viewport()
+        view.content = CGSize(width: 2000, height: 1000)
+        view.bounds = CGSize(width: 1000, height: 500)
+        view.follow(CGRect(x: 0.6, y: 0.4, width: 0.3, height: 0.05))
+        #expect(view.zoom == 3)
+        let centre = view.point(for: CGPoint(x: 0.75, y: 0.425))
+        #expect(abs(centre.x - 500) < 1 && abs(centre.y - 250) < 1)
+        view.follow(CGRect(x: 0, y: 0, width: 1, height: 0.5))      // as wide as the screen: stays whole
+        #expect(view.zoom == 1)
+    }
+
     @Test func theMacsOtherScreenCanBeShown() async throws {
         let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make()
         let helper = FastServer(port: Session.helperPort, serviceName: nil) {

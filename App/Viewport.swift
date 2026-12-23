@@ -56,6 +56,16 @@ struct Viewport: Equatable {
 
     mutating func showAll() { zoom = 1; clamp() }
 
+    /// Comes closer to a box being typed in, `area` in 0...1, until it nearly fills the width, and never more than
+    /// three times. A box too wide to fit is shown from its left, where the typing starts.
+    mutating func follow(_ area: CGRect) {
+        guard isUsable, area.width > 0 else { return }
+        zoom = min(max(bounds.width * 0.9 / (area.width * content.width * fit), 1), min(3, longestZoom))
+        let visible = bounds.width / (content.width * scale)                  // how much of the Mac's width is now in view
+        centre = CGPoint(x: area.width > visible ? area.minX + visible * 0.45 : area.midX, y: area.midY)
+        clamp()
+    }
+
     /// Moves just enough to keep `unit` away from the edges of what can be seen.
     mutating func reveal(_ unit: CGPoint, margin: CGFloat = 60) {
         guard isUsable else { return }

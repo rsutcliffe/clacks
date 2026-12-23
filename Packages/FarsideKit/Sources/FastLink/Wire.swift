@@ -45,6 +45,7 @@ enum MessageType: UInt8 {
     case quic                                 // the fingerprint of the helper's certificate, for a second way in
     case proof, channel                       // over QUIC: the paired device's proof, and what a further stream is for
     case apps, useApp                         // the apps open on the Mac, and bringing one to the front
+    case focus                                // where the box being typed in is
 }
 
 struct ByteWriter {
@@ -191,7 +192,8 @@ struct Capabilities: OptionSet, Equatable {
     static let displays = Capabilities(rawValue: 1 << 4)
     static let quic = Capabilities(rawValue: 1 << 5)
     static let apps = Capabilities(rawValue: 1 << 6)
-    static let mine: Capabilities = [.compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps]
+    static let focus = Capabilities(rawValue: 1 << 7)
+    static let mine: Capabilities = [.compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }
