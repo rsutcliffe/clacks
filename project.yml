@@ -33,6 +33,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SUPPORTS_MACCATALYST: YES
     info:
       path: App/Info.plist
       properties:
@@ -51,7 +52,7 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         CFBundleDocumentTypes:
           - { CFBundleTypeName: File, LSHandlerRank: Alternate, LSItemContentTypes: [public.data] }
-        LSSupportsOpeningDocumentsInPlace: false
+        LSSupportsOpeningDocumentsInPlace: true           # the Mac build allows nothing else; the file is copied at once either way
         CADisableMinimumFrameDurationOnPhone: true
         NSLocalNetworkUsageDescription: Farside finds your Macs on this network and connects to them.
         NSBonjourServices: [_rfb._tcp, _farside._tcp]
@@ -71,6 +72,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.widgets
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
+        SUPPORTS_MACCATALYST: YES
     info:
       path: Widgets/Info.plist
       properties:
@@ -86,7 +88,7 @@ targets:
       - target: Farside
       - { package: FarsideKit, product: FakeMac }
     settings:
-      base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.tests }
+      base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.tests, SUPPORTS_MACCATALYST: YES }
   Farside Helper:
     type: application
     platform: macOS

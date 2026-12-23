@@ -34,6 +34,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Game controllers.** A controller paired with the iPad can play as the Mac's keyboard and mouse: left stick W A S D, right stick mouse, triggers click (Apps menu).
 - **SSH keys and jump hosts.** This device's SSH key is made in its security chip and never leaves it, and a Mac can be reached through a jump host.
 - **Shortcuts and a widget.** "Connect to Mac" and "Wake Mac" for Shortcuts and Siri, and a Home Screen widget with your Macs.
+- **On a Mac too.** The same app builds for the Mac (`-destination 'platform=macOS,variant=Mac Catalyst'`), to view one Mac from another.
 - **Microphone.** Apps on the Mac can hear you. Click Install next to Farside Microphone in the helper (it asks for an administrator's password), tap Mic on the iPad, and choose Farside Microphone as the Mac's microphone. It is Farside's own driver: nothing else to download.
 - **Files.** With the helper, drag a file onto the Mac's screen, or share it to Farside from another app, and it lands in Downloads on the Mac.
 - **Clipboard.** With the helper, pictures, links and styled text cross as well as plain text, up to 8 MB. What password managers copy stays on the Mac.

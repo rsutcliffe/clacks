@@ -1,4 +1,5 @@
 import AVFAudio
+import CoreAudio
 import FastLink
 
 /// Plays the Mac's sound, alongside whatever else the device is playing, and even in silent mode.
