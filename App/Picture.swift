@@ -1,9 +1,12 @@
+import CoreVideo
 import Metal
 import QuartzCore
 import RFB
 import UIKit
+import VideoToolbox
 
-/// The Screen Sharing picture, drawn with Metal. Only changed areas are copied, and only when something changed.
+/// The Mac's picture, drawn with Metal, whether it arrives by Screen Sharing or as the helper's video.
+/// Screen Sharing copies only changed areas. Nothing is drawn unless something changed.
 final class PictureView: UIView {
     /// Filled by the decoder, emptied by the display link.
     final class Source: @unchecked Sendable {
@@ -11,9 +14,22 @@ final class PictureView: UIView {
         private var buffer: Framebuffer?
         private var changed: [PixelRect] = []
         private var signalled = false
+        private var video: CVPixelBuffer?
         var wake: (@Sendable () -> Void)?
 
-        func set(_ next: Framebuffer) { lock.withLock { buffer = next; changed = [] } }
+        func set(_ next: Framebuffer) { lock.withLock { buffer = next; changed = []; video = nil } }
+
+        /// The newest video frame replaces any not yet drawn.
+        func show(_ frame: CVPixelBuffer) {
+            let wake = lock.withLock {
+                video = frame
+                buffer = nil
+                defer { signalled = true }
+                return signalled ? nil : self.wake
+            }
+            wake?()
+        }
+        var videoFrame: CVPixelBuffer? { lock.withLock { video } }
 
         func update(_ rects: [PixelRect]) {
             let wake = lock.withLock {
@@ -25,7 +41,7 @@ final class PictureView: UIView {
             wake?()
         }
 
-        func take() -> (Framebuffer?, [PixelRect]) { lock.withLock { defer { changed = []; signalled = false }; return (buffer, changed) } }
+        func take() -> (Framebuffer?, [PixelRect], CVPixelBuffer?) { lock.withLock { defer { changed = []; signalled = false }; return (buffer, changed, video) } }
         var framebuffer: Framebuffer? { lock.withLock { buffer } }
     }
 
@@ -35,9 +51,13 @@ final class PictureView: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
     private var metal: CAMetalLayer { layer as! CAMetalLayer }
     private let device: any MTLDevice, queue: any MTLCommandQueue, pipeline: any MTLRenderPipelineState
-    private var texture: (any MTLTexture)?
+    private var copied: (any MTLTexture)?
     private weak var textureOwner: Framebuffer?
     private var link: CADisplayLink?
+    private var videoTextures: CVMetalTextureCache?
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!, displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    /// Video frames put on the screen, for tests.
+    private(set) var videoDraws = 0
 
     // Four samples a pixel keep small text readable when a large Mac screen is shown smaller than life.
     private static let shader = """
@@ -75,7 +95,8 @@ final class PictureView: UIView {
         isUserInteractionEnabled = false
         metal.device = device
         metal.pixelFormat = .bgra8Unorm
-        metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        metal.colorspace = Self.sRGB
+        CVMetalTextureCacheCreate(nil, nil, device, nil, &videoTextures)
         metal.isOpaque = true
         source.wake = { [weak self] in DispatchQueue.main.async { self?.draw() } }
     }
@@ -87,6 +108,8 @@ final class PictureView: UIView {
         link = nil
         guard let window else { return }
         let link = window.screen.displayLink(withTarget: self, selector: #selector(tick))
+        let fastest = Float(window.screen.maximumFramesPerSecond)
+        link?.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: fastest, preferred: fastest)
         link?.add(to: .main, forMode: .common)
         self.link = link
         draw()
@@ -104,29 +127,53 @@ final class PictureView: UIView {
 
     @objc private func tick() {
         link?.isPaused = true                             // until something changes again
-        let (buffer, changed) = source.take()
-        guard bounds.width > 0, let buffer else { return }
+        let (buffer, changed, video) = source.take()
+        guard bounds.width > 0 else { return }
+        if let video { draw(video) } else if let buffer { draw(buffer, changed) }
+    }
+
+    private func draw(_ frame: CVPixelBuffer) {
+        guard let videoTextures else { return }
+        var made: CVMetalTexture?
+        CVMetalTextureCacheCreateTextureFromImage(nil, videoTextures, frame, nil, .bgra8Unorm, CVPixelBufferGetWidth(frame), CVPixelBufferGetHeight(frame), 0, &made)
+        guard let made, let texture = CVMetalTextureGetTexture(made) else { return }
+        // The helper sends the Mac's wider colours, and says so in the video.
+        let primaries = CVBufferCopyAttachment(frame, kCVImageBufferColorPrimariesKey, nil) as? String
+        let space = primaries == kCVImageBufferColorPrimaries_P3_D65 as String ? Self.displayP3 : Self.sRGB
+        if metal.colorspace !== space { metal.colorspace = space }
+        copied = nil                                    // Screen Sharing starts afresh if it takes over
+        textureOwner = nil
+        // The frame's memory must not be reused until it has been drawn.
+        if render(texture, keeping: made) { videoDraws += 1 }
+    }
+
+    private func draw(_ buffer: Framebuffer, _ changed: [PixelRect]) {
+        if metal.colorspace !== Self.sRGB { metal.colorspace = Self.sRGB }
         var areas = changed
         if textureOwner !== buffer {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: buffer.width, height: buffer.height, mipmapped: false)
             d.storageMode = .shared
-            texture = device.makeTexture(descriptor: d)
+            copied = device.makeTexture(descriptor: d)
             textureOwner = buffer
             areas = [PixelRect(x: 0, y: 0, width: buffer.width, height: buffer.height)]
         }
-        guard let texture else { return }
+        guard let texture = copied else { return }
         buffer.withPixels { base in
             // An area can belong to an earlier, larger screen when the connection has just been replaced.
             for r in areas where r.width > 0 && r.height > 0 && r.x + r.width <= buffer.width && r.y + r.height <= buffer.height {
                 texture.replace(region: MTLRegionMake2D(r.x, r.y, r.width, r.height), mipmapLevel: 0, withBytes: base + r.y * buffer.width + r.x, bytesPerRow: buffer.width * 4)
             }
         }
-        guard let drawable = metal.nextDrawable(), let commands = queue.makeCommandBuffer() else { draw(); return }
+        _ = render(texture)
+    }
+
+    private func render(_ texture: any MTLTexture, keeping: CVMetalTexture? = nil) -> Bool {
+        guard let drawable = metal.nextDrawable(), let commands = queue.makeCommandBuffer() else { draw(); return false }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0.055, green: 0.06, blue: 0.075, alpha: 1)
-        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
         let r = viewport.rect
         var corners = SIMD4<Float>(Float(r.minX / bounds.width * 2 - 1), Float(1 - r.minY / bounds.height * 2),
                                    Float(r.width / bounds.width * 2), Float(-r.height / bounds.height * 2))
@@ -136,11 +183,19 @@ final class PictureView: UIView {
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.endEncoding()
         commands.present(drawable)
+        nonisolated(unsafe) let held = keeping
+        commands.addCompletedHandler { _ in _ = held }
         commands.commit()
+        return true
     }
 
     /// A small copy for the computer's card.
     func snapshot() -> UIImage? {
+        if let frame = source.videoFrame {
+            var image: CGImage?
+            VTCreateCGImageFromCVPixelBuffer(frame, options: nil, imageOut: &image)
+            return image.flatMap { UIImage(cgImage: $0).smaller }
+        }
         guard let buffer = source.framebuffer else { return nil }
         let whole: CGImage? = buffer.withPixels { base in
             CGContext(data: base, width: buffer.width, height: buffer.height, bitsPerComponent: 8, bytesPerRow: buffer.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,

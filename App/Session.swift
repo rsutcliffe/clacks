@@ -305,12 +305,12 @@ import UIKit
 
     private func connectFast(_ key: PairedKey) async throws {
         let run = run
-        let video = VideoFeed(screen.video.sampleBufferRenderer)
+        let video = VideoFeed(screen.picture?.source)
         self.video = video
         let sound = SoundBuffer()
         soundBuffer = sound
         let client = FastClient(host: computer.host, port: Self.helperPort, key: key, deviceName: UIDevice.current.name) { [weak self] event in
-            if case .frame(let sample) = event { video.show(sample); return }        // straight to the decoder, never through the main thread
+            if case .frame(let sample) = event { video.decoder.decode(sample); return }        // straight to the decoder, never through the main thread
             if case .sound(let data) = event { sound.add(data); return }
             DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
         }
@@ -402,16 +402,8 @@ import UIKit
         }
     }
 
-    private static let pictureContext = CIContext()
-
     private func keepLastScreen() {
-        let image: UIImage? = if route == .fast {
-            screen.video.sampleBufferRenderer.displayedPixelBuffer().flatMap { buffer in
-                let ci = CIImage(cvPixelBuffer: buffer)
-                return Self.pictureContext.createCGImage(ci, from: ci.extent).flatMap { UIImage(cgImage: $0).smaller }
-            }
-        } else { screen.picture?.snapshot() }
-        if let image { store.setLastScreen(image, computer.id) }
+        if let image = screen.picture?.snapshot() { store.setLastScreen(image, computer.id) }
     }
 
     // MARK: Speed
@@ -656,24 +648,21 @@ import UIKit
     }
 }
 
-/// Hands compressed frames to the display layer as they arrive.
+/// Decodes frames as they arrive and hands each picture to the view, never through the main thread.
 private final class VideoFeed: @unchecked Sendable {
-    private let renderer: AVSampleBufferVideoRenderer
+    private let source: PictureView.Source?
     var onLost: (@Sendable () -> Void)?, onFirst: (@Sendable () -> Void)?
     private let lock = NSLock()
     private var frames = 0
     func take() -> Int { lock.withLock { defer { frames = 0 }; return frames } }
-    init(_ renderer: AVSampleBufferVideoRenderer) { self.renderer = renderer }
+    init(_ source: PictureView.Source?) { self.source = source }
 
-    func show(_ sample: VideoSample) {                   // always on the link's own queue
-        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
-            renderer.flush()
-            if !sample.isKeyframe { onLost?(); return }
-        }
-        renderer.enqueue(sample.buffer)
-        lock.withLock { frames += 1 }
-        onFirst?()
-        onFirst = nil
+    private(set) lazy var decoder = VideoDecoder(onPicture: { [weak self] in self?.show($0) }, onLost: { [weak self] in self?.onLost?() })
+
+    private func show(_ frame: CVPixelBuffer) {
+        source?.show(frame)
+        let first = lock.withLock { frames += 1; defer { onFirst = nil }; return onFirst }
+        first?()
     }
 }
 
