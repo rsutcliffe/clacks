@@ -6,6 +6,7 @@ import RFB
 import SwiftUI
 import Tunnel
 import UIKit
+import UniformTypeIdentifiers
 
 /// One visit to a Mac: connecting, staying connected, and everything the viewer shows about it.
 @MainActor @Observable final class Session {
@@ -65,7 +66,9 @@ import UIKit
     @ObservationIgnored private var acceptsUnencrypted = false
     @ObservationIgnored private var size = CGSize.zero
     @ObservationIgnored private var pasteboardSent = -1
-    @ObservationIgnored private var macClipboard: String?
+    @ObservationIgnored private var macClipboard: Clip?
+    /// The helper takes pictures, links and styled text.
+    @ObservationIgnored private var takesClips = false
     @ObservationIgnored private var run = 0            // events from an earlier connection are ignored
     @ObservationIgnored private var meter: Task<Void, Never>?
     /// Watches for the helper while on Screen Sharing, as at a Mac's login window, where the helper is not yet running.
@@ -161,6 +164,7 @@ import UIKit
         sizer = nil; fast = nil; standard = nil; tunnel = nil
         displays = nil
         apps = nil
+        takesClips = false
         windowApp = 0
         sizes = nil; sizesProblem = nil; sizeAsked = nil; isChangingSize = false
         screen.pixelsPerPoint = nil
@@ -423,7 +427,9 @@ import UIKit
         case .pointer(let p): screen.macMovedPointer(to: p.point.unit, visible: p.visible)
         case .pointerShape(let s):
             screen.macPointer(UIImage(data: s.png)?.cgImage, size: CGSize(width: Int(s.width), height: Int(s.height)), tip: CGPoint(x: Int(s.hotX), y: Int(s.hotY)))
-        case .clipboard(let text): take(text)
+        case .clipboard(let text): take(Clip(text: text))
+        case .clip(let clip): take(clip)
+        case .clipsReady: takesClips = true
         case .sizes(let s): took(s)
         case .covered(let name): covered(name)
         case .soundReady: canSound = true; applySound()
@@ -491,7 +497,7 @@ import UIKit
         case .pointer(let x, let y): screen.macMovedPointer(to: CGPoint(x: Double(x) / max(size.width, 1), y: Double(y) / max(size.height, 1)), visible: true)
         case .cursor(let c):
             screen.macPointer(c.flatMap(Self.image), size: CGSize(width: c?.width ?? 1, height: c?.height ?? 1), tip: CGPoint(x: c?.hotX ?? 0, y: c?.hotY ?? 0))
-        case .clipboard(let text): take(text)
+        case .clipboard(let text): take(Clip(text: text))
         case .updated: hasPicture = true                  // only the first one comes this way
         case .name: break
         }
@@ -673,7 +679,7 @@ import UIKit
         guard key.modifiers.subtracting(.capsLock) == .command, canSync else { return false }
         switch key.hid {
         case KeyPress.v:
-            guard UIPasteboard.general.changeCount != pasteboardSent, UIPasteboard.general.hasStrings else { return false }
+            guard UIPasteboard.general.changeCount != pasteboardSent, hasSomethingToPaste else { return false }
             Task {
                 // Never paste after a failure: the Mac would put in whatever it had before.
                 do { try await sendClipboard(); pasteOnMac() } catch { toast = .failure(error.localizedDescription) }
@@ -697,23 +703,41 @@ import UIKit
         screen.remote?.key(v, down: false, isRepeat: false)
     }
 
+    /// Pictures and links only reach a helper that takes them.
+    private var hasSomethingToPaste: Bool {
+        let board = UIPasteboard.general
+        return board.hasStrings || takesClips && (board.hasImages || board.hasURLs)
+    }
+
+    private func readClip() -> Clip {
+        let board = UIPasteboard.general
+        var clip = Clip(text: board.string)
+        guard takesClips else { return clip }
+        clip.rtf = board.data(forPasteboardType: UTType.rtf.identifier)
+        clip.html = board.data(forPasteboardType: UTType.html.identifier)
+        clip.png = board.data(forPasteboardType: UTType.png.identifier) ?? (board.hasImages ? board.image?.pngData() : nil)
+        if let url = board.url, !url.isFileURL { clip.url = url.absoluteString }
+        return clip
+    }
+
     private func sendClipboard() async throws {
         let count = UIPasteboard.general.changeCount
-        guard let text = UIPasteboard.general.string else {
+        let clip = readClip()
+        guard !clip.isEmpty else {
             pasteboardSent = count                       // so the next Command-V pastes the Mac's own clipboard
             throw ClipboardNotAllowed()
         }
         if route == .fast, let fast {
-            try fast.sendClipboard(text)
+            if clip.isRich, takesClips { try fast.send(clip) } else { try fast.sendClipboard(clip.text ?? "") }
             try await Task.sleep(for: .milliseconds(120))        // the Mac sets its clipboard on its main thread
-        } else if let tunnel { try await tunnel.writeClipboard(text) }
-        macClipboard = text
+        } else if let tunnel, let text = clip.text { try await tunnel.writeClipboard(text) }
+        macClipboard = clip
         pasteboardSent = count
     }
 
     /// The Paste button. Without a secure route there is no clipboard to reach, so the text is typed instead.
     func pasteToMac() {
-        guard UIPasteboard.general.hasStrings else { toast = .failure("There is no text on this device's clipboard."); return }
+        guard hasSomethingToPaste else { toast = .failure("There is nothing on this device's clipboard that can be pasted."); return }
         guard canSync else {
             guard let text = UIPasteboard.general.string else { toast = .failure(ClipboardNotAllowed().localizedDescription); return }
             screen.remote?.type(String(text.prefix(2000)), modifiers: [])
@@ -736,22 +760,28 @@ import UIKit
         do {
             let text = try await tunnel.readClipboard()
             if text.isEmpty { if !quietly { toast = .failure("There is no text on the Mac's clipboard.") }; return }
-            if quietly, text == macClipboard { return }
-            macClipboard = text
-            put(text)
+            if quietly, text == macClipboard?.text { return }
+            macClipboard = Clip(text: text)
+            put(Clip(text: text))
             toast = .success("Copied to this device")
         } catch { toast = .failure(error.localizedDescription) }
     }
 
-    private func take(_ text: String) {
-        guard !text.isEmpty else { return }
-        macClipboard = text
-        put(text)
+    private func take(_ clip: Clip) {
+        guard !clip.isEmpty, clip.text != "" || clip.isRich else { return }
+        macClipboard = clip
+        put(clip)
         toast = .success("Copied to this device")
     }
 
-    private func put(_ text: String) {
-        UIPasteboard.general.string = text
+    private func put(_ clip: Clip) {
+        var item: [String: Any] = [:]
+        if let text = clip.text { item[UTType.utf8PlainText.identifier] = text }
+        if let url = clip.url.flatMap(URL.init(string:)) { item[UTType.url.identifier] = url }
+        if let rtf = clip.rtf { item[UTType.rtf.identifier] = rtf }
+        if let html = clip.html { item[UTType.html.identifier] = html }
+        if let png = clip.png { item[UTType.png.identifier] = png }
+        UIPasteboard.general.items = [item]
         pasteboardSent = UIPasteboard.general.changeCount        // the Mac already has it
     }
 }

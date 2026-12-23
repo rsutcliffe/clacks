@@ -167,14 +167,20 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
 
     public func releaseAll() { desktop.note("released all") }
 
-    public func newClipboardText() -> String? {
+    public func newClip() -> Clip? {
+        if let clip = desktop.takeCopied() { return clip }
         let now = desktop.clipboardText
         guard now != clipboardSeen else { return nil }
         clipboardSeen = now
-        return now
+        return Clip(text: now)
     }
 
-    public func setClipboard(_ text: String) { clipboardSeen = text; desktop.setClipboard(text) }
+    public func setClipboard(_ clip: Clip) {
+        desktop.received(clip)
+        guard let text = clip.text ?? clip.url else { return }
+        clipboardSeen = text
+        desktop.setClipboard(text)
+    }
 
     private static func names(_ m: KeyModifiers) -> String {
         [(KeyModifiers.command, "command"), (.control, "control"), (.option, "option"), (.shift, "shift")].filter { m.contains($0.0) }.map(\.1).joined(separator: "+")

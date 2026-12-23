@@ -9,6 +9,9 @@ public enum FastEvent: Sendable {
     case pointer(PointerPosition)
     case pointerShape(PointerShape)
     case clipboard(String)
+    case clip(Clip)
+    /// The helper takes pictures, links and styled text.
+    case clipsReady
     /// Sent at the start, after every change, and in answer to `use`. An older helper never sends it.
     case sizes(ScreenSizes)
     /// The app now filling the Mac's screen over everything else, or nil when nothing is.
@@ -107,6 +110,12 @@ public final class FastClient: @unchecked Sendable {
             if let move = waitingMove { waitingMove = nil; send(.input, move.encode()) }
             send(.input, event.encode())
         }
+    }
+
+    /// Only after `clipsReady`.
+    public func send(_ clip: Clip) throws {
+        guard clip.size <= Clip.limit else { throw LinkError.refused("That is too big for the clipboard. The limit is 8 MB.") }
+        queue.async { self.send(.clip, clip.encode()) }
     }
 
     public func sendClipboard(_ text: String) throws {
@@ -262,6 +271,7 @@ public final class FastClient: @unchecked Sendable {
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
                 onEvent(.clipboard(String(decoding: payload, as: UTF8.self)))
+            case .clip: onEvent(.clip(try Clip.decode(payload)))
             case .screenSizes: onEvent(.sizes(try ScreenSizes.decode(payload)))
             case .covered: onEvent(.covered(try cleanName(payload).isEmpty ? nil : cleanName(payload)))
             case .soundReady: onEvent(.soundReady)
@@ -272,6 +282,7 @@ public final class FastClient: @unchecked Sendable {
                 var mine = Capabilities.mine
                 if soundDecoder == nil { mine.remove(.compressedSound) }
                 send(.capabilities, mine.encode())
+                if theirs.contains(.clips) { onEvent(.clipsReady) }
                 if theirs.contains(.viewSize), let viewSize {
                     var w = ByteWriter()
                     w.u16(UInt16(clamping: viewSize.width)); w.u16(UInt16(clamping: viewSize.height))
