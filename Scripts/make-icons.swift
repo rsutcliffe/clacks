@@ -1,23 +1,17 @@
 // Draws both app icons. Run from the repository folder:  swift Scripts/make-icons.swift
 import AppKit
 
-func colour(_ hex: Int) -> CGColor { CGColor(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255, alpha: 1) }
+/// A pointer over a planet lit from behind: the far side. The artwork is Art/icon.png, a full square.
+let artwork = NSImage(contentsOfFile: "Art/icon.png")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
 
-/// A lit planet seen past the dark one in front of it: the far side.
+/// The iPad's icon is the whole square. The Mac's is rounded, with room around it.
 func draw(_ size: Int, inset: CGFloat) -> CGImage {
     let c = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                       bitmapInfo: inset > 0 ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue)!
-    let full = CGFloat(size)
-    c.translateBy(x: full * inset, y: full * inset)
-    c.scaleBy(x: full * (1 - 2 * inset) / 1024, y: full * (1 - 2 * inset) / 1024)
-    let square = CGRect(x: 0, y: 0, width: 1024, height: 1024)
-    if inset > 0 { c.addPath(CGPath(roundedRect: square, cornerWidth: 230, cornerHeight: 230, transform: nil)); c.clip() }
-    c.setFillColor(colour(0x14161B)); c.fill(square)
-    c.setFillColor(colour(0xFF6B57)); c.fillEllipse(in: CGRect(x: 252, y: 292, width: 520, height: 520))
-    c.setFillColor(colour(0x14161B)); c.fillEllipse(in: CGRect(x: 152, y: 192, width: 520, height: 520))
-    c.setFillColor(colour(0xF4F1EC))
-    c.addLines(between: [CGPoint(x: 330, y: 560), CGPoint(x: 330, y: 250), CGPoint(x: 408, y: 322), CGPoint(x: 548, y: 342)])
-    c.closePath(); c.fillPath()
+    c.interpolationQuality = .high
+    let square = CGRect(x: 0, y: 0, width: size, height: size).insetBy(dx: CGFloat(size) * inset, dy: CGFloat(size) * inset)
+    if inset > 0 { c.addPath(CGPath(roundedRect: square, cornerWidth: square.width * 0.2246, cornerHeight: square.width * 0.2246, transform: nil)); c.clip() }
+    c.draw(artwork, in: square)
     return c.makeImage()!
 }
 func write(_ image: CGImage, _ path: String) throws { try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: URL(filePath: path)) }
