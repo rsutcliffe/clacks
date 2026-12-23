@@ -14,7 +14,7 @@ import UniformTypeIdentifiers
 @MainActor @Observable final class Session {
     enum Phase: Equatable {
         case connecting(String), live, reconnecting
-        case trust(HostIdentity, changed: Bool)
+        case trust(HostIdentity, changed: Bool, jump: Bool = false)
         case signIn(String?)
         case problem(String), ended
         /// The helper cannot be reached, and Screen Sharing is set up without the tunnel.
@@ -150,9 +150,9 @@ import UniformTypeIdentifiers
     func returnToScreen() { if isAway { isAway = false; start() } }
     @ObservationIgnored private var isAway = false
 
-    func trust(_ identity: HostIdentity) {
+    func trust(_ identity: HostIdentity, jump: Bool = false) {
         var next = computer
-        next.identity = identity
+        if jump { next.jumpIdentity = identity } else { next.identity = identity }
         save(next)
         start()
     }
@@ -221,6 +221,8 @@ import UniformTypeIdentifiers
                 switch error {
                 case TunnelError.newHost(let identity): phase = .trust(identity, changed: false); return
                 case TunnelError.changedHost(let identity): phase = .trust(identity, changed: true); return
+                case TunnelError.newJumpHost(let identity): phase = .trust(identity, changed: false, jump: true); return
+                case TunnelError.changedJumpHost(let identity): phase = .trust(identity, changed: true, jump: true); return
                 case TunnelError.signInRefused(keyTried: false): phase = .signIn(error.localizedDescription); return
                 case let e as RFBError where e.isSignInProblem: phase = .signIn(e.localizedDescription); return
                 case NeedsPassword.password: phase = .signIn(nil); return
@@ -285,7 +287,8 @@ import UniformTypeIdentifiers
     /// numbers is passed over, not reported as the Mac having changed.
     private func reachableTunnel(password: String) async throws -> SSHTunnel {
         var there = computer
-        if computer.identity != nil { there.host = await reachableHost(port: computer.sshPort) }
+        // Behind a jump host the Mac's own addresses are the jump host's business, not ours.
+        if computer.identity != nil, (computer.jumpHost ?? "").isEmpty { there.host = await reachableHost(port: computer.sshPort) }
         do { return try await HelperSetup.tunnel(to: there, password: password) }
         catch TunnelError.changedHost where there.host != computer.host { return try await HelperSetup.tunnel(to: computer, password: password) }
     }

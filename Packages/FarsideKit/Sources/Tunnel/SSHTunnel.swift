@@ -6,14 +6,44 @@ import NIOSSH
 import NIOTransportServices
 import RFB
 
-/// This device's own SSH key. The private half stays in the Keychain. The Mac gets the public line.
+/// This device's own SSH key. The Mac gets the public line.
+/// Where the device has a security chip the private half is made inside it and never leaves it.
 public struct SSHKey: Sendable {
-    let key: Curve25519.Signing.PrivateKey
-    public init() { key = Curve25519.Signing.PrivateKey() }
-    public init(rawRepresentation: Data) throws { key = try Curve25519.Signing.PrivateKey(rawRepresentation: rawRepresentation) }
-    public var rawRepresentation: Data { key.rawRepresentation }
+    let key: NIOSSHPrivateKey
+    /// What to keep in the Keychain. For a key in the chip this is only a handle that no other device can use.
+    public let rawRepresentation: Data
+    public let isInHardware: Bool
+
+    private init(_ key: NIOSSHPrivateKey, _ raw: Data, hardware: Bool) { self.key = key; rawRepresentation = raw; isInHardware = hardware }
+
+    /// An ed25519 key held as ordinary data.
+    public init() { let made = Curve25519.Signing.PrivateKey(); self.init(NIOSSHPrivateKey(ed25519Key: made), made.rawRepresentation, hardware: false) }
+    public init(rawRepresentation: Data) throws {
+        self.init(NIOSSHPrivateKey(ed25519Key: try Curve25519.Signing.PrivateKey(rawRepresentation: rawRepresentation)), rawRepresentation, hardware: false)
+    }
+
+    public static var hardwareIsAvailable: Bool { SecureEnclave.isAvailable }
+    /// A new key in the security chip.
+    public static func inHardware() throws -> SSHKey { held(try SecureEnclave.P256.Signing.PrivateKey()) }
+    public static func inHardware(rawRepresentation: Data) throws -> SSHKey { held(try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: rawRepresentation)) }
+    private static func held(_ key: SecureEnclave.P256.Signing.PrivateKey) -> SSHKey {
+        SSHKey(NIOSSHPrivateKey(secureEnclaveP256Key: key), key.dataRepresentation, hardware: true)
+    }
+    /// The same kind of key held as data, so that tests can use it without a chip.
+    static func ecdsa() -> SSHKey { let made = P256.Signing.PrivateKey(); return SSHKey(NIOSSHPrivateKey(p256Key: made), made.rawRepresentation, hardware: false) }
+
     /// The line for ~/.ssh/authorized_keys on the Mac.
-    public var publicLine: String { String(openSSHPublicKey: NIOSSHPrivateKey(ed25519Key: key).publicKey) + " farside" }
+    public var publicLine: String { String(openSSHPublicKey: key.publicKey) + " farside" }
+}
+
+/// A machine to sign in to first, on the way to the Mac.
+public struct JumpHost: Sendable {
+    public var host: String, port: Int, username: String
+    public var signIn: SSHTunnel.SignIn
+    public var known: HostIdentity?
+    public init(host: String, port: Int, username: String, signIn: SSHTunnel.SignIn, known: HostIdentity?) {
+        self.host = host; self.port = port; self.username = username; self.signIn = signIn; self.known = known
+    }
 }
 
 /// The Mac's SSH identity, kept after the first visit so that a different machine cannot take its place.
@@ -30,6 +60,9 @@ public struct HostIdentity: Codable, Equatable, Sendable {
 public enum TunnelError: Error, Equatable, LocalizedError {
     case newHost(HostIdentity)
     case changedHost(HostIdentity)
+    case newJumpHost(HostIdentity)
+    case changedJumpHost(HostIdentity)
+    case jumpRefused
     case signInRefused(keyTried: Bool)
     case unreachable(String)
     case forwardRefused
@@ -41,6 +74,9 @@ public enum TunnelError: Error, Equatable, LocalizedError {
         switch self {
         case .newHost: "This is the first secure connection to this Mac."
         case .changedHost: "This Mac's identity has changed since the last visit. It may have been reinstalled, or something may be pretending to be it."
+        case .newJumpHost: "This is the first connection through this jump host."
+        case .changedJumpHost: "The jump host's identity has changed since the last visit. It may have been reinstalled, or something may be pretending to be it."
+        case .jumpRefused: "The jump host did not let this device in. Add this device's key to it."
         case .signInRefused(true): "The Mac refused this device's SSH key. Add the key to the Mac, or sign in with a password."
         case .signInRefused(false): "The Mac refused the user name or password for the secure tunnel."
         case .unreachable(let why): "The secure tunnel could not reach the Mac. \(why)"
@@ -55,15 +91,23 @@ public enum TunnelError: Error, Equatable, LocalizedError {
 
 /// An SSH connection that carries Screen Sharing and the clipboard.
 public final class SSHTunnel: @unchecked Sendable {
-    public enum SignIn: Sendable { case password(String), key(SSHKey) }
+    public enum SignIn: Sendable {
+        case password(String)
+        /// Tried in turn until one is accepted.
+        case keys([SSHKey])
+        public static func key(_ key: SSHKey) -> SignIn { .keys([key]) }
+    }
 
     private static let group = NIOTSEventLoopGroup(loopCount: 1, defaultQoS: .userInteractive)
     private let channel: any Channel
-    private init(_ channel: any Channel) { self.channel = channel }
+    /// The connection to the jump host that this one runs inside.
+    private let outer: SSHTunnel?
+    private init(_ channel: any Channel, outer: SSHTunnel? = nil) { self.channel = channel; self.outer = outer }
 
     /// Stops before sending any password when the Mac is new or has changed: `newHost` and `changedHost` carry its
     /// identity, so the app can ask and then connect again with `known` set.
-    public static func connect(host: String, port: Int = 22, username: String, signIn: SignIn, known: HostIdentity?) async throws -> SSHTunnel {
+    public static func connect(host: String, port: Int = 22, username: String, signIn: SignIn, known: HostIdentity?, via jump: JumpHost? = nil) async throws -> SSHTunnel {
+        if let jump { return try await through(jump, host: host, port: port, username: username, signIn: signIn, known: known) }
         let outcome = Outcome()
         let ready = group.next().makePromise(of: Void.self)
         let tcp = NWProtocolTCP.Options()
@@ -90,6 +134,39 @@ public final class SSHTunnel: @unchecked Sendable {
             let reason = (error as? NWError)?.plainReason.replacingOccurrences(of: "Screen Sharing", with: "Remote Login")
             throw TunnelError.unreachable(reason ?? "Check that it is awake and that Remote Login is on.")
         }
+        try await signedIn(channel, ready, outcome)
+        return SSHTunnel(channel)
+    }
+
+    /// A second SSH connection carried inside one to the jump host, so the jump host sees only ciphertext.
+    private static func through(_ jump: JumpHost, host: String, port: Int, username: String, signIn: SignIn, known: HostIdentity?) async throws -> SSHTunnel {
+        let outer: SSHTunnel
+        do {
+            outer = try await connect(host: jump.host, port: jump.port, username: jump.username, signIn: jump.signIn, known: jump.known)
+        } catch TunnelError.newHost(let found) { throw TunnelError.newJumpHost(found) }
+        catch TunnelError.changedHost(let found) { throw TunnelError.changedJumpHost(found) }
+        catch TunnelError.signInRefused { throw TunnelError.jumpRefused }
+        let outcome = Outcome()
+        let ready = outer.channel.eventLoop.makePromise(of: Void.self)
+        do {
+            let channel = try await outer.child(.directTCPIP(.init(targetHost: host, targetPort: port, originatorAddress: try SocketAddress(ipAddress: "127.0.0.1", port: 0)))) { child in
+                child.eventLoop.makeCompletedFuture {
+                    let configuration = SSHClientConfiguration(userAuthDelegate: Offer(username: username, signIn: signIn, outcome: outcome),
+                                                               serverAuthDelegate: IdentityCheck(known: known, outcome: outcome))
+                    let ssh = NIOSSHHandler(role: .client(configuration), allocator: child.allocator, inboundChildChannelInitializer: nil)
+                    try child.pipeline.syncOperations.addHandlers([Unwrapper(), ssh, Watcher(ready: ready, outcome: outcome)])
+                }
+            }
+            try await signedIn(channel, ready, outcome)
+            return SSHTunnel(channel, outer: outer)
+        } catch {
+            ready.fail(error)
+            outer.close()
+            throw error as? TunnelError ?? .unreachable("The jump host could not reach it.")
+        }
+    }
+
+    private static func signedIn(_ channel: any Channel, _ ready: EventLoopPromise<Void>, _ outcome: Outcome) async throws {
         channel.closeFuture.whenComplete { _ in ready.fail(TunnelError.closed) }
         let timeout = channel.eventLoop.scheduleTask(in: .seconds(20)) {
             outcome.fail(.timedOut)
@@ -102,7 +179,6 @@ public final class SSHTunnel: @unchecked Sendable {
             channel.close(promise: nil)
             throw outcome.failure ?? TunnelError.closed
         }
-        return SSHTunnel(channel)
     }
 
     /// A stream to a port on the Mac itself.
@@ -161,7 +237,10 @@ public final class SSHTunnel: @unchecked Sendable {
         _ = try await run("LC_CTYPE=UTF-8 /usr/bin/pbcopy", input: Data(text.utf8))
     }
 
-    public func close() { channel.close(promise: nil) }
+    public func close() {
+        channel.close(promise: nil)
+        outer?.close()
+    }
 
     private func child(_ type: SSHChannelType, _ setUp: @escaping @Sendable (any Channel) -> EventLoopFuture<Void>) async throws -> any Channel {
         let channel = channel
@@ -200,23 +279,44 @@ private final class IdentityCheck: NIOSSHClientServerAuthenticationDelegate {
 
 private final class Offer: NIOSSHClientUserAuthenticationDelegate {
     private let username: String, signIn: SSHTunnel.SignIn, outcome: Outcome
-    private var offered = false                 // used on the connection's event loop only
+    private var offered = 0                     // used on the connection's event loop only
 
     init(username: String, signIn: SSHTunnel.SignIn, outcome: Outcome) { self.username = username; self.signIn = signIn; self.outcome = outcome }
 
     func nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods, nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>) {
-        let isKey = if case .key = signIn { true } else { false }
-        guard !offered, availableMethods.contains(isKey ? .publicKey : .password) else {
+        var offer: NIOSSHUserAuthenticationOffer.Offer?
+        var isKey = false
+        switch signIn {
+        case .password(let password):
+            if offered == 0, availableMethods.contains(.password) { offer = .password(.init(password: password)) }
+        case .keys(let keys):
+            isKey = true
+            if offered < keys.count, availableMethods.contains(.publicKey) { offer = .privateKey(.init(privateKey: keys[offered].key)) }
+        }
+        guard let offer else {
             outcome.fail(.signInRefused(keyTried: isKey))
             nextChallengePromise.fail(TunnelError.signInRefused(keyTried: isKey))
             return
         }
-        offered = true
-        let offer: NIOSSHUserAuthenticationOffer.Offer = switch signIn {
-        case .password(let password): .password(.init(password: password))
-        case .key(let key): .privateKey(.init(privateKey: NIOSSHPrivateKey(ed25519Key: key.key)))
-        }
+        offered += 1
         nextChallengePromise.succeed(NIOSSHUserAuthenticationOffer(username: username, serviceName: "", offer: offer))
+    }
+}
+
+/// A channel inside SSH speaks in labelled pieces. The SSH connection carried inside it wants plain bytes.
+private final class Unwrapper: ChannelDuplexHandler {
+    typealias InboundIn = SSHChannelData
+    typealias InboundOut = ByteBuffer
+    typealias OutboundIn = ByteBuffer
+    typealias OutboundOut = SSHChannelData
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let piece = unwrapInboundIn(data)
+        if piece.type == .channel, case .byteBuffer(let bytes) = piece.data { context.fireChannelRead(wrapInboundOut(bytes)) }
+    }
+
+    func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+        context.write(wrapOutboundOut(SSHChannelData(type: .channel, data: .byteBuffer(unwrapOutboundIn(data)))), promise: promise)
     }
 }
 

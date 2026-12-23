@@ -10,8 +10,14 @@ import UIKit
     static let whatHappens = "Farside copies the helper to the Applications folder in your home folder on the Mac, opens it and pairs it with this device. On the Mac you then choose Allow, and allow Screen Recording and Accessibility."
 
     static func tunnel(to computer: Computer, password: String?) async throws -> SSHTunnel {
-        let signIn: SSHTunnel.SignIn = computer.sshSignIn == .key ? .key(try Secrets.sshKey()) : .password(password ?? "")
-        return try await SSHTunnel.connect(host: computer.host, port: computer.sshPort, username: computer.username, signIn: signIn, known: computer.identity)
+        let signIn: SSHTunnel.SignIn = computer.sshSignIn == .key ? .keys(try Secrets.sshKeys()) : .password(password ?? "")
+        var via: JumpHost?
+        if !(computer.jumpHost ?? "").isEmpty {
+            guard let jump = computer.jump else { throw TunnelError.unreachable("Write the jump host as name@address, with :port if it is not 22.") }
+            // Always by key, so that the Mac's password is never handed to the machine in the middle.
+            via = JumpHost(host: jump.host, port: jump.port, username: jump.username, signIn: .keys(try Secrets.sshKeys()), known: computer.jumpIdentity)
+        }
+        return try await SSHTunnel.connect(host: computer.host, port: computer.sshPort, username: computer.username, signIn: signIn, known: computer.identity, via: via)
     }
 
     /// Also pairs. A key the helper already holds is sent again, so an update asks nothing and a lost pairing comes back.

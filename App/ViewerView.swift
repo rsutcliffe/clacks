@@ -408,20 +408,20 @@ private struct StatusCard: View {
             detail("Farside can use Screen Sharing instead, but the secure tunnel is off for this Mac. Others on the network could see your screen and what you type.")
             buttons("Try Again") { session.start() }
             Button("Connect Without Encryption") { session.connectUnencrypted() }.buttonStyle(.bordered).controlSize(.large)
-        case .trust(let identity, false):
-            title("Is this your Mac?")
-            detail("This is the first secure connection to \(session.computer.name). Its fingerprint is:")
+        case .trust(let identity, false, let jump):
+            title(jump ? "Is this your jump host?" : "Is this your Mac?")
+            detail("This is the first secure connection \(jump ? "through \(session.computer.jump?.host ?? "the jump host")" : "to \(session.computer.name)"). Its fingerprint is:")
             code(identity.fingerprint)
-            detail("To be certain, run this in Terminal on the Mac and check that it shows the same:")
+            detail("To be certain, run this on \(jump ? "the jump host" : "the Mac") and check that it shows the same:")
             code("ssh-keygen -lf /etc/ssh/ssh_host_\(kind(identity))_key.pub")
-            buttons("Trust This Mac") { session.trust(identity) }
-        case .trust(let identity, true):
-            title("This Mac's identity has changed")
-            detail("That happens after macOS is reinstalled. It also happens when another computer pretends to be yours. Continue only if you know why it changed.")
+            buttons(jump ? "Trust This Jump Host" : "Trust This Mac") { session.trust(identity, jump: jump) }
+        case .trust(let identity, true, let jump):
+            title(jump ? "The jump host's identity has changed" : "This Mac's identity has changed")
+            detail("That happens after its system is reinstalled. It also happens when another computer pretends to be yours. Continue only if you know why it changed.")
             code(identity.fingerprint)
             RowOrStack {
                 Button("Close", action: close).prominent()
-                Button("Trust the New Identity", role: .destructive) { session.trust(identity) }.buttonStyle(.bordered)
+                Button("Trust the New Identity", role: .destructive) { session.trust(identity, jump: jump) }.buttonStyle(.bordered)
             }.controlSize(.large)
         case .signIn(let why):
             title("Sign in to \(session.computer.name)")

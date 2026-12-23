@@ -24,7 +24,7 @@ struct SettingsView: View {
                         Button("Copy Key") { UIPasteboard.general.string = key; toast = .success("Key copied") }
                     }
                 } header: { Text("This device's SSH key") } footer: {
-                    Text("Only needed if a Mac does not accept passwords for Remote Login. Add this line to the file .ssh/authorized_keys in your home folder on the Mac.")
+                    Text("Only needed if a Mac does not accept passwords for Remote Login, or for a jump host. The private half stays on this device, in its security chip where it has one. Add this line to the file .ssh/authorized_keys in your home folder on the Mac.")
                 }
                 Section {
                     Toggle("Zoom to what you type in", isOn: $followTyping)
@@ -46,7 +46,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task { do { key = try Secrets.sshKey().publicLine } catch { toast = .failure(error.localizedDescription) } }
+            .task { do { key = try Secrets.sshKeys()[0].publicLine } catch { toast = .failure(error.localizedDescription) } }
         }
         .toast($toast)
     }
