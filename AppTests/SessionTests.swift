@@ -132,6 +132,28 @@ import UIKit
         try await eventually("uses Screen Sharing when the helper is gone") { later.phase == .live && later.route == .open }
     }
 
+    @Test func aMacIsFoundAtAnotherOfItsAddresses() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make()
+        let helper = FastServer(port: Session.helperPort, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.otherAddresses = ["127.0.0.1", "192.0.2.7"]
+            return screen
+        }
+        helper.start(keys: [key])
+        defer { helper.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        // The saved number leads nowhere, as at a friend's house. 192.0.2.x is set aside for examples.
+        var computer = Computer(name: "Test", host: "192.0.2.1", isPaired: true)
+        computer.otherHosts = ["127.0.0.1"]
+        try Secrets.setPairedKey(key, computer.id)
+        let (session, store, window) = try visit(computer, password: nil)
+        defer { session.stop(); window.isHidden = true }
+
+        session.start()
+        try await eventually("connects") { session.phase == .live && session.route == .fast }
+        try await eventually("remembers what the Mac says") { store.computers.first?.otherHosts == ["127.0.0.1", "192.0.2.7"] }
+    }
+
     @Test func theScreenSizeIsRememberedAndPutBack() async throws {
         let desktop = FakeDesktop(width: 1800, height: 1200), key = PairedKey.make()
         let helper = FastServer(port: Session.helperPort, serviceName: nil) { FakeScreen(desktop: desktop) }

@@ -227,6 +227,22 @@ import UIKit
         try await connectStandard(password)
     }
 
+    /// The address that answers: the one saved, or another the Mac's helper said was its own.
+    private func reachableHost(port: Int) async -> String {
+        guard let others = computer.otherHosts, !others.isEmpty else { return computer.host }
+        return await Reach.first([computer.host] + others, port: port) ?? computer.host
+    }
+    private func reachableHost(port: UInt16) async -> String { await reachableHost(port: Int(port)) }
+
+    /// Only a Mac whose identity is already known is looked for elsewhere. A stranger at one of its old
+    /// numbers is passed over, not reported as the Mac having changed.
+    private func reachableTunnel(password: String) async throws -> SSHTunnel {
+        var there = computer
+        if computer.identity != nil { there.host = await reachableHost(port: computer.sshPort) }
+        do { return try await HelperSetup.tunnel(to: there, password: password) }
+        catch TunnelError.changedHost where there.host != computer.host { return try await HelperSetup.tunnel(to: computer, password: password) }
+    }
+
     private static func isSilent(_ error: any Error) -> Bool {
         switch error {
         case TunnelError.unreachable, TunnelError.timedOut, RFBError.unreachable, LinkError.unreachable: true
@@ -309,7 +325,7 @@ import UIKit
         self.video = video
         let sound = SoundBuffer()
         soundBuffer = sound
-        let client = FastClient(host: computer.host, port: Self.helperPort, key: key, deviceName: UIDevice.current.name) { [weak self] event in
+        let client = FastClient(host: await reachableHost(port: Self.helperPort), port: Self.helperPort, key: key, deviceName: UIDevice.current.name) { [weak self] event in
             if case .frame(let sample) = event { video.decoder.decode(sample); return }        // straight to the decoder, never through the main thread
             if case .sound(let data) = event { sound.add(data); return }
             DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
@@ -338,6 +354,10 @@ import UIKit
         case .covered(let name): covered(name)
         case .soundReady: canSound = true; applySound()
         case .wakeInfo(let info): learn(info, fromHelper: true)
+        case .addresses(let found):
+            var next = computer
+            next.otherHosts = found.filter { $0 != computer.host }
+            if next != computer { save(next) }
         case .frame, .sound: break
         }
     }
@@ -347,7 +367,7 @@ import UIKit
         let transport: any ByteTransport
         if computer.usesTunnel {
             guard !computer.username.isEmpty else { throw NeedsPassword.password }
-            let tunnel = try await HelperSetup.tunnel(to: computer, password: password)
+            let tunnel = try await reachableTunnel(password: password)
             guard self.run == run else { tunnel.close(); throw CancellationError() }
             self.tunnel = tunnel
             transport = try await tunnel.open(port: computer.screenSharingPort)

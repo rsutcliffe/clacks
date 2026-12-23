@@ -18,6 +18,7 @@ public enum FastEvent: Sendable {
     /// Arrives only while asked for with `useSound`.
     case sound(Data)
     case wakeInfo(WakeInfo)
+    case addresses([String])
 }
 
 public struct VideoSample: @unchecked Sendable {
@@ -213,6 +214,7 @@ public final class FastClient: @unchecked Sendable {
                 }
             case .soundPacket:
                 if let data = soundDecoder?.decode(payload), !data.isEmpty { onEvent(.sound(data)) }
+            case .addresses: onEvent(.addresses(try Reach.decode(payload)))
             case .wakeInfo: onEvent(.wakeInfo(try WakeInfo.decode(payload)))
             case .ended: finish(.success(()))
             default: throw LinkError.unexpected

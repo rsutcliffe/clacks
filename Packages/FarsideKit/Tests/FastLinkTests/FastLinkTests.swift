@@ -535,6 +535,44 @@ private final class Decoder: @unchecked Sendable {
         #expect(CVBufferCopyAttachment(out, kCVImageBufferTransferFunctionKey, nil) as? String == kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String)
     }
 
+    @Test func aMacsOtherAddressesReachTheViewer() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        for (helper, port) in [(true, UInt16(47_974)), (false, 47_975)] {
+            let heard = Box<[String]>([])
+            let server = FastServer(port: port, serviceName: nil) {
+                let screen = FakeScreen(desktop: desktop)
+                screen.otherAddresses = ["studio.local", "100.101.102.103", "not an address", "a/b"]
+                return screen
+            }
+            server.speaksCapabilities = helper
+            server.start(keys: [key])
+            let client = FastClient(host: "127.0.0.1", port: port, key: key, deviceName: "iPad") { if case .addresses(let found) = $0 { heard.set(found) } }
+            defer { server.stop(); client.close() }
+            try await Task.sleep(for: .milliseconds(300))
+            try await client.connect()
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(heard.now == (helper ? ["studio.local", "100.101.102.103"] : []))
+        }
+    }
+
+    @Test func theAddressThatAnswersIsUsed() async throws {
+        let key = PairedKey.make(), desktop = FakeDesktop(width: 640, height: 400)
+        let server = FastServer(port: 47_976, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        // 192.0.2.1 is set aside for examples, so nothing is ever there.
+        #expect(await Reach.first(["192.0.2.1", "127.0.0.1"], port: 47_976) == "127.0.0.1")
+        #expect(await Reach.first(["127.0.0.1", "192.0.2.1"], port: 47_976) == "127.0.0.1")
+        #expect(await Reach.first(["192.0.2.1"], port: 47_976, timeout: .milliseconds(500)) == nil)
+    }
+
+    @Test func thisMacListsItsOwnAddressesButNotItsLoopback() {
+        let found = Reach.addresses()
+        #expect(!found.contains("127.0.0.1"))
+        #expect(found.allSatisfy(Reach.isAddress))
+    }
+
     @Test func theViewerSaysHowFastItDrawsOnlyToAHelperThatListens() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         for (helper, port) in [(true, UInt16(47_972)), (false, 47_973)] {
