@@ -19,6 +19,7 @@ public enum FastEvent: Sendable {
     case sound(Data)
     case wakeInfo(WakeInfo)
     case addresses([String])
+    case displays(Displays)
 }
 
 public struct VideoSample: @unchecked Sendable {
@@ -103,6 +104,9 @@ public final class FastClient: @unchecked Sendable {
 
     /// Only after the Mac has said which sizes it has.
     public func use(_ size: ScreenSize) { queue.async { self.send(.useScreenSize, size.encode()) } }
+
+    /// Only after `displays`.
+    public func show(display: UInt32) { queue.async { var w = ByteWriter(); w.u32(display); self.send(.useDisplay, w.data) } }
 
     /// Only after `soundReady`.
     public func useSound(_ on: Bool) { queue.async { self.send(.setSound, Data([on ? 1 : 0])) } }
@@ -214,6 +218,7 @@ public final class FastClient: @unchecked Sendable {
                 }
             case .soundPacket:
                 if let data = soundDecoder?.decode(payload), !data.isEmpty { onEvent(.sound(data)) }
+            case .displays: onEvent(.displays(try Displays.decode(payload)))
             case .addresses: onEvent(.addresses(try Reach.decode(payload)))
             case .wakeInfo: onEvent(.wakeInfo(try WakeInfo.decode(payload)))
             case .ended: finish(.success(()))

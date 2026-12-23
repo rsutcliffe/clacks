@@ -67,6 +67,10 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     public var wakeTakes = 0.0
     public var onFit: (@Sendable (Int, Int) -> Void)?
     public var otherAddresses: [String] = []
+    /// Screens to choose between, none unless a test gives some.
+    public var screens: Displays?
+    public func displays() -> Displays? { screens }
+    public func show(display: UInt32) { if screens?.all.contains(where: { $0.id == display }) == true { screens?.current = display } }
     public func addresses() -> [String] { otherAddresses }
     public var onTune: (@Sendable (Int, Bool, Bool) -> Void)?
     public func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool) { onTune?(framesPerSecond, fullColour, highRange) }

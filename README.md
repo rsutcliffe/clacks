@@ -27,6 +27,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **A screen shaped like your iPad** (helper option, off to start): no black bars, and it works on a Mac with no monitor. A second option blacks out the Mac's own screen while you view it. The first uses a part of macOS that Apple does not publish, so a macOS update could break it.
 - **Sharp text and smooth movement.** With the helper, every pixel keeps its own colour, the Mac's wider colours (and, as a helper option, high dynamic range) come through, and an iPad with a 120 Hz screen gets up to 120 frames a second.
 - **Home and away.** A Mac with the helper tells the iPad its other addresses, a Tailscale one included, and Farside uses whichever answers. There is nothing to set up.
+- **More than one screen.** With the helper, a button in the side bar (or ⌘⌥ and a number) shows each of the Mac's screens in turn.
 - **Several Macs.** The control bar shows which Mac you are looking at. Tap its name to switch.
 - **Scrolling** glides after a flick and keeps up with your finger. Its speed is in Settings.
 - **Trackpad mode.** Slide anywhere to move the pointer. This is how iPhone starts.

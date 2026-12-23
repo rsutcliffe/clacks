@@ -75,3 +75,39 @@ public enum FastPicture {
     /// The helper never sends a picture with a longer edge than this.
     public static let longestEdge = 4096
 }
+
+/// The Mac's screens, and the one being shown. Only sent when there is a choice.
+public struct Displays: Equatable, Sendable {
+    public struct One: Equatable, Sendable, Identifiable {
+        public var id: UInt32
+        public var name: String
+        public init(id: UInt32, name: String) { self.id = id; self.name = name }
+    }
+    public var current: UInt32
+    public var all: [One]
+    public init(current: UInt32, all: [One]) { self.current = current; self.all = all }
+
+    /// Where the current one comes, from 1.
+    public var position: Int { (all.firstIndex { $0.id == current } ?? 0) + 1 }
+    public var next: One? { all.isEmpty ? nil : all[position % all.count] }
+
+    func encode() -> Data {
+        var w = ByteWriter()
+        w.u32(current)
+        for one in all.prefix(8) {
+            let name = Data(one.name.prefix(30).utf8)
+            w.u32(one.id); w.u8(UInt8(name.count)); w.bytes(name)
+        }
+        return w.data
+    }
+    static func decode(_ data: Data) throws -> Displays {
+        var r = ByteReader(data)
+        let current = try r.u32()
+        var all: [One] = []
+        while !r.remaining.isEmpty, all.count < 8 {
+            let id = try r.u32(), length = Int(try r.u8())
+            all.append(One(id: id, name: try cleanName(Data(try r.bytes(length)))))
+        }
+        return Displays(current: current, all: all)
+    }
+}
