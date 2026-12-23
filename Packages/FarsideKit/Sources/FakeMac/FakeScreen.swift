@@ -13,8 +13,20 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     private var poolSize = (0, 0)
     private var shapeSent = false
     private var clipboardSeen: String
+    private let own: ScreenSize
 
-    public init(desktop: FakeDesktop) { self.desktop = desktop; clipboardSeen = desktop.clipboardText }
+    public init(desktop: FakeDesktop) {
+        self.desktop = desktop
+        clipboardSeen = desktop.clipboardText
+        own = ScreenSize(width: desktop.width / 2, height: desktop.height / 2, pixelWidth: desktop.width / 2 * 2)
+    }
+
+    public func sizes() -> ScreenSizes? {
+        ScreenSizes(own: own, now: ScreenSize(width: desktop.width / 2, height: desktop.height / 2, pixelWidth: desktop.width / 2 * 2),
+                    all: desktop.sizes.map { ScreenSize(width: $0.0, height: $0.1, pixelWidth: $0.0 * 2) })
+    }
+
+    public func use(_ size: ScreenSize) { if desktop.sizes.contains(where: { $0 == (size.width, size.height) }) { desktop.useSize((size.width, size.height)) } }
 
     public func start(onFrame: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void, onEnd: @escaping @Sendable () -> Void) async throws {
         queue.sync {
@@ -33,7 +45,10 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
         }
     }
 
-    public func stop() { queue.async { self.timer?.cancel(); self.timer = nil } }
+    public func stop() {
+        queue.async { self.timer?.cancel(); self.timer = nil }
+        if sizes()?.now != own { use(own) }
+    }
 
     private func picture() -> CVPixelBuffer? {
         desktop.withPicture { pixels, width, height in

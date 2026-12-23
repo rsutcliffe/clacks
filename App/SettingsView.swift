@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @AppStorage("needsUnlock") private var needsUnlock = false
+    @AppStorage("scrollSpeed") private var scrollSpeed = 1.0
     @State private var key: String?
     @State private var toast: Toast?
     @Environment(\.dismiss) private var dismiss
@@ -12,6 +13,10 @@ struct SettingsView: View {
                 Section {
                     Toggle("Ask for Face ID, Touch ID or passcode", isOn: $needsUnlock)
                 } header: { Text("Opening Farside") } footer: { Text("Asked each time you come back to the app. Your Mac's screen is always hidden in the app switcher.") }
+                Section {
+                    Slider(value: $scrollSpeed, in: 0.5...4, step: 0.25) { Text("Scrolling speed") } minimumValueLabel: { Text("Slower") } maximumValueLabel: { Text("Faster") }
+                        .accessibilityValue(scrollSpeed.formatted(.number) + " times")
+                } header: { Text("Scrolling speed") } footer: { Text(scrollSpeed == 1 ? "Normal: the page keeps up with your finger." : "\(scrollSpeed.formatted(.number)) times normal.") }
                 Section {
                     if let key {
                         Text(key).font(.footnote.monospaced()).textSelection(.enabled)

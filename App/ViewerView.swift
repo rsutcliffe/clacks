@@ -8,6 +8,8 @@ private extension Color { static let card = Color(red: 0.13, green: 0.14, blue: 
 
 struct ViewerView: View {
     @Bindable var session: Session
+    let macs: [Computer]
+    let open: (Computer) -> Void
     let close: () -> Void
     @State private var keyRowHeight: CGFloat = 0
 
@@ -24,14 +26,14 @@ struct ViewerView: View {
                     HStack(spacing: 14) { ProgressView(); Text("Waiting for the first picture").font(.headline) }
                         .padding(22).background(Color.card, in: .rect(cornerRadius: 20))
                 }
-                ControlBar(session: session, close: close).padding(.bottom, keyRowHeight)
+                ControlBar(session: session, macs: macs, open: open, close: close).padding(.bottom, keyRowHeight)
                 if session.showsKeyboard {
                     KeyRow(session: session)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { keyRowHeight = $0; session.screen.keyRowHeight = $0 }
                         .onDisappear { keyRowHeight = 0; session.screen.keyRowHeight = 0 }
                         .frame(maxHeight: .infinity, alignment: .bottom)
                 }
-            } else { StatusCard(session: session, close: close) }
+            } else { StatusCard(session: session, macs: macs, open: open, close: close) }
         }
         .toast($session.toast)
         .environment(\.colorScheme, .dark)
@@ -51,6 +53,8 @@ private struct ScreenHost: UIViewRepresentable {
 
 private struct ControlBar: View {
     @Bindable var session: Session
+    let macs: [Computer]
+    let open: (Computer) -> Void
     let close: () -> Void
     @AppStorage("barEdge") private var savedEdge = ""
     @AppStorage("barPlace") private var place = 0.5
@@ -94,8 +98,8 @@ private struct ControlBar: View {
     private func bar(_ isVertical: Bool, in area: CGSize) -> some View {
         let layout = isVertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return ViewThatFits(in: isVertical ? .vertical : .horizontal) {
-            layout { grip(isVertical, area); controls; closeItem }
-            layout { grip(isVertical, area); ScrollView(isVertical ? .vertical : .horizontal) { layout { controls } }.scrollIndicators(.hidden); closeItem }
+            layout { grip(isVertical, area); nameItem; controls; closeItem }
+            layout { grip(isVertical, area); nameItem; ScrollView(isVertical ? .vertical : .horizontal) { layout { controls } }.scrollIndicators(.hidden); closeItem }
         }
         .padding(6)
         .fixedSize(horizontal: isVertical, vertical: !isVertical)
@@ -124,6 +128,7 @@ private struct ControlBar: View {
         item(session.isZoomed ? "Fit" : "Zoom", session.isZoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass") {
             if session.isZoomed { session.screen.showAll() } else { session.screen.zoom(by: 2) }
         }
+        sizeItem
         item(session.route == .open ? "Type" : "Paste", "document.on.clipboard") { session.pasteToMac() }.disabled(session.isViewOnly)
             .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
         if session.route != .open { item("Copy", "document.on.document") { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
@@ -138,6 +143,37 @@ private struct ControlBar: View {
                 .accessibilityLabel(route == .fast ? "Connected through the Mac helper, encrypted" : route == .secure ? "Connected through Screen Sharing, encrypted" : "Connected through Screen Sharing, not encrypted")
         }
     }
+
+    /// Which Mac this is. Never scrolls out of sight.
+    @ViewBuilder private var nameItem: some View {
+        let label = face(session.computer.name.onTwoLines, "desktopcomputer")
+        if macs.count > 1 {
+            MacMenu(current: session.computer, macs: macs, open: open) { label.contentShape(.rect) }
+                .buttonStyle(.plain).hoverEffect(.highlight)
+                .accessibilityLabel("\(session.computer.name), switch to another Mac")
+        } else { label.accessibilityElement(children: .ignore).accessibilityLabel(session.computer.name) }
+    }
+
+    private var sizeItem: some View {
+        Menu {
+            if let sizes = session.sizes {
+                let best = session.bestSize, rest = sizes.choices.filter { $0 != best && $0 != sizes.own }
+                Picker("Screen size", selection: Binding(get: { sizes.now }, set: { session.choose($0) })) {
+                    if let best, best != sizes.own { Text("Best for this \(UIDevice.current.model), \(name(best))").tag(best) }
+                    Text("The Mac's own size, \(name(sizes.own))").tag(sizes.own)
+                    ForEach(rest, id: \.self) { Text(name($0)).tag($0) }
+                }.pickerStyle(.inline)
+            } else {
+                Text(session.route == .open ? "Needs the secure tunnel or the Farside Helper" : session.sizesProblem ?? "Asking the Mac which sizes it has")
+            }
+        } label: { face("Screen\nsize", session.isChangingSize ? "hourglass" : "textformat.size").contentShape(.rect) }
+            .menuOrder(.fixed)
+            .buttonStyle(.plain).hoverEffect(.highlight)
+            .disabled(session.isChangingSize)
+            .accessibilityLabel("Screen size")
+            .accessibilityHint("Makes everything on the Mac larger or smaller while you are connected")
+    }
+    private func name(_ s: ScreenSize) -> String { "\(s.width) by \(s.height)".replacing(",", with: "") }
 
     /// Never scrolls out of sight.
     private var closeItem: some View { item("Close", "xmark", action: close) }
@@ -163,6 +199,22 @@ private struct ControlBar: View {
         .frame(minWidth: 54, minHeight: 52)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 76)
+    }
+}
+
+/// The saved Macs, the last used first, with this one ticked.
+private struct MacMenu<Face: View>: View {
+    let current: Computer
+    let macs: [Computer]
+    let open: (Computer) -> Void
+    @ViewBuilder let face: Face
+
+    var body: some View {
+        Menu {
+            Picker("Switch to", selection: Binding(get: { current.id }, set: { id in if id != current.id, let next = macs.first(where: { $0.id == id }) { open(next) } })) {
+                ForEach(macs.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }) { Text($0.name).tag($0.id) }
+            }.pickerStyle(.inline)
+        } label: { face }.menuOrder(.fixed)
     }
 }
 
@@ -241,13 +293,20 @@ private struct KeyRow: View {
 
 private struct StatusCard: View {
     let session: Session
+    let macs: [Computer]
+    let open: (Computer) -> Void
     let close: () -> Void
     @State private var username = ""
     @State private var password = ""
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) { content }
+            VStack(alignment: .leading, spacing: 18) {
+                content
+                if macs.count > 1 {
+                    MacMenu(current: session.computer, macs: macs, open: open) { Label("Switch to Another Mac", systemImage: "desktopcomputer") }.buttonStyle(.bordered).controlSize(.large)
+                }
+            }
                 .padding(28)
                 .frame(maxWidth: 460, alignment: .leading)
                 .background(Color.card, in: .rect(cornerRadius: 26))
@@ -330,5 +389,16 @@ private struct StatusCard: View {
             Button(title, action: action).prominent()
             Button("Close", action: close).buttonStyle(.bordered)
         }.controlSize(.large)
+    }
+}
+
+extension String {
+    /// Broken at the space nearest the middle, because the control bar is measured before text wraps.
+    var onTwoLines: String {
+        let words = split(separator: " ")
+        guard count > 9, words.count > 1 else { return self }
+        let breaks = (1..<words.count).map { (words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")) }
+        let best = breaks.min { max($0.0.count, $0.1.count) < max($1.0.count, $1.1.count) }!
+        return best.0 + "\n" + best.1
     }
 }

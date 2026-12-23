@@ -1,5 +1,7 @@
 #if os(macOS)
+import CoreGraphics
 import FakeMac
+import FastLink
 import Foundation
 import RFB
 import Testing
@@ -14,8 +16,10 @@ private final class SSHServer {
     init(accepting key: SSHKey, hostKeyFrom other: SSHServer? = nil) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let hostKey = folder.appending(path: "host")
-        let make = try Process.run(URL(filePath: "/usr/bin/ssh-keygen"), arguments: ["-q", "-t", "ed25519", "-N", "", "-f", hostKey.path])
-        make.waitUntilExit()
+        // Not waitUntilExit, which now and then never returns.
+        let made = DispatchSemaphore(value: 0)
+        _ = try Process.run(URL(filePath: "/usr/bin/ssh-keygen"), arguments: ["-q", "-t", "ed25519", "-N", "", "-f", hostKey.path]) { _ in made.signal() }
+        made.wait()
         try Data((key.publicLine + "\n").utf8).write(to: folder.appending(path: "allowed"))
         let configuration = """
         Port \(port)
@@ -47,7 +51,7 @@ private final class SSHServer {
         }
     }
     var log: String { (try? String(contentsOf: folder.appending(path: "log"), encoding: .utf8)) ?? "" }
-    deinit { process.terminate(); process.waitUntilExit(); try? FileManager.default.removeItem(at: folder) }
+    deinit { process.terminate(); try? FileManager.default.removeItem(at: folder) }
 }
 
 private final class Pixels: @unchecked Sendable {
@@ -57,7 +61,7 @@ private final class Pixels: @unchecked Sendable {
     var updates: Int { lock.withLock { count } }
 }
 
-@Suite(.serialized) struct TunnelTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TunnelTests {
     private func identity(_ server: SSHServer, _ key: SSHKey) async throws -> HostIdentity {
         do {
             _ = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(key), known: nil)
@@ -109,6 +113,40 @@ private final class Pixels: @unchecked Sendable {
         }
         do { _ = try await SSHTunnel.connect(host: "127.0.0.1", port: 1, username: "x", signIn: .password("x"), known: nil); Issue.record("connected") } catch {
             guard case TunnelError.unreachable = error else { Issue.record("\(error)"); return }
+        }
+    }
+
+    private func open(_ body: (SSHTunnel) async throws -> Void) async throws {
+        let key = SSHKey(), server = try SSHServer(accepting: key)
+        let tunnel = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(key), known: try await identity(server, key))
+        defer { tunnel.close() }
+        try await body(tunnel)
+    }
+
+    /// Reads this Mac's real sizes with the real script. It never changes one.
+    @Test func theScriptListsARealMacsSizes() async throws {
+        #expect(ScreenSizer.command.allSatisfy { !"\n\\!".contains($0) } && ScreenSizer.command.count { $0 == "'" } == 4)
+        guard CGMainDisplayID() != 0, let mode = CGDisplayCopyDisplayMode(CGMainDisplayID()) else { return }
+        try await open { tunnel in
+            let sizer = try await ScreenSizer.open(tunnel), sizes = await sizer.sizes
+            #expect(sizes.own == ScreenSize(width: mode.width, height: mode.height, pixelWidth: mode.pixelWidth))
+            #expect(sizes.all.contains(sizes.own))
+            await #expect(throws: TunnelError.sizesRefused) { _ = try await sizer.use(ScreenSize(width: 7, height: 7, pixelWidth: 7)) }
+            let again = try await ScreenSizer.open(tunnel)          // ends the first script, then answers
+            #expect(await again.sizes == sizes)
+            await #expect(throws: (any Error).self) { _ = try await sizer.use(sizes.own) }
+            again.close()
+        }
+    }
+
+    @Test func sizesChangeOverSSHAndDamageIsRefused() async throws {
+        try await open { tunnel in
+            let pretend = #"/bin/bash -c 'echo own 1800 1169 3600; echo size 1280 800 2560; echo ready; while read a b c; do test -n "$a" && echo now $a $b $c; done'"#
+            let sizer = try await ScreenSizer.open(tunnel, command: pretend), small = ScreenSize(width: 1280, height: 800, pixelWidth: 2560)
+            #expect(try await sizer.use(small).now == small)
+            for bad in ["exit 1", "echo hello; sleep 1", "echo own 1 2; echo ready", "echo ready"] {
+                await #expect(throws: TunnelError.sizesRefused) { _ = try await ScreenSizer.open(tunnel, command: bad) }
+            }
         }
     }
 

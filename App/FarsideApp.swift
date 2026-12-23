@@ -20,14 +20,14 @@ struct Root: View {
     private var isLocked: Bool { needsUnlock && !isUnlocked }
 
     var body: some View {
-        ComputersView(store: store, discovery: discovery) { computer in
-            let next = Session(computer, store: store)
-            session = next
-            next.start()
-        }
-        .fullScreenCover(item: $session) { session in
-            ViewerView(session: session) { session.stop(); self.session = nil }
-                .overlay { cover }
+        ComputersView(store: store, discovery: discovery, connect: open)
+        // Not `item:`, which would close and open the whole screen again when switching Macs.
+        .fullScreenCover(isPresented: Binding(get: { session != nil }, set: { if !$0 { close() } })) {
+            ZStack {
+                Color(red: 0.055, green: 0.06, blue: 0.075).ignoresSafeArea()
+                if let session { ViewerView(session: session, macs: store.computers, open: open, close: close).id(session.id) }
+            }
+            .overlay { cover }
         }
         .overlay { cover }
         .onChange(of: phase, initial: true) { _, now in
@@ -44,6 +44,16 @@ struct Root: View {
         }
         .onChange(of: isUnlocked) { if isUnlocked { session?.returnToScreen() } }
     }
+
+    /// Also switches: the last Mac is let go before the next is asked.
+    private func open(_ computer: Computer) {
+        session?.stop()
+        let next = Session(computer, store: store)
+        session = next
+        next.start()
+    }
+
+    private func close() { session?.stop(); session = nil }
 
     /// Hides the Mac's screen in the app switcher, and until the person has been recognised.
     @ViewBuilder private var cover: some View {

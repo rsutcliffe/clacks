@@ -40,7 +40,11 @@ public final class TCPTransport: ByteTransport, @unchecked Sendable {
         connection.send(content: data, completion: .contentProcessed { _ in completion() })
     }
 
-    public func close() { connection.cancel() }
+    /// Cancelling at once would drop what was just written, such as letting go of a mouse button.
+    public func close() {
+        connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [connection] _ in connection.cancel() })
+        queue.asyncAfter(deadline: .now() + 1) { [connection] in connection.cancel() }      // a dead link never finishes sending
+    }
 }
 
 extension NWConnection {

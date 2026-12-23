@@ -20,6 +20,9 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 
 - **Magic Keyboard, mouse and trackpad.** The Mac's own pointer replaces the iPad's. Right-click, scrolling and Command shortcuts go to the Mac. iPadOS keeps a few for itself, such as Command-Tab, so those have buttons.
 - **Touch.** Tap to click, tap with two fingers to right-click, hold to drag, slide to scroll, pinch to zoom. Apple Pencil is a precise pointer.
+- **Screen size.** Make everything on the Mac larger, with the size that best suits your device suggested first. Farside remembers it, and the Mac goes back to its own size when you leave. Needs the secure tunnel or the helper.
+- **Several Macs.** The control bar shows which Mac you are looking at. Tap its name to switch.
+- **Scrolling** glides after a flick and keeps up with your finger. Its speed is in Settings.
 - **Trackpad mode.** Slide anywhere to move the pointer. This is how iPhone starts.
 - **Key row.** Command, Option, Control and Shift apply to the next key. Tap again to keep one held.
 - **Reconnects by itself** after a network drop or a trip to another app.
@@ -32,6 +35,17 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 3. In Farside, add the Mac with your account's short name and password.
 
 For Fast, run Farside Helper on the Mac and allow Screen Recording and Accessibility when it asks. Choose Pair a Device in its menu, then Pair with Helper in Farside, and check that both show the same six digits.
+
+Fast is the one to use for games, video and pages full of pictures. Over Standard, pictures that fill a large screen cannot scroll smoothly. A smaller screen size and **Less data** both help.
+
+To make a copy of the helper for another Mac:
+
+```bash
+xcodebuild -project Farside.xcodeproj -scheme "Farside Helper" -configuration Release -derivedDataPath build -destination 'generic/platform=macOS'
+ditto -c -k --keepParent "build/Build/Products/Release/Farside Helper.app" "build/Farside Helper.zip"
+```
+
+It is not notarised, so macOS may block it the first time. Open System Settings, Privacy & Security, and choose **Open Anyway**.
 
 ## Build it
 
@@ -71,7 +85,9 @@ Measured on an Apple silicon Mac with a 3456 x 2234 desktop, over the loopback a
 | | |
 |---|---|
 | Standard: connect to first full picture | 0.2 s |
-| Standard: key press to changed picture | 27 ms |
+| Standard: key press to changed picture | 26 ms |
+| Standard: a full page of artwork scrolling, 2560 x 1600, on a simulated 60 MB/s link | 3 frames a second, or 7 with Less data |
+| The same at 1280 x 800 | 15 frames a second, or 28 with Less data |
 | Fast: frame rate | 55 to 60 a second |
 | Fast: capture to arrival confirmed | about 20 ms |
 

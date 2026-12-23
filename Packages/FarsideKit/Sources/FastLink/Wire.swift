@@ -32,6 +32,7 @@ enum MessageType: UInt8 {
     case hello = 1, videoConfig, videoFrame, keyframeRequest, heartbeat, frameReceived, input
     case pairCommit, pairResponse, pairReveal, pairSealed, pairReject
     case ended, pointer, pointerShape, clipboard
+    case screenSizes, useScreenSize          // only between two sides that both know them
 }
 
 struct ByteWriter {
@@ -170,12 +171,20 @@ public struct PointerShape: Equatable, Sendable {
 struct Hello: Equatable {
     var version: UInt32
     var deviceName: String
+    /// Said with a control character after the name, which older helpers already take out.
+    var knowsSizes = true
+    private static let sizesMark: UInt8 = 2
 
-    func encode() -> Data { var w = ByteWriter(); w.u32(version); w.bytes(Data(deviceName.utf8.prefix(128))); return w.data }
+    func encode() -> Data {
+        var w = ByteWriter()
+        w.u32(version); w.bytes(Data(deviceName.utf8.prefix(127)))
+        if knowsSizes { w.u8(Self.sizesMark) }
+        return w.data
+    }
     static func decode(_ data: Data) throws -> Hello {
         var r = ByteReader(data)
         let version = try r.u32()
-        return Hello(version: version, deviceName: try cleanName(r.remaining))
+        return Hello(version: version, deviceName: try cleanName(r.remaining), knowsSizes: r.remaining.last == sizesMark)
     }
 }
 
@@ -242,7 +251,9 @@ func linkParameters(keys: [PairedKey]) -> NWParameters {
     tcp.connectionTimeout = 5
     let tls = NWProtocolTLS.Options(), security = tls.securityProtocolOptions
     for key in keys {
-        let secret = key.secret.withUnsafeBytes { DispatchData(bytes: $0) }, id = key.id.withUnsafeBytes { DispatchData(bytes: $0) }
+        // As text, because TLS ends an identity at its first zero byte, and one random identity in sixteen has one.
+        let name = Data(key.id.map { String(format: "%02x", $0) }.joined().utf8)
+        let secret = key.secret.withUnsafeBytes { DispatchData(bytes: $0) }, id = name.withUnsafeBytes { DispatchData(bytes: $0) }
         sec_protocol_options_add_pre_shared_key(security, secret as __DispatchData, id as __DispatchData)
     }
     sec_protocol_options_append_tls_ciphersuite(security, tls_ciphersuite_t(rawValue: linkCipher)!)

@@ -35,6 +35,7 @@ public enum TunnelError: Error, Equatable, LocalizedError {
     case forwardRefused
     case timedOut, closed
     case commandFailed(Int)
+    case sizesRefused
 
     public var errorDescription: String? {
         switch self {
@@ -47,6 +48,7 @@ public enum TunnelError: Error, Equatable, LocalizedError {
         case .timedOut: "The Mac did not answer the secure tunnel in time. Check that Remote Login is on."
         case .closed: "The secure tunnel closed."
         case .commandFailed: "The Mac could not read or change its clipboard."
+        case .sizesRefused: "This Mac did not let its screen size be changed this way. The Farside Helper can do it."
         }
     }
 }
@@ -134,6 +136,20 @@ public final class SSHTunnel: @unchecked Sendable {
             done.fail(error)
             throw error is TunnelError ? error : TunnelError.closed
         }
+    }
+
+    /// Starts a command that keeps talking until either side closes it.
+    func converse(_ command: String) async throws -> any ByteTransport {
+        let stream = SSHStream()
+        do {
+            let child = try await child(.session) { child in
+                child.setOption(ChannelOptions.autoRead, value: false).flatMapThrowing {
+                    try child.pipeline.syncOperations.addHandlers(ExecHandler(command), StreamHandler(stream))
+                }
+            }
+            stream.start(child)
+            return stream
+        } catch { throw TunnelError.closed }
     }
 
     // Without a UTF-8 locale both tools turn accented letters into question marks.
@@ -286,6 +302,16 @@ private final class StreamHandler: ChannelInboundHandler {
     }
     func channelInactive(context: ChannelHandlerContext) { stream.end() }
     func errorCaught(context: ChannelHandlerContext, error: any Error) { context.close(promise: nil) }
+}
+
+private final class ExecHandler: ChannelInboundHandler {
+    typealias InboundIn = SSHChannelData
+    private let command: String
+    init(_ command: String) { self.command = command }
+    func channelActive(context: ChannelHandlerContext) {
+        context.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: false), promise: nil)
+        context.fireChannelActive()
+    }
 }
 
 private final class CommandHandler: ChannelInboundHandler {

@@ -36,6 +36,13 @@ struct WireTests {
         let config = VideoConfig(width: 3024, height: 1964, nalHeaderLength: 4, parameterSets: [Data([1]), Data([2, 3]), Data([4])])
         #expect(try VideoConfig.decode(config.encode()) == config)
         #expect(try Hello.decode(Hello(version: 1, deviceName: "My iPad\n\u{7}").encode()).deviceName == "My iPad")
+        #expect(try Hello.decode(Hello(version: 1, deviceName: "Old", knowsSizes: false).encode()) == Hello(version: 1, deviceName: "Old", knowsSizes: false))
+        #expect(try Hello.decode(Hello(version: 1, deviceName: String(repeating: "x", count: 200)).encode()).knowsSizes)
+        let small = ScreenSize(width: 1280, height: 800, pixelWidth: 2560), own = ScreenSize(width: 1800, height: 1169, pixelWidth: 3600)
+        let sizes = ScreenSizes(own: own, now: small, all: [small, own])
+        #expect(try ScreenSizes.decode(#require(sizes.encode())) == sizes)
+        let odd = ScreenSizes(own: own, now: own, all: [own, ScreenSize(width: 100, height: 50, pixelWidth: 100)])
+        #expect(try ScreenSizes.decode(#require(odd.encode())).all == [own])
     }
 
     @Test func damagedMessagesAreRefusedWithoutCrashing() {
@@ -43,10 +50,28 @@ struct WireTests {
         for _ in 0..<20_000 {
             let data = Data((0..<Int.random(in: 0...60, using: &generator)).map { _ in UInt8.random(in: 0...255, using: &generator) })
             _ = try? InputEvent.decode(data); _ = try? PointerPosition.decode(data); _ = try? PointerShape.decode(data)
-            _ = try? VideoConfig.decode(data); _ = try? Hello.decode(data)
+            _ = try? VideoConfig.decode(data); _ = try? Hello.decode(data); _ = try? ScreenSizes.decode(data)
         }
         #expect(throws: LinkError.self) { try InputEvent.decode(InputEvent.text(String(repeating: "a", count: 5000), modifiers: []).encode()) }
         #expect(throws: LinkError.self) { try InputEvent.decode(InputEvent.scroll(dx: 0, dy: .max, at: ScreenPoint(x: 0, y: 0)).encode()) }
+    }
+}
+
+struct SizeTests {
+    private func all(_ list: [(Int, Int, Int)]) -> ScreenSizes {
+        let sizes = list.map { ScreenSize(width: $0.0, height: $0.1, pixelWidth: $0.2) }
+        return ScreenSizes(own: sizes[0], now: sizes[0], all: sizes)
+    }
+
+    @Test func theBestSizeSuitsTheDevice() {
+        // A real MacBook's list. An 11-inch iPad is 1180 by 820.
+        let book = all([(1800, 1169, 3600), (960, 600, 1920), (1024, 665, 2048), (1147, 716, 2294), (1147, 745, 2294), (1280, 800, 2560), (1512, 982, 3024), (3024, 1964, 3024)])
+        #expect(book.best(for: CGSize(width: 1180, height: 820))?.width == 1147)
+        #expect(book.best(for: CGSize(width: 820, height: 1180))?.height == 745)
+        #expect(book.best(for: CGSize(width: 874, height: 402))?.width ?? 0 >= 1024)
+        #expect(book.choices.allSatisfy(\.isSharp) && !book.choices.contains { $0.width < 1024 })
+        // A plain monitor has no sharp sizes, so it offers what it has.
+        #expect(all([(1920, 1080, 1920), (1280, 720, 1280)]).best(for: CGSize(width: 1180, height: 820))?.width == 1280)
     }
 }
 
@@ -170,6 +195,7 @@ private final class Decoder: @unchecked Sendable {
             case .pointer: pointers.change { $0 += 1 }
             case .pointerShape: shapes.change { $0 += 1 }
             case .size(let w, let h): #expect(w == 1600 && h == 1000)
+            case .sizes: break
             }
         }
         defer { server.stop(); client.close() }
@@ -254,6 +280,17 @@ private final class Decoder: @unchecked Sendable {
         client.close()
     }
 
+    @Test func anIdentityWithZeroBytesStillConnects() async throws {
+        let key = PairedKey(id: Data([0, 7, 0] + [UInt8](repeating: 9, count: 13)), secret: PairedKey.make().secret), desktop = FakeDesktop(width: 640, height: 480)
+        let server = FastServer(port: 47_937, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [.make(), key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(200))
+        let client = FastClient(host: "127.0.0.1", port: 47_937, key: key, deviceName: "Test") { _ in }
+        try await client.connect()
+        client.close()
+    }
+
     @Test func aSecondDeviceTakesOverAndTheFirstIsTold() async throws {
         let key = PairedKey.make(), desktop = FakeDesktop(width: 640, height: 480)
         let server = FastServer(port: 47_935, serviceName: nil) { FakeScreen(desktop: desktop) }
@@ -270,6 +307,34 @@ private final class Decoder: @unchecked Sendable {
         let late = FastClient(host: "127.0.0.1", port: 47_935, key: key, deviceName: "Late") { _ in }
         late.close()
         await #expect(throws: LinkError.self) { try await late.connect() }
+    }
+}
+
+@Suite(.serialized) struct ScreenSizeTests {
+    @Test func theSizeChangesAndGoesBackHoweverTheVisitEnds() async throws {
+        let key = PairedKey.make(), desktop = FakeDesktop(width: 1800, height: 1200)
+        let server = FastServer(port: 47_936, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(200))
+        for endedByMac in [true, false] {
+            let sizes = Box<ScreenSizes?>(nil), picture = Box(0), answers = Box(0)
+            let client = FastClient(host: "127.0.0.1", port: 47_936, key: key, deviceName: "Test") {
+                if case .sizes(let s) = $0 { sizes.set(s); answers.change { $0 += 1 } }
+                if case .size(let w, _) = $0 { picture.set(w) }
+            }
+            try await client.connect()
+            try await eventually("sizes") { sizes.now != nil }
+            let small = ScreenSize(width: 600, height: 400, pixelWidth: 1200)
+            client.use(small)
+            try await eventually("the picture follows") { sizes.now?.now == small && picture.now == 1200 }
+            let before = answers.now
+            client.use(ScreenSize(width: 999, height: 999, pixelWidth: 999))
+            try await eventually("an answer, and no change") { answers.now > before }
+            #expect(sizes.now?.now == small)
+            if endedByMac { server.disconnect() } else { client.close() }
+            try await eventually("its own size again") { desktop.width == 1800 }
+        }
     }
 }
 

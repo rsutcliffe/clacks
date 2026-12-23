@@ -19,6 +19,8 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     var isPaired = false
     var reducedColour = false
     var lastUsed: Date?
+    /// Asked for on each visit. Nil leaves the Mac at its own size.
+    var screenSize: ScreenSize?
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }

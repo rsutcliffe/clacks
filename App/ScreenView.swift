@@ -14,6 +14,8 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     var intercept: (KeyPress) -> Bool = { _ in false }
     var onViewport: (Viewport) -> Void = { _ in }
     var onActivity: () -> Void = {}
+    /// Pixels for each point on the Mac's display, once it has said. Until then, a guess from the number of pixels.
+    var pixelsPerPoint: CGFloat?
 
     private(set) var viewport = Viewport() { didSet { if viewport != oldValue { place(); onViewport(viewport) } } }
     let picture = PictureView.make()
@@ -127,6 +129,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     func releaseEverything() {
         stopRepeating()
+        stopGliding()
         pressed = []
         mouseButtons = []
         dragging = false
@@ -179,6 +182,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
         becomeFirstResponder()
+        if touchStoppedGlide { return }                     // it was to stop the page, not to click
         let place = g.location(in: self)
         // Counting taps here, not waiting for a double tap, lets a single click go out at once.
         let again = Date.now.timeIntervalSince(lastTap.time) < 0.4 && hypot(place.x - lastTap.place.x, place.y - lastTap.place.y) < 30
@@ -221,7 +225,10 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         let d = g.translation(in: self), v = g.velocity(in: self)
         g.setTranslation(.zero, in: self)
         guard g.state == .changed || g.state == .ended else { return }
-        if usesTrackpad { nudge(by: d, speed: hypot(v.x, v.y)) } else if viewport.isZoomed { viewport.pan(by: d) } else { scroll(d, at: g.location(in: self)) }
+        if usesTrackpad { nudge(by: d, speed: hypot(v.x, v.y)) } else if viewport.isZoomed { viewport.pan(by: d) } else {
+            scroll(d, at: g.location(in: self))
+            if g.state == .ended { glide(v) }
+        }
     }
 
     /// Moves the pointer like a trackpad does: slow for precision, faster the quicker the finger goes.
@@ -235,8 +242,9 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     @objc private func twoFingerSlid(_ g: UIPanGestureRecognizer) {
         let d = g.translation(in: self)
         g.setTranslation(.zero, in: self)
-        guard g.state == .changed, !isPinching else { return }
-        scroll(d, at: g.location(in: self))
+        if g.state == .began { stopGliding() }
+        guard g.state == .changed || g.state == .ended, !isPinching else { return }
+        if g.state == .ended { glide(g.velocity(in: self)) } else { scroll(d, at: g.location(in: self)) }
     }
 
     private var isPinching = false
@@ -255,9 +263,37 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     private func scroll(_ d: CGPoint, at place: CGPoint) {
         guard !isViewOnly, d != .zero else { return }
         if !usesTrackpad, pointerTouches == 0 { pointer = viewport.unit(at: place); lastLocalMove = .now; placePointer() }
-        remote?.scroll(dx: d.x, dy: d.y, at: pointer)
+        send(scroll: d)
+    }
+
+    /// Scaled so that what is on the Mac keeps up with the finger, then by the person's own speed.
+    private func send(scroll d: CGPoint) {
+        guard viewport.isUsable else { return }
+        let density = pixelsPerPoint ?? (viewport.content.width > 2600 ? 2 : 1)
+        let speed = (UserDefaults.standard.object(forKey: "scrollSpeed") as? Double ?? 1) / (viewport.scale * density)
+        remote?.scroll(dx: d.x * speed, dy: d.y * speed, at: pointer)
         onActivity()
     }
+
+    private var gliding: (glide: Glide, link: CADisplayLink)?
+    private var touchStoppedGlide = false
+    var isGliding: Bool { gliding != nil }
+
+    func glide(_ velocity: CGPoint) {
+        stopGliding()
+        guard !isViewOnly, let glide = Glide(velocity) else { return }
+        let link = CADisplayLink(target: self, selector: #selector(glideOn))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        gliding = (glide, link)
+    }
+
+    @objc private func glideOn(_ link: CADisplayLink) {
+        guard let d = gliding?.glide.step(min(link.targetTimestamp - link.timestamp, 0.05)) else { stopGliding(); return }
+        send(scroll: d)
+    }
+
+    func stopGliding() { gliding?.link.invalidate(); gliding = nil }
 
     @objc private func pencilDragged(_ g: UIPanGestureRecognizer) {
         let place = g.location(in: self)
@@ -287,9 +323,10 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     @objc private func wheelTurned(_ g: UIPanGestureRecognizer) {
         let d = g.translation(in: self)
         g.setTranslation(.zero, in: self)
-        guard g.state == .changed || g.state == .ended, !isViewOnly, d != .zero else { return }
-        remote?.scroll(dx: d.x, dy: d.y, at: pointer)
-        onActivity()
+        if g.state == .began { stopGliding() }
+        guard g.state == .changed || g.state == .ended, !isViewOnly else { return }
+        if d != .zero { send(scroll: d) }
+        if g.state == .ended { glide(g.velocity(in: self)) }
     }
 
     private func mouse(_ touches: Set<UITouch>, _ event: UIEvent?, ended: Bool) {
@@ -306,7 +343,12 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         mouseButtons = now
     }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { becomeFirstResponder(); mouse(touches, event, ended: false) }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touchStoppedGlide = isGliding
+        stopGliding()
+        becomeFirstResponder()
+        mouse(touches, event, ended: false)
+    }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: false) }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: true) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: true) }

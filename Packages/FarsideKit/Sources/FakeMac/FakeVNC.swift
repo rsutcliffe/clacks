@@ -13,6 +13,8 @@ public final class FakeVNC: @unchecked Sendable {
         public var passwordOnly = false
         /// Never sends a picture, to prove input does not wait for one.
         public var stallsPicture = false
+        /// Pretends to be further away: delay each way in seconds, and bytes a second.
+        public var link: (delay: Double, speed: Double)?
         public init() {}
     }
 
@@ -78,7 +80,7 @@ public final class FakeVNC: @unchecked Sendable {
         send(Data([0, 0, 0, 0]))
         _ = try await reader.u8()
 
-        let session = Session(desktop: desktop, transport: transport)
+        let session = Session(desktop: desktop, transport: transport, link: options.link)
         var hello = Data()
         hello.append(u16: UInt16(desktop.width))
         hello.append(u16: UInt16(desktop.height))
@@ -183,20 +185,24 @@ public final class FakeVNC: @unchecked Sendable {
 
 /// Sends what changed since the last update, and only when asked.
 private final class Session: @unchecked Sendable {
-    private let desktop: FakeDesktop, transport: TCPTransport
+    private let desktop: FakeDesktop, transport: TCPTransport, link: (delay: Double, speed: Double)?
     private let lock = NSLock()
     private var wanted = false, full = true, bits: UInt8 = 32
     private var stream = z_stream()
     private var sent: [UInt32] = [], sentWidth = 0, sentHeight = 0, sentVersion = -1, sentCursor = false
 
-    init(desktop: FakeDesktop, transport: TCPTransport) {
-        self.desktop = desktop; self.transport = transport
+    init(desktop: FakeDesktop, transport: TCPTransport, link: (delay: Double, speed: Double)?) {
+        self.desktop = desktop; self.transport = transport; self.link = link
         sentWidth = desktop.width; sentHeight = desktop.height
         deflateInit_(&stream, 1, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
     }
     deinit { deflateEnd(&stream) }
 
-    func request(incremental: Bool) { lock.withLock { wanted = true; if !incremental { full = true } } }
+    func request(incremental: Bool) {
+        let take = { [self] in lock.withLock { wanted = true; if !incremental { full = true } } }
+        // Both ways at once, which gives the same round trip.
+        if let link { DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + link.delay * 2, execute: take) } else { take() }
+    }
     func setDepth(bits: UInt8) { lock.withLock { self.bits = bits } }
 
     func sendPictures() async throws {
@@ -212,9 +218,17 @@ private final class Session: @unchecked Sendable {
             guard let message = update(everything, bits) else { sentVersion = version; continue }
             lock.withLock { wanted = false }
             sentVersion = version
-            await withCheckedContinuation { done in transport.write(message) { done.resume() } }
+            guard let link else { await write(message); continue }
+            let start = ContinuousClock.now
+            for from in stride(from: 0, to: message.count, by: 65_536) {
+                let to = min(from + 65_536, message.count)
+                try await Task.sleep(until: start + .seconds(Double(to) / link.speed), tolerance: .zero)
+                await write(message.subdata(in: from..<to))
+            }
         }
     }
+
+    private func write(_ data: Data) async { await withCheckedContinuation { done in transport.write(data) { done.resume() } } }
 
     private func update(_ everything: Bool, _ bits: UInt8) -> Data? {
         desktop.withPicture { pixels, width, height in

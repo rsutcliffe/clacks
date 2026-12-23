@@ -74,7 +74,45 @@ struct ViewportTests {
         #expect(log.pointer.last == "999,499,0")
         log.pointer = []
         r.scroll(dx: 0, dy: -40, at: .zero)
-        #expect(log.pointer == ["0,0,16", "0,0,0", "0,0,16", "0,0,0"])
+        #expect(log.pointer == Array(repeating: ["0,0,16", "0,0,0"], count: 4).flatMap { $0 })
+    }
+}
+
+struct GlideTests {
+    @Test func aFlickSlowsDownAndStops() {
+        #expect(Glide(CGPoint(x: 0, y: 60)) == nil)
+        for rate in [30.0, 60] {                          // the distance must not depend on the frame rate
+            var glide = Glide(CGPoint(x: 0, y: -2000))!, distance = 0.0, time = 0.0, last = CGFloat.infinity
+            while let d = glide.step(1 / rate) { #expect(abs(d.y) < last); last = abs(d.y); distance += d.y; time += 1 / rate }
+            #expect((-1060 ... -960).contains(distance) && (1.5...3).contains(time), "\(distance) in \(time) s")
+        }
+    }
+}
+
+@MainActor struct ScrollScaleTests {
+    private final class Spy: Remote {
+        var total = CGPoint.zero
+        func move(to p: CGPoint) {}
+        func button(_ button: PointerButton, down: Bool, clicks: Int, at p: CGPoint) {}
+        func scroll(dx: CGFloat, dy: CGFloat, at p: CGPoint) { total.x += dx; total.y += dy }
+        func key(_ key: KeyPress, down: Bool, isRepeat: Bool) {}
+        func type(_ text: String, modifiers: KeyModifiers) {}
+        func releaseAll() {}
+    }
+
+    @Test func aGlideMovesTheMacsPageAsFarAsTheFingerWould() async throws {
+        let view = ScreenView(frame: CGRect(x: 0, y: 0, width: 1000, height: 625)), spy = Spy()
+        view.remote = spy
+        view.layoutIfNeeded()
+        view.showContent(CGSize(width: 3200, height: 2000), isVideo: false)
+        view.pixelsPerPoint = 2                           // looks like 1600 points across, on a view of 1000
+        view.glide(CGPoint(x: 0, y: 500))
+        let end = Date.now + 6
+        while view.isGliding { try #require(Date.now < end); try await Task.sleep(for: .milliseconds(20)) }
+        #expect((330...440).contains(spy.total.y), "\(spy.total.y)")            // about 242 points of glide, times 1.6
+        view.glide(CGPoint(x: 0, y: 5000))
+        view.releaseEverything()
+        #expect(!view.isGliding)
     }
 }
 

@@ -113,6 +113,59 @@ import UIKit
         try await eventually("uses Screen Sharing when the helper is gone") { later.phase == .live && later.route == .open }
     }
 
+    @Test func theScreenSizeIsRememberedAndPutBack() async throws {
+        let desktop = FakeDesktop(width: 1800, height: 1200), key = PairedKey.make()
+        let helper = FastServer(serviceName: nil) { FakeScreen(desktop: desktop) }
+        helper.start(keys: [key])
+        defer { helper.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        let computer = Computer(name: "Test", host: "127.0.0.1", isPaired: true), small = ScreenSize(width: 1280, height: 800, pixelWidth: 2560)
+        try Secrets.setPairedKey(key, computer.id)
+        let (session, store, window) = try visit(computer, password: nil)
+        defer { session.stop(); window.isHidden = true }
+        session.start()
+        try await eventually("knows the sizes") { session.sizes != nil }
+        #expect(session.bestSize != nil && session.screen.pixelsPerPoint == 2)
+        session.choose(small)
+        #expect(session.isChangingSize)
+        try await eventually("changes") { session.sizes?.now == small && session.screen.viewport.content.width == 2560 && !session.isChangingSize }
+        #expect(session.toast == nil)
+        session.stop()
+        try await eventually("its own size again") { desktop.width == 1800 }
+
+        let saved = try #require(store.computers.first)
+        #expect(saved.screenSize == small)
+        let again = Session(saved, store: store)
+        defer { again.stop() }
+        again.start()
+        try await eventually("asks for it by itself") { again.sizes?.now == small }
+        again.choose(try #require(again.sizes?.own))
+        try await eventually("back by choice") { desktop.width == 1800 }
+        #expect(store.computers.first?.screenSize == nil)
+    }
+
+    @Test func switchingLetsGoOfTheFirstMacBeforeTheSecond() async throws {
+        let desks = [FakeDesktop(width: 1600, height: 1000), FakeDesktop(width: 1280, height: 800)], macs = try desks.map { try FakeVNC(desktop: $0) }
+        defer { macs.forEach { $0.stop() } }
+        var visits: [(Session, UIWindow)] = []
+        defer { visits.forEach { $0.0.stop(); $0.1.isHidden = true } }
+        for (i, mac) in macs.enumerated() {
+            let (session, _, window) = try visit(Computer(name: "Mac \(i)", host: "127.0.0.1", username: "test", screenSharingPort: Int(try await mac.start()), usesTunnel: false), password: "test")
+            visits.append((session, window))
+        }
+        let (first, second) = (visits[0].0, visits[1].0)
+        first.start()
+        try await eventually("the first") { first.phase == .live }
+        first.screen.remote?.button(.left, down: true, clicks: 1, at: CGPoint(x: 0.5, y: 0.5))
+        try await eventually("pressed") { desks[0].events.contains { $0.hasPrefix("left down") } }
+        first.stop()
+        #expect(first.screen.remote == nil)
+        try await eventually("let go") { desks[0].events.contains { $0.hasPrefix("left up") } }
+        second.start()
+        try await eventually("the second") { second.phase == .live }
+        #expect("Living Room Mini".onTwoLines == "Living\nRoom Mini" && "iMac".onTwoLines == "iMac")
+    }
+
     @Test func aFloodOfEventsKeepsOnlyTheNewest() {
         let waiting = Newest()
         #expect(waiting.add(.pointer(x: 0, y: 0)))

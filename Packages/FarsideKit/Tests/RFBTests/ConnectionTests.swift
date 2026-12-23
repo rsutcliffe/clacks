@@ -108,6 +108,22 @@ private func matches(_ screen: Framebuffer?, _ desktop: FakeDesktop) -> Bool {
 }
 
 #if !DEBUG
+/// How old each picture is when it is ready to show.
+private final class Ages: @unchecked Sendable {
+    private let lock = NSLock()
+    private var screen: Framebuffer?, ages: [Int] = []
+    func add(_ e: RFBEvent) {
+        lock.withLock {
+            if case .screen(let s) = e { screen = s }
+            guard case .updated = e, let screen else { return }
+            let drawn = screen.withPixels { $0[FakeDesktop.clock.y * screen.width + FakeDesktop.clock.x] & 0xFF_FFFF }
+            ages.append(Int((FakeDesktop.milliseconds() &- drawn) & 0xFF_FFFF))
+        }
+    }
+    func reset() { lock.withLock { ages = [] } }
+    var summary: (count: Int, middle: Int) { lock.withLock { ages.isEmpty ? (0, 0) : (ages.count, ages.sorted()[ages.count / 2]) } }
+}
+
 /// `swift test -c release --filter SpeedTests` prints how long a big Retina screen takes, with the pretend Mac's own compression included.
 @Suite(.serialized) struct SpeedTests {
     @Test func aFullRetinaScreen() async throws {
@@ -131,6 +147,25 @@ private func matches(_ screen: Framebuffer?, _ desktop: FakeDesktop) -> Bool {
         trips.sort()
         print("SPEED key press to changed picture: middle \(trips[20]), slowest \(trips[39])")
         #expect(trips[20] < .milliseconds(200))
+    }
+
+    @Test func aPageOfArtworkScrolling() async throws {
+        for (width, height, depth) in [(2560, 1600, ColourDepth.full), (2560, 1600, .reduced), (1280, 800, .full), (1280, 800, .reduced)] {
+            var options = FakeVNC.Options()
+            options.link = (delay: 0.002, speed: 60e6)              // good Wi-Fi
+            let desktop = FakeDesktop(width: width, height: height, artwork: true), mac = try FakeVNC(desktop: desktop, options: options), ages = Ages()
+            let transport = try await TCPTransport.connect(to: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try await mac.start())!))
+            let client = RFBClient(transport: transport, credentials: Credentials(username: "test", password: "test"), depth: depth, onEvent: ages.add)
+            let run = Task { try await client.run() }
+            try await Task.sleep(for: .seconds(1))
+            ages.reset()
+            try await Task.sleep(for: .seconds(5))
+            let (count, middle) = ages.summary
+            run.cancel(); mac.stop()
+            // Fewer colours round the time away.
+            print("SPEED artwork scrolling, \(width) x \(height), \(depth == .full ? "full colour: \(middle) ms old," : "fewer colours:") \(Double(count) / 5) frames a second")
+            #expect(count > 0)
+        }
     }
 }
 #endif

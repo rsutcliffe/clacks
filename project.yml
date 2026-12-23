@@ -65,6 +65,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.helper
         PRODUCT_NAME: Farside Helper
         ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        Release: { CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO }      # no debugging permission in a copy that goes to another Mac
     info:
       path: Helper/Info.plist
       properties:

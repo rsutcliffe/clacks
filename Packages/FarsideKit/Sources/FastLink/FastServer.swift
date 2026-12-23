@@ -16,6 +16,10 @@ public protocol SharedScreen: AnyObject, Sendable {
     /// Text copied on this Mac since the last call.
     func newClipboardText() -> String?
     func setClipboard(_ text: String)
+    /// Nil when this screen cannot change size. Called every second, so it must be quick.
+    func sizes() -> ScreenSizes?
+    /// Until `stop`, which puts the Mac's own size back. A size that cannot be used changes nothing.
+    func use(_ size: ScreenSize)
 }
 
 public struct FastServerStatus: Sendable, Equatable {
@@ -129,7 +133,7 @@ public final class FastServer: @unchecked Sendable {
 
     private func begin(_ connection: NWConnection, _ hello: Hello) {
         current?.end()                                   // told, so two devices do not keep taking the Mac from each other
-        let session = FastSession(connection, name: hello.deviceName, screen: makeScreen(), queue: queue)
+        let session = FastSession(connection, name: hello.deviceName, knowsSizes: hello.knowsSizes, screen: makeScreen(), queue: queue)
         session.onStatus = { [weak self] status in Task { @MainActor in self?.onStatus?(status) } }
         session.onProblem = { [weak self] in self?.report($0) }
         current = session
@@ -149,6 +153,8 @@ public final class FastServer: @unchecked Sendable {
 final class FastSession: @unchecked Sendable {
     let connection: NWConnection
     private let name: String
+    private let knowsSizes: Bool
+    private var sentSizes: ScreenSizes?
     private let screen: any SharedScreen
     private let queue: DispatchQueue
     var onStatus: ((FastServerStatus) -> Void)?
@@ -169,8 +175,8 @@ final class FastSession: @unchecked Sendable {
     private var roundTrips = LatencyStats(), ages = LatencyStats(), encodes = LatencyStats()
     private var bytesThisSecond = 0
 
-    init(_ connection: NWConnection, name: String, screen: any SharedScreen, queue: DispatchQueue) {
-        self.connection = connection; self.name = name; self.screen = screen; self.queue = queue
+    init(_ connection: NWConnection, name: String, knowsSizes: Bool, screen: any SharedScreen, queue: DispatchQueue) {
+        self.connection = connection; self.name = name; self.knowsSizes = knowsSizes; self.screen = screen; self.queue = queue
     }
 
     func start() {
@@ -199,6 +205,7 @@ final class FastSession: @unchecked Sendable {
         every(0.05) { if let shape = $0.screen.pointerShape(fresh: false) { $0.send(.pointerShape, shape.encode()) } }
         every(0.5) { if let text = $0.screen.newClipboardText(), text.utf8.count <= FastLinkInfo.maxClipboard { $0.send(.clipboard, Data(text.utf8)) } }
         every(1) { $0.everySecond() }
+        sendSizes()
         if let shape = screen.pointerShape(fresh: true) { send(.pointerShape, shape.encode()) }
     }
 
@@ -216,6 +223,11 @@ final class FastSession: @unchecked Sendable {
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
                 screen.setClipboard(String(decoding: payload, as: UTF8.self))
+            case .useScreenSize:
+                var r = ByteReader(payload)
+                screen.use(try ScreenSize.read(&r))
+                sentSizes = nil                            // always answered, so the iPad knows when nothing changed
+                sendSizes()
             default: throw LinkError.unexpected
             }
         } catch { close() }
@@ -314,8 +326,15 @@ final class FastSession: @unchecked Sendable {
         connection.send(content: frame(.pointer, now.encode()), completion: .contentProcessed { [weak self] _ in self?.pointerSends -= 1 })
     }
 
+    private func sendSizes() {
+        guard knowsSizes, let sizes = screen.sizes(), sizes != sentSizes else { return }
+        sentSizes = sizes
+        if let message = sizes.encode() { send(.screenSizes, message) }
+    }
+
     private func everySecond() {
         send(.heartbeat, Data())
+        sendSizes()
         var status = FastServerStatus()
         status.deviceName = name
         status.framesPerSecond = roundTrips.count

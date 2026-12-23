@@ -9,6 +9,8 @@ public enum FastEvent: Sendable {
     case pointer(PointerPosition)
     case pointerShape(PointerShape)
     case clipboard(String)
+    /// Sent at the start, after every change, and in answer to `use`. An older helper never sends it.
+    case sizes(ScreenSizes)
 }
 
 public struct VideoSample: @unchecked Sendable {
@@ -82,6 +84,9 @@ public final class FastClient: @unchecked Sendable {
         guard text.utf8.count <= FastLinkInfo.maxClipboard else { throw LinkError.refused("That is too much text for the clipboard. The limit is 1 MB.") }
         queue.async { self.send(.clipboard, Data(text.utf8)) }
     }
+
+    /// Only after the Mac has said which sizes it has.
+    public func use(_ size: ScreenSize) { queue.async { self.send(.useScreenSize, size.encode()) } }
 
     /// The decoder lost its place.
     public func requestKeyframe() { queue.async { self.askForKeyframe() } }
@@ -166,6 +171,7 @@ public final class FastClient: @unchecked Sendable {
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
                 onEvent(.clipboard(String(decoding: payload, as: UTF8.self)))
+            case .screenSizes: onEvent(.sizes(try ScreenSizes.decode(payload)))
             case .ended: finish(.success(()))
             default: throw LinkError.unexpected
             }

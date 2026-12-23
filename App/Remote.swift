@@ -69,8 +69,8 @@ struct KeyPress: Equatable {
 
 /// Through Screen Sharing: keys travel by the character they type.
 @MainActor final class ScreenSharingRemote: Remote {
-    /// How far a finger moves for one notch of the wheel. VNC has no finer scrolling.
-    private static let notch: CGFloat = 18
+    /// Mac points for one notch of the wheel. VNC has no finer scrolling.
+    private static let notch: CGFloat = 9
 
     private let size: () -> CGSize
     private let pointer: (Int, Int, PointerButtons) -> Void

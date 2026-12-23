@@ -77,6 +77,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         stream?.stopCapture { _ in }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         DispatchQueue.main.async { self.timer?.invalidate(); self.timer = nil }
+        DisplaySize.restore(display, for: self)
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -158,8 +159,21 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         let c = configuration()
         guard (c.width, c.height) != size else { return }
         size = (c.width, c.height)
-        lock.withLock { stream }?.updateConfiguration(c) { _ in }
+        let display = display
+        Task {
+            guard let stream = lock.withLock({ self.stream }) else { return }
+            // The filter holds the display's old measurements, so it is made again.
+            if let shared = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).displays.first(where: { $0.displayID == display }) {
+                try? await stream.updateContentFilter(SCContentFilter(display: shared, excludingWindows: []))
+            }
+            try? await stream.updateConfiguration(c)
+        }
     }
+
+    // MARK: Size
+
+    func sizes() -> ScreenSizes? { DisplaySize.sizes(display) }
+    func use(_ size: ScreenSize) { DisplaySize.use(size, on: display, for: self) }
 
     // MARK: Input
 

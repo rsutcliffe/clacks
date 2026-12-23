@@ -27,6 +27,9 @@ import UIKit
     private(set) var route: Route?
     private(set) var isZoomed = false
     private(set) var hasPicture = false
+    private(set) var sizes: ScreenSizes?
+    private(set) var sizesProblem: String?
+    private(set) var isChangingSize = false
     var toast: Toast?
 
     var usesTrackpad: Bool { didSet { screen.usesTrackpad = usesTrackpad; UserDefaults.standard.set(usesTrackpad, forKey: "usesTrackpad") } }
@@ -41,6 +44,8 @@ import UIKit
     @ObservationIgnored private var fast: FastClient?
     @ObservationIgnored private var standard: RFBClient?
     @ObservationIgnored private var tunnel: SSHTunnel?
+    @ObservationIgnored private var sizer: ScreenSizer?
+    @ObservationIgnored private var sizeAsked: ScreenSize?
     @ObservationIgnored private var everLive = false
     @ObservationIgnored private var acceptsUnencrypted = false
     @ObservationIgnored private var size = CGSize.zero
@@ -72,6 +77,7 @@ import UIKit
 
     func stop() {
         if phase == .live { keepLastScreen() }
+        screen.releaseEverything()                         // before the cancel, which closes the connection
         work?.cancel()
         work = nil
         tearDown()
@@ -115,8 +121,10 @@ import UIKit
         run += 1
         screen.releaseEverything()
         screen.remote = nil
-        fast?.close(); standard?.close(); tunnel?.close()
-        fast = nil; standard = nil; tunnel = nil
+        sizer?.close(); fast?.close(); standard?.close(); tunnel?.close()
+        sizer = nil; fast = nil; standard = nil; tunnel = nil
+        sizes = nil; sizesProblem = nil; sizeAsked = nil; isChangingSize = false
+        screen.pixelsPerPoint = nil
         route = nil
         hasPicture = false
         UIApplication.shared.isIdleTimerDisabled = false
@@ -214,6 +222,7 @@ import UIKit
         case .pointerShape(let s):
             screen.macPointer(UIImage(data: s.png)?.cgImage, size: CGSize(width: Int(s.width), height: Int(s.height)), tip: CGPoint(x: Int(s.hotX), y: Int(s.hotY)))
         case .clipboard(let text): take(text)
+        case .sizes(let s): took(s)
         case .frame: break
         }
     }
@@ -252,6 +261,7 @@ import UIKit
             DispatchQueue.main.async {
                 guard let self, self.run == run else { return }
                 self.becameLive(self.computer.usesTunnel ? .secure : .open, remote)
+                if let tunnel = self.tunnel { Task { await self.findSizes(tunnel) } }
             }
         }
     }
@@ -284,6 +294,59 @@ import UIKit
             }
         } else { screen.picture?.snapshot() }
         if let image { store.setLastScreen(image, computer.id) }
+    }
+
+    // MARK: Screen size
+
+    var bestSize: ScreenSize? { sizes?.best(for: screen.bounds.size) }
+
+    private func findSizes(_ tunnel: SSHTunnel) async {
+        let run = run
+        do {
+            let found = try await ScreenSizer.open(tunnel)
+            guard self.run == run else { found.close(); return }
+            sizer = found
+            took(await found.sizes)
+        } catch { if self.run == run { sizesProblem = error.localizedDescription } }
+    }
+
+    private func took(_ next: ScreenSizes) {
+        let isFirst = sizes == nil
+        sizes = next
+        screen.pixelsPerPoint = CGFloat(next.now.pixelWidth) / CGFloat(max(next.now.width, 1))
+        if let asked = sizeAsked {
+            sizeAsked = nil
+            isChangingSize = false
+            if next.now != asked { toast = .failure("The Mac did not change to \(asked.width) by \(asked.height).") }
+        } else if isFirst, let wanted = computer.screenSize, wanted != next.now, next.all.contains(wanted) { change(to: wanted) }
+    }
+
+    /// Remembered for the next visit. The Mac goes back to its own size when this one ends.
+    func choose(_ size: ScreenSize) {
+        guard let sizes, !isChangingSize else { return }
+        var next = computer
+        next.screenSize = size == sizes.own ? nil : size
+        save(next)
+        if size != sizes.now { change(to: size) }
+    }
+
+    private func change(to size: ScreenSize) {
+        sizeAsked = size
+        isChangingSize = true
+        if let fast { fast.use(size); return }
+        guard let sizer else { return }
+        let run = run
+        Task {
+            do {
+                let next = try await sizer.use(size)
+                if self.run == run { took(next) }
+            } catch {
+                guard self.run == run else { return }
+                sizeAsked = nil
+                isChangingSize = false
+                toast = .failure(error.localizedDescription)
+            }
+        }
     }
 
     // MARK: Controls

@@ -58,9 +58,16 @@ struct ComputerEditor: View {
                         }
                     }
                 }
-                Section { helper } header: { Text("Farside Helper") } footer: {
-                    Text("The helper on the Mac sends smoother video, always encrypted. Farside uses it when it can, and Screen Sharing otherwise.")
-                }
+                Section {
+                    if !computer.isPaired {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Smoother with the Farside Helper").font(.headline)
+                            Text("Games, videos and pages full of pictures scroll smoothly. On the Mac, open Farside Helper, allow its two permissions, and choose Pair a Device in its menu. Then tap Pair with Helper here.")
+                                .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }.padding(.vertical, 4)
+                    }
+                    helper
+                } header: { Text("Farside Helper") } footer: { Text("Always encrypted. Farside uses the helper when it can, and Screen Sharing otherwise.") }
                 if !isNew { Section { Button("Remove This Mac", role: .destructive) { asksToRemove = true } } }
             }
             .navigationTitle(isNew ? "Add a Mac" : computer.name)

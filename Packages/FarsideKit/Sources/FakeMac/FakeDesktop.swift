@@ -23,12 +23,14 @@ public final class FakeDesktop: @unchecked Sendable {
     private var typed = "", clipboard = ""
     private var menu: CGPoint?
     private var animating: Bool
+    private let artwork: [UInt32]
     public var onLog: (@Sendable (String) -> Void)?
     /// The person pressed "Drop the connection" on the desktop.
     public var onDrop: (@Sendable () -> Void)?
 
-    public init(width: Int = 3024, height: Int = 1964, animating: Bool = false) {
-        self.width = width; self.height = height; self.animating = animating
+    public init(width: Int = 3024, height: Int = 1964, animating: Bool = false, artwork: Bool = false) {
+        self.width = width; self.height = height; self.animating = animating || artwork
+        self.artwork = artwork ? Self.makeArtwork() : []
         largeSize = (width, height)
         smallSize = (width * 2 / 3, height * 2 / 3)
         context = Self.makeContext(width, height)
@@ -86,10 +88,15 @@ public final class FakeDesktop: @unchecked Sendable {
     public func setClipboard(_ text: String) { change("clipboard \(text.debugDescription)") { clipboard = text; return true } }
     public func resize() { change("resize") { resizeLocked(); return true } }
 
-    private func resizeLocked() {
-        (width, height) = (width, height) == largeSize ? smallSize : largeSize
+    private func resizeLocked() { setSizeLocked((width, height) == largeSize ? smallSize : largeSize) }
+    private func setSizeLocked(_ size: (Int, Int)) {
+        (width, height) = size
         context = Self.makeContext(width, height)
     }
+
+    /// Sizes in points, at two pixels each, like a Retina display.
+    public var sizes: [(Int, Int)] { [largeSize, smallSize, (2560, 1600), (2360, 1640)].map { ($0.0 / 2, $0.1 / 2) } }
+    public func useSize(_ points: (Int, Int)) { change("size \(points.0)x\(points.1)") { setSizeLocked((points.0 * 2, points.1 * 2)); return true } }
 
     private func change(_ entry: String, logged: Bool = true, _ body: () -> Bool) {
         let report = lock.withLock {
@@ -137,7 +144,36 @@ public final class FakeDesktop: @unchecked Sendable {
         CTLineDraw(CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, string as CFString, attributes)!), context)
     }
 
+    /// Where a page of artwork shows when it was drawn, as milliseconds in the colour of these pixels.
+    public static let clock = (x: 4, y: 204)
+    public static func milliseconds() -> UInt32 { UInt32(UInt64(Date.now.timeIntervalSince1970 * 1000) & 0xFF_FFFF) }
+    private static let side = 512
+
+    /// Soft colour with grain, which compresses about as badly as game artwork.
+    private static func makeArtwork() -> [UInt32] {
+        var seed: UInt32 = 7
+        return (0..<(side * side)).map { i in
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let x = Double(i % side), y = Double(i / side), grain = Double(seed >> 28)
+            func part(_ a: Double, _ b: Double) -> UInt32 { UInt32(120 + 90 * sin(x / a + y / b) + grain) }
+            return part(60, 90) << 16 | part(110, 50) << 8 | part(80, 140)
+        }
+    }
+
+    /// A whole page of pictures, scrolling at 1,500 pixels a second.
+    private func drawArtwork() {
+        let pixels = context.data!.assumingMemoryBound(to: UInt32.self), now = Self.milliseconds(), offset = Int(now) * 3 / 2, side = Self.side
+        artwork.withUnsafeBufferPointer { art in
+            for y in 200..<(height - 100) {
+                let row = art.baseAddress! + (y + offset) % side * side
+                for x in stride(from: 0, to: width, by: side) { memcpy(pixels + y * width + x, row, min(side, width - x) * 4) }
+            }
+        }
+        for y in 200..<208 { for x in 0..<8 { pixels[y * width + x] = now } }
+    }
+
     private func draw() {
+        if !artwork.isEmpty { drawArtwork(); return }
         let w = CGFloat(width), h = CGFloat(height)
         let gradient = CGGradient(colorsSpace: nil, colors: [CGColor(red: 0.11, green: 0.24, blue: 0.40, alpha: 1), CGColor(red: 0.62, green: 0.44, blue: 0.52, alpha: 1)] as CFArray, locations: nil)!
         context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: w, y: h), options: [])
