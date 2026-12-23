@@ -15,7 +15,10 @@ import UIKit
         while !check() { try #require(Date.now < end, what); try await Task.sleep(for: .milliseconds(20)) }
     }
 
-    init() { Session.helperPort = 47_990 }
+    /// Not the helper's usual port, which a real helper on this computer may hold. A new one for each test: a pretend
+    /// helper that is still stopping would otherwise answer the next test.
+    private static var port: UInt16 = 47_980
+    init() { Self.port += 1; Session.helperPort = Self.port }
 
     private func visit(_ computer: Computer, password: String?) throws -> (Session, ComputerStore, UIWindow) {
         let store = ComputerStore(folder: .temporaryDirectory.appending(path: UUID().uuidString))
