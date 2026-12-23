@@ -111,8 +111,13 @@ final class PictureView: UIView {
         link?.invalidate()
         link = nil
         guard let window else { return }
+        #if os(visionOS)
+        let link: CADisplayLink? = CADisplayLink(target: self, selector: #selector(tick))
+        let fastest: Float = 90
+        #else
         let link = window.screen.displayLink(withTarget: self, selector: #selector(tick))
         let fastest = Float(window.screen.maximumFramesPerSecond)
+        #endif
         link?.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: fastest, preferred: fastest)
         link?.add(to: .main, forMode: .common)
         self.link = link
@@ -121,7 +126,11 @@ final class PictureView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        #if os(visionOS)
+        let scale: CGFloat = 2
+        #else
         let scale = window?.screen.nativeScale ?? 2
+        #endif
         let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
         if metal.drawableSize != size { metal.contentsScale = scale; metal.drawableSize = size }
         draw()

@@ -29,3 +29,16 @@ for points in [16, 32, 128, 256, 512] {
     }
 }
 try "{\"images\":[\(images.joined(separator: ","))],\(info)}\n".write(toFile: "\(mac)/Contents.json", atomically: true, encoding: .utf8)
+
+// Vision Pro's icon is a stack of layers: the artwork behind, and an empty one in front that gives it depth.
+let stack = "App/Assets.xcassets/AppIconVision.solidimagestack"
+let empty = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+for (layer, picture) in [("Front", empty), ("Back", draw(1024, inset: 0))] {
+    let folder = "\(stack)/\(layer).solidimagestacklayer"
+    try FileManager.default.createDirectory(atPath: "\(folder)/Content.imageset", withIntermediateDirectories: true)
+    try "{\(info)}\n".write(toFile: "\(folder)/Contents.json", atomically: true, encoding: .utf8)
+    try write(picture, "\(folder)/Content.imageset/icon.png")
+    try "{\"images\":[{\"filename\":\"icon.png\",\"idiom\":\"vision\",\"scale\":\"2x\"}],\(info)}\n".write(toFile: "\(folder)/Content.imageset/Contents.json", atomically: true, encoding: .utf8)
+}
+try "{\(info),\"layers\":[{\"filename\":\"Front.solidimagestacklayer\"},{\"filename\":\"Back.solidimagestacklayer\"}]}\n".write(toFile: "\(stack)/Contents.json", atomically: true, encoding: .utf8)

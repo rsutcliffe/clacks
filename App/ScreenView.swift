@@ -315,7 +315,9 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
             holdFrom = place
             dragging = true
             press(.left, true)
+            #if !os(visionOS)                  // nothing in a headset to tap back with
             UIImpactFeedbackGenerator(style: .medium, view: self).impactOccurred(at: place)
+            #endif
         case .changed:
             guard dragging else { return }
             if isTrackpad { nudge(by: CGPoint(x: place.x - holdFrom.x, y: place.y - holdFrom.y), speed: 0); holdFrom = place } else { movePointer(to: viewport.unit(at: place), follow: true) }
@@ -391,7 +393,11 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         stopGliding()
         guard !isViewOnly, let glide = Glide(velocity) else { return }
         let link = CADisplayLink(target: self, selector: #selector(glideOn))
+        #if os(visionOS)
+        let fastest: Float = 90
+        #else
         let fastest = Float(window?.screen.maximumFramesPerSecond ?? 60)
+        #endif
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: fastest, preferred: fastest)
         link.add(to: .main, forMode: .common)
         gliding = (glide, link)
@@ -482,8 +488,10 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     override var inputView: UIView? { showsKeyboard ? nil : nothing }
     override var inputAssistantItem: UITextInputAssistantItem {
         let item = super.inputAssistantItem
+        #if !os(visionOS)
         item.leadingBarButtonGroups = []
         item.trailingBarButtonGroups = []
+        #endif
         return item
     }
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }      // no three-finger undo
@@ -589,7 +597,11 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     @objc private func keyboardMoved(_ note: Notification) {
         guard let window, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        #if os(visionOS)
+        let here = convert(end, from: window)      // the keyboard floats on its own there
+        #else
         let here = convert(window.convert(end, from: window.screen.coordinateSpace), from: window)
+        #endif
         keyboardHeight = max(0, bounds.maxY - here.minY)
         updateInset()
     }

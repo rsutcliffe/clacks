@@ -46,7 +46,9 @@ struct ViewerView: View {
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        #if !os(visionOS)
         .defersSystemGestures(on: .all)
+        #endif
     }
 }
 
@@ -111,7 +113,7 @@ private struct ControlBar: View {
                 Image(systemName: "slider.horizontal.3").font(.system(size: 18, weight: .medium)).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain).hoverEffect(.highlight)
-            .glassEffect(.regular.tint(.black.opacity(0.45)), in: .capsule)
+            .barGlass(in: .capsule)
             .padding(8)
             .accessibilityLabel("Show the control bar"))
         }
@@ -121,7 +123,7 @@ private struct ControlBar: View {
         }
         .padding(6)
         .fixedSize(horizontal: isVertical, vertical: !isVertical)
-        .glassEffect(.regular.tint(.black.opacity(0.45)), in: .rect(cornerRadius: 26))
+        .barGlass(in: .rect(cornerRadius: 26))
         .padding(8)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge))
     }
@@ -470,5 +472,16 @@ extension String {
         let breaks = (1..<words.count).map { (words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")) }
         let best = breaks.min { max($0.0.count, $0.1.count) < max($1.0.count, $1.1.count) }!
         return best.0 + "\n" + best.1
+    }
+}
+
+private extension View {
+    /// The control bar's glass. Vision Pro has its own kind.
+    func barGlass(in shape: some InsettableShape) -> some View {
+        #if os(visionOS)
+        glassBackgroundEffect(in: shape)
+        #else
+        glassEffect(.regular.tint(.black.opacity(0.45)), in: shape)
+        #endif
     }
 }
