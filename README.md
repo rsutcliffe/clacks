@@ -30,6 +30,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Steady on a poor network.** Where it can, the helper link uses QUIC, so a lost piece of picture does not hold up the pointer or the sound. Where QUIC is blocked it connects as before.
 - **Home and away.** A Mac with the helper tells the iPad its other addresses, a Tailscale one included, and Farside uses whichever answers. There is nothing to set up.
 - **More than one screen.** With the helper, a button in the side bar (or ⌘⌥ and a number) shows each of the Mac's screens in turn.
+- **At a glance.** Each Mac says whether it is here and ready, with a Wake button when it is not. In Stage Manager a Mac can have a window to itself (hold its picture).
 - **Several Macs.** The control bar shows which Mac you are looking at. Tap its name to switch.
 - **Scrolling** glides after a flick and keeps up with your finger. Its speed is in Settings.
 - **Trackpad mode.** Slide anywhere to move the pointer. This is how iPhone starts.

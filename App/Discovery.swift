@@ -9,6 +9,19 @@ import Observation
     struct Found: Identifiable, Hashable { let name: String; let hasHelper: Bool, hasScreenSharing: Bool; var id: String { name } }
 
     private(set) var found: [Found] = []
+
+    enum Status: String {
+        case helperReady = "Helper ready", online = "Online", unseen = "Not seen here"
+    }
+
+    /// Nil when nothing can be said: nothing at all has been found, so the looking itself may not be working.
+    static func status(of computer: Computer, in found: [Found]) -> Status? {
+        guard !found.isEmpty else { return nil }
+        let host = computer.host.lowercased()
+        let match = found.first { $0.name == computer.name || host == $0.name.replacing(" ", with: "-").lowercased() + ".local" }
+        guard let match else { return .unseen }
+        return match.hasHelper ? .helperReady : .online
+    }
     /// The person has not allowed this app to use the local network.
     private(set) var isBlocked = false
     @ObservationIgnored private var browsers: [NWBrowser] = []

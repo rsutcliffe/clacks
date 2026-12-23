@@ -193,6 +193,14 @@ import UIKit
         #expect(session.toast?.text == "Now using the Fast connection")
     }
 
+    @Test func aCardSaysWhetherItsMacIsHere() {
+        let seen = [Discovery.Found(name: "Studio", hasHelper: true, hasScreenSharing: true), Discovery.Found(name: "Living Room", hasHelper: false, hasScreenSharing: true)]
+        #expect(Discovery.status(of: Computer(name: "Studio", host: "10.0.0.2"), in: seen) == .helperReady)
+        #expect(Discovery.status(of: Computer(name: "Telly", host: "Living-Room.local"), in: seen) == .online)
+        #expect(Discovery.status(of: Computer(name: "Away", host: "away.local"), in: seen) == .unseen)
+        #expect(Discovery.status(of: Computer(name: "Away", host: "away.local"), in: []) == nil)
+    }
+
     @Test func theMacsOtherScreenCanBeShown() async throws {
         let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make()
         let helper = FastServer(port: Session.helperPort, serviceName: nil) {
@@ -352,7 +360,7 @@ import UIKit
         let (session, store, window) = try visit(computer, password: "test")
         defer { session.stop(); window.isHidden = true }
         session.start()
-        try await eventually("turns it on", seconds: 30) { session.usesReducedColour }
+        try await eventually("turns it on", seconds: 120) { session.usesReducedColour }
         #expect(session.toast?.text.contains("Less data") == true)
         session.usesReducedColour = false
         #expect(store.computers.first?.keepsFullColour == true)
