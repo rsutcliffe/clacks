@@ -1,4 +1,5 @@
 import FakeMac
+import os
 import FastLink
 import Foundation
 import Network
@@ -176,6 +177,45 @@ import UIKit
         #expect(again.toast?.text.contains("Other App") == true)
         try await Task.sleep(for: .seconds(1))
         #expect(desktop.width == 1800)                     // the remembered size is left alone
+    }
+
+    @Test func aSleepingMacIsWokenByAnotherAndOneThatStaysAsleepIsReported() async throws {
+        let desktop = FakeDesktop(width: 1280, height: 800), key = PairedKey.make()
+        let asleep = try FakeVNC(desktop: desktop, port: 47_950)
+        defer { asleep.stop() }
+        let helper = FastServer(serviceName: nil) { FakeScreen(desktop: desktop) }
+        let signals = OSAllocatedUnfairLock(initialState: [[String]]())
+        helper.sendWake = { addresses in
+            signals.withLock { $0.append(addresses) }
+            Task { _ = try? await asleep.start() }                      // it wakes up
+        }
+        try await Task.sleep(for: .seconds(2))
+        helper.start(keys: [key])
+        defer { helper.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+
+        var other = Computer(name: "Awake", host: "127.0.0.1", isPaired: true)
+        other.helperWakes = true
+        try Secrets.setPairedKey(key, other.id)
+        var computer = Computer(name: "Sleeper", host: "127.0.0.1", username: "test", screenSharingPort: 47_950, usesTunnel: false)
+        computer.hardwareAddresses = ["02:00:00:00:00:01"]
+        let (session, store, window) = try visit(computer, password: "test")
+        defer { session.stop(); window.isHidden = true }
+        try store.save(other)
+        session.start()
+        try await eventually("says it is waking") { session.phase == .connecting("Waking Sleeper") }
+        try await eventually("wakes and connects", seconds: 30) { session.phase == .live }
+        #expect(signals.withLock { $0.first } == ["02:00:00:00:00:01"])
+        session.stop()
+
+        computer.screenSharingPort = 47_951                             // nothing ever answers here
+        let (never, _, second) = try visit(computer, password: "test")
+        defer { never.stop(); second.isHidden = true }
+        never.wakeSeconds = 5
+        never.start()
+        try await eventually("gives up with a reason", seconds: 30) {
+            if case .problem(let text) = never.phase { text.contains("did not wake") } else { false }
+        }
     }
 
     @Test func switchingLetsGoOfTheFirstMacBeforeTheSecond() async throws {

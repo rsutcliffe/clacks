@@ -22,6 +22,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     @MainActor private var tick = 0
     private var shape: PointerShape?, shapeIsNew = false
     private var copied: String?
+    private var soundCapture: MacSound?
     private var pasteboardSeen = NSPasteboard.general.changeCount
     private var size = (0, 0)
 
@@ -74,6 +75,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             return (self.stream, self.activity)
         }
         stream?.stopCapture { _ in }
+        sound(nil)
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         DispatchQueue.main.async { self.timer?.invalidate(); self.timer = nil }
         DisplaySize.restore(display, for: self)
@@ -173,6 +175,16 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
 
     func sizes() -> ScreenSizes? { DisplaySize.sizes(display) }
     func use(_ size: ScreenSize) { DisplaySize.use(size, on: display, for: self) }
+
+    var hasSound: Bool { true }
+
+    func sound(_ send: (@Sendable (Data) -> Void)?) {
+        let next = send.map { MacSound(display: display, send: $0) }
+        let old = lock.withLock { defer { soundCapture = next }; return soundCapture }
+        old?.stop()
+    }
+
+    func wakeInfo() -> WakeInfo? { Waker.info() }
 
     func coveredBy() -> String? {
         let bounds = CGDisplayBounds(display), system = ["Window Server", "loginwindow", "ScreenSaverEngine"]

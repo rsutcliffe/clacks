@@ -24,6 +24,12 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     // Added after the first release, so optional: Macs saved before must still load.
     /// Set when the person turns Less data off. Farside then never turns it on by itself.
     var keepsFullColour: Bool?
+    var isMuted: Bool?
+    /// Learnt while connected, for waking it later.
+    var hardwareAddresses: [String]?
+    var wakesForNetwork: Bool?
+    /// Its helper can send that signal to other Macs.
+    var helperWakes: Bool?
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }

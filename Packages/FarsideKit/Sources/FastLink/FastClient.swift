@@ -13,6 +13,11 @@ public enum FastEvent: Sendable {
     case sizes(ScreenSizes)
     /// The app now filling the Mac's screen over everything else, or nil when nothing is.
     case covered(String?)
+    /// This helper can send the Mac's sound.
+    case soundReady
+    /// Arrives only while asked for with `useSound`.
+    case sound(Data)
+    case wakeInfo(WakeInfo)
 }
 
 public struct VideoSample: @unchecked Sendable {
@@ -89,6 +94,9 @@ public final class FastClient: @unchecked Sendable {
 
     /// Only after the Mac has said which sizes it has.
     public func use(_ size: ScreenSize) { queue.async { self.send(.useScreenSize, size.encode()) } }
+
+    /// Only after `soundReady`.
+    public func useSound(_ on: Bool) { queue.async { self.send(.setSound, Data([on ? 1 : 0])) } }
 
     /// The decoder lost its place.
     public func requestKeyframe() { queue.async { self.askForKeyframe() } }
@@ -175,6 +183,9 @@ public final class FastClient: @unchecked Sendable {
                 onEvent(.clipboard(String(decoding: payload, as: UTF8.self)))
             case .screenSizes: onEvent(.sizes(try ScreenSizes.decode(payload)))
             case .covered: onEvent(.covered(try cleanName(payload).isEmpty ? nil : cleanName(payload)))
+            case .soundReady: onEvent(.soundReady)
+            case .sound: onEvent(.sound(payload))
+            case .wakeInfo: onEvent(.wakeInfo(try WakeInfo.decode(payload)))
             case .ended: finish(.success(()))
             default: throw LinkError.unexpected
             }
@@ -209,5 +220,36 @@ public final class FastClient: @unchecked Sendable {
             attachments.first?[kCMSampleAttachmentKey_DisplayImmediately] = true
         }
         return sample
+    }
+}
+
+/// Asks a paired helper to wake another Mac. No visit starts.
+public enum FastWake {
+    public static func send(_ addresses: [String], through host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey) async -> Bool {
+        let payload = addresses.compactMap(WakeSignal.bytes).prefix(4).reduce(into: Data()) { $0.append(contentsOf: $1) }
+        guard !payload.isEmpty else { return false }
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: linkParameters(keys: [key]))
+        let queue = DispatchQueue(label: "farside.wake")
+        return await withCheckedContinuation { continuation in
+            nonisolated(unsafe) var done = false                 // every callback is on the queue
+            let finish: @Sendable (Bool) -> Void = { ok in
+                guard !done else { return }
+                done = true
+                connection.cancel()
+                continuation.resume(returning: ok)
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    guard connection.isProperlyEncrypted else { finish(false); return }
+                    connection.send(content: frame(.wake, payload), completion: .idempotent)
+                    connection.receiveFrames(limit: 64, onMessage: { type, _ in finish(type == MessageType.woken.rawValue) }, onEnd: { finish(false) })
+                case .failed, .waiting: finish(false)
+                default: break
+                }
+            }
+            queue.asyncAfter(deadline: .now() + 3) { finish(false) }
+            connection.start(queue: queue)
+        }
     }
 }

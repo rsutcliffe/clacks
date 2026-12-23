@@ -34,6 +34,8 @@ enum MessageType: UInt8 {
     case ended, pointer, pointerShape, clipboard
     case screenSizes, useScreenSize          // only between two sides that both know them
     case covered                              // only to a client that says it knows it
+    case soundReady, setSound, sound, wakeInfo    // likewise
+    case wake, woken                          // `wake` may come first instead of `hello`
 }
 
 struct ByteWriter {
@@ -175,12 +177,15 @@ struct Hello: Equatable {
     /// Said with a control character after the name, which older helpers already take out.
     var knowsSizes = true
     var knowsCover = true
+    /// Sound and waking.
+    var knowsExtras = true
     // Older helpers look only at the last byte for sizes, so later marks go before it.
-    private static let sizesMark: UInt8 = 2, coverMark: UInt8 = 3
+    private static let sizesMark: UInt8 = 2, coverMark: UInt8 = 3, extrasMark: UInt8 = 4
 
     func encode() -> Data {
         var w = ByteWriter()
-        w.u32(version); w.bytes(Data(deviceName.utf8.prefix(126)))
+        w.u32(version); w.bytes(Data(deviceName.utf8.prefix(125)))
+        if knowsExtras { w.u8(Self.extrasMark) }
         if knowsCover { w.u8(Self.coverMark) }
         if knowsSizes { w.u8(Self.sizesMark) }
         return w.data
@@ -188,8 +193,9 @@ struct Hello: Equatable {
     static func decode(_ data: Data) throws -> Hello {
         var r = ByteReader(data)
         let version = try r.u32()
+        let marks = r.remaining.reversed().prefix { $0 < 32 }
         return Hello(version: version, deviceName: try cleanName(r.remaining), knowsSizes: r.remaining.last == sizesMark,
-                     knowsCover: r.remaining.reversed().prefix { $0 < 32 }.contains(coverMark))
+                     knowsCover: marks.contains(coverMark), knowsExtras: marks.contains(extrasMark))
     }
 }
 

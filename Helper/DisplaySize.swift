@@ -26,9 +26,9 @@ enum DisplaySize {
         lock.withLock {
             guard let now = CGDisplayCopyDisplayMode(display) else { return }
             let own = changes[display]?.own ?? now
-            // The same refresh rate where there is one, or the nearest.
-            let mode = wanted == size(own) ? own : known[display]?.filter { size($0) == wanted }.min { abs($0.refreshRate - own.refreshRate) < abs($1.refreshRate - own.refreshRate) }
-            guard let mode, CGDisplaySetDisplayMode(display, mode, nil) == .success else { return }
+            // The same refresh rate where there is one, then the nearest. macOS can refuse one rate and take another.
+            let modes = wanted == size(own) ? [own] : (known[display] ?? []).filter { size($0) == wanted }.sorted { abs($0.refreshRate - own.refreshRate) < abs($1.refreshRate - own.refreshRate) }
+            guard modes.contains(where: { CGDisplaySetDisplayMode(display, $0, nil) == .success }) else { return }
             changes[display] = Change(own: own, owner: ObjectIdentifier(owner))
         }
     }

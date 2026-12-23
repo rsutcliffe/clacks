@@ -38,6 +38,34 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
 
     public func coveredBy() -> String? { cover }
 
+    /// A steady tone, in place of a Mac's sound.
+    public var hasSound: Bool { true }
+    private var tone: (any DispatchSourceTimer)?
+    public func sound(_ send: (@Sendable (Data) -> Void)?) {
+        queue.sync {
+            tone?.cancel()
+            tone = nil
+            guard let send else { return }
+            var phase = 0
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now(), repeating: 0.01, leeway: .nanoseconds(0))
+            timer.setEventHandler {
+                var data = Data(capacity: 1_920)
+                for _ in 0..<480 {
+                    let v = UInt16(bitPattern: Int16(8_000 * sin(Double(phase) * 2 * .pi * 440 / SoundBuffer.rate)))
+                    phase += 1
+                    for _ in 0..<2 { data.append(UInt8(v & 0xFF)); data.append(UInt8(v >> 8)) }
+                }
+                send(data)
+            }
+            timer.resume()
+            tone = timer
+        }
+    }
+
+    public var wake: WakeInfo?
+    public func wakeInfo() -> WakeInfo? { wake }
+
     public func start(onFrame: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void, onEnd: @escaping @Sendable () -> Void) async throws {
         queue.sync {
             var seen = -1
@@ -56,7 +84,7 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     }
 
     public func stop() {
-        queue.async { self.timer?.cancel(); self.timer = nil }
+        queue.async { self.timer?.cancel(); self.timer = nil; self.tone?.cancel(); self.tone = nil }
         if sizes()?.now != own { use(own) }
     }
 

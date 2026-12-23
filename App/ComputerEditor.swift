@@ -77,6 +77,13 @@ struct ComputerEditor: View {
                     }
                     helper
                 } header: { Text("Farside Helper") } footer: { Text("Much smoother for games, video and pictures. Always encrypted. Farside uses the helper when it can, and Screen Sharing otherwise.") }
+                if computer.wakesForNetwork == false {
+                    Section {
+                        Label { Text("Wake for network access is off on this Mac, so Farside cannot wake it. Turn it on in System Settings, Energy (a laptop: Battery, Options).") } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    } header: { Text("Waking") }
+                }
                 if !isNew { Section { Button("Remove This Mac", role: .destructive) { asksToRemove = true } } }
             }
             .navigationTitle(isNew ? "Add a Mac" : computer.name)
@@ -132,7 +139,7 @@ struct ComputerEditor: View {
         overTunnel("Installing the helper") { tunnel in
             try await HelperSetup.install(over: tunnel, for: computer.id)
             try setPaired(true)
-            toast = .success("Installed. Connect to the Mac, choose Allow there and turn on both permissions.")
+            toast = .success("Installed. Connect to the Mac, choose Allow there, then click the Farside icon in its menu bar and allow both permissions.")
         }
     }
 

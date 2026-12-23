@@ -28,6 +28,13 @@ import UIKit
     private(set) var isZoomed = false
     private(set) var hasPicture = false
     private(set) var sizes: ScreenSizes?
+    /// The helper can send the Mac's sound.
+    private(set) var canSound = false
+    @ObservationIgnored private var soundBuffer: SoundBuffer?
+    @ObservationIgnored private var player: SoundPlayer?
+    @ObservationIgnored private var whyNotFast: String?
+    /// While set, a Mac that does not answer is being woken.
+    @ObservationIgnored private var wakingUntil: Date?
     /// The app filling the Mac's screen, when one is. Changing size would not help then.
     private(set) var coveredBy: String?
     private(set) var sizesProblem: String?
@@ -62,6 +69,9 @@ import UIKit
     @ObservationIgnored private var run = 0            // events from an earlier connection are ignored
     @ObservationIgnored private var meter: Task<Void, Never>?
     @ObservationIgnored private var video: VideoFeed?
+
+    /// How long a sleeping Mac is given to answer.
+    @ObservationIgnored var wakeSeconds = 45.0
 
     init(_ computer: Computer, store: ComputerStore) {
         self.computer = computer
@@ -136,15 +146,17 @@ import UIKit
         sizer = nil; fast = nil; standard = nil; tunnel = nil
         sizes = nil; sizesProblem = nil; sizeAsked = nil; isChangingSize = false
         screen.pixelsPerPoint = nil
+        player?.stop(); player = nil; soundBuffer = nil; canSound = false
         route = nil
         hasPicture = false
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
     private func stayConnected() async {
-        var attempts = 0
+        var attempts = 0, askedAt = Date.distantPast
+        wakingUntil = nil
         while !Task.isCancelled {
-            phase = everLive ? .reconnecting : .connecting("Connecting to \(computer.name)")
+            phase = everLive ? .reconnecting : .connecting(wakingUntil == nil ? "Connecting to \(computer.name)" : "Waking \(computer.name)")
             let wasLive = Date.now
             do {
                 try await connect()
@@ -164,6 +176,21 @@ import UIKit
                 case let e as RFBError where e.isSignInProblem: phase = .signIn(e.localizedDescription); return
                 case NeedsPassword.password: phase = .signIn(nil); return
                 default: break
+                }
+                // Not after a visit: a Mac put to sleep on purpose is left asleep.
+                if !everLive, Self.isSilent(error), let addresses = computer.hardwareAddresses, !addresses.isEmpty {
+                    let until = wakingUntil ?? Date.now.addingTimeInterval(wakeSeconds)
+                    wakingUntil = until
+                    if Date.now < until {
+                        phase = .connecting("Waking \(computer.name)")
+                        if Date.now.timeIntervalSince(askedAt) > 10 { askedAt = .now; wake(addresses) }
+                        try? await Task.sleep(for: .seconds(2))
+                        continue
+                    }
+                    if !(error is WouldBeUnencrypted) {
+                        phase = .problem("\(computer.name) did not wake. It may be shut down, have its lid closed or be on another network, or Wake for network access may be off.")
+                        return
+                    }
                 }
                 if gotThrough, Date.now.timeIntervalSince(wasLive) > 10 { attempts = 0 }
                 guard everLive, attempts < 6 else { phase = error is WouldBeUnencrypted ? .unencrypted : .problem(error.localizedDescription); return }
@@ -187,6 +214,7 @@ import UIKit
             } catch let error as LinkError {
                 if phase == .live || password == nil { throw error }      // fall back only if it never worked and there is another way
                 if Task.isCancelled { throw CancellationError() }
+                whyNotFast = error.localizedDescription
                 fast?.close()
                 fast = nil
                 // Pairing promised encryption, so losing it is the person's choice.
@@ -197,6 +225,63 @@ import UIKit
         try await connectStandard(password)
     }
 
+    private static func isSilent(_ error: any Error) -> Bool {
+        switch error {
+        case TunnelError.unreachable, TunnelError.timedOut, RFBError.unreachable, LinkError.unreachable: true
+        default: error is WouldBeUnencrypted
+        }
+    }
+
+    // MARK: Waking
+
+    /// The signal goes straight to the Mac, and from every other saved Mac that is awake to pass it on.
+    private func wake(_ addresses: [String]) {
+        let host = computer.host
+        Task.detached { WakeSignal.send(addresses, to: [host]) }
+        for other in store.computers where other.id != computer.id { Task { await Self.ask(other, toWake: addresses) } }
+    }
+
+    private static func ask(_ other: Computer, toWake addresses: [String]) async {
+        if other.isPaired, other.helperWakes == true, let key = try? Secrets.pairedKey(other.id),
+           await FastWake.send(addresses, through: other.host, key: key) { return }
+        // Only a Mac whose identity is already known.
+        guard other.usesTunnel, other.identity != nil, !other.username.isEmpty,
+              let tunnel = try? await HelperSetup.tunnel(to: other, password: try? Secrets.password(other.id)) else { return }
+        _ = try? await tunnel.wake(addresses)
+        tunnel.close()
+    }
+
+    private func learn(_ info: WakeInfo, fromHelper: Bool) {
+        var next = computer
+        if !info.addresses.isEmpty { next.hardwareAddresses = info.addresses }
+        next.wakesForNetwork = info.wakes
+        if fromHelper { next.helperWakes = true }
+        if next != computer { save(next) }
+    }
+
+    // MARK: Sound
+
+    var usesSound: Bool {
+        get { computer.isMuted != true }
+        set {
+            var next = computer
+            next.isMuted = !newValue
+            save(next)
+            applySound()
+        }
+    }
+
+    private func applySound() {
+        guard canSound, let fast, let soundBuffer else { return }
+        player?.stop()
+        player = nil
+        if usesSound {
+            let next = SoundPlayer(soundBuffer)
+            do { try next.start(); player = next } catch { toast = .failure("Sound could not start: \(error.localizedDescription)"); return }
+        }
+        fast.useSound(usesSound)
+    }
+
     private func becameLive(_ route: Route, _ remote: any Remote) {
         self.route = route
         screen.remote = remote
@@ -205,6 +290,11 @@ import UIKit
         phase = .live
         UIApplication.shared.isIdleTimerDisabled = true
         screen.becomeFirstResponder()
+        wakingUntil = nil
+        if route != .fast, computer.isPaired, let why = whyNotFast {
+            toast = .failure("Not using the Fast connection. \(why) On the Mac, check that Farside Helper is running and has both permissions.")
+        }
+        whyNotFast = nil
         meter = Task { [weak self] in await self?.measure() }
         var next = computer
         next.lastUsed = .now
@@ -215,8 +305,11 @@ import UIKit
         let run = run
         let video = VideoFeed(screen.video.sampleBufferRenderer)
         self.video = video
+        let sound = SoundBuffer()
+        soundBuffer = sound
         let client = FastClient(host: computer.host, key: key, deviceName: UIDevice.current.name) { [weak self] event in
             if case .frame(let sample) = event { video.show(sample); return }        // straight to the decoder, never through the main thread
+            if case .sound(let data) = event { sound.add(data); return }
             DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
         }
         video.onFirst = { [weak self] in DispatchQueue.main.async { if let self, self.run == run { self.hasPicture = true } } }
@@ -237,7 +330,9 @@ import UIKit
         case .clipboard(let text): take(text)
         case .sizes(let s): took(s)
         case .covered(let name): covered(name)
-        case .frame: break
+        case .soundReady: canSound = true; applySound()
+        case .wakeInfo(let info): learn(info, fromHelper: true)
+        case .frame, .sound: break
         }
     }
 
@@ -274,7 +369,10 @@ import UIKit
             DispatchQueue.main.async {
                 guard let self, self.run == run else { return }
                 self.becameLive(self.computer.usesTunnel ? .secure : .open, remote)
-                if let tunnel = self.tunnel { Task { await self.findSizes(tunnel) } }
+                if let tunnel = self.tunnel {
+                    Task { await self.findSizes(tunnel) }
+                    Task { if let info = try? await tunnel.wakeInfo(), self.run == run { self.learn(info, fromHelper: false) } }
+                }
             }
         }
     }
@@ -353,7 +451,7 @@ import UIKit
                 var next = computer
                 next.isPaired = true
                 save(next)
-                toast = .success("Installed. On the Mac, choose Allow and turn on both permissions. Then connect again." + hidden)
+                toast = .success("Installed. On the Mac, choose Allow, then click the Farside icon in the menu bar and allow both permissions. Then connect again." + hidden)
             } catch { toast = .failure(error.localizedDescription) }
         }
     }
