@@ -336,19 +336,32 @@ import UIKit
         self.video = video
         let sound = SoundBuffer()
         soundBuffer = sound
-        let client = FastClient(host: await reachableHost(port: Self.helperPort), port: Self.helperPort, key: key, deviceName: UIDevice.current.name) { [weak self] event in
-            if case .frame(let sample) = event { video.decoder.decode(sample); return }        // straight to the decoder, never through the main thread
-            if case .sound(let data) = event { sound.add(data); return }
-            DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
-        }
         video.onFirst = { [weak self] in DispatchQueue.main.async { if let self, self.run == run { self.hasPicture = true } } }
-        video.onLost = { [weak client] in client?.requestKeyframe() }
-        let view = screen.window?.bounds.size ?? screen.bounds.size
-        if view.width > 0, view.height > 0 { client.viewSize = (Int(view.width), Int(view.height)) }
-        client.framesPerSecond = screen.window?.screen.maximumFramesPerSecond ?? 60
-        client.showsHighRange = (screen.window?.screen.potentialEDRHeadroom ?? 1) > 1
-        fast = client
-        try await client.connect()
+        let host = await reachableHost(port: Self.helperPort)
+        // QUIC first where the helper has offered it, then the first way in: some networks let nothing else through.
+        var ways: [Data?] = computer.quicPin.map { [$0, nil] } ?? [nil]
+        while true {
+            guard self.run == run else { throw CancellationError() }
+            let pin = ways.removeFirst()
+            let client = FastClient(host: host, port: Self.helperPort, key: key, quic: pin, deviceName: UIDevice.current.name) { [weak self] event in
+                if case .frame(let sample) = event { video.decoder.decode(sample); return }        // straight to the decoder, never through the main thread
+                if case .sound(let data) = event { sound.add(data); return }
+                DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
+            }
+            video.onLost = { [weak client] in client?.requestKeyframe() }
+            let view = screen.window?.bounds.size ?? screen.bounds.size
+            if view.width > 0, view.height > 0 { client.viewSize = (Int(view.width), Int(view.height)) }
+            client.framesPerSecond = screen.window?.screen.maximumFramesPerSecond ?? 60
+            client.showsHighRange = (screen.window?.screen.potentialEDRHeadroom ?? 1) > 1
+            fast = client
+            do {
+                try await client.connect(timeout: pin == nil ? 3 : 1.5)
+                break
+            } catch where !ways.isEmpty && !Task.isCancelled {
+                client.close()
+            }
+        }
+        guard let client = fast else { throw CancellationError() }
         guard self.run == run else { throw CancellationError() }
         becameLive(.fast, FastRemote { [weak client] in client?.send($0) })
         try await client.waitUntilEnded()
@@ -366,6 +379,10 @@ import UIKit
         case .soundReady: canSound = true; applySound()
         case .wakeInfo(let info): learn(info, fromHelper: true)
         case .displays(let found): displays = found
+        case .quic(let fingerprint):
+            var next = computer
+            next.quicPin = fingerprint
+            if next != computer { save(next) }
         case .addresses(let found):
             var next = computer
             next.otherHosts = found.filter { $0 != computer.host }

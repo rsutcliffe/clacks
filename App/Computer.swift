@@ -32,6 +32,8 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     var helperWakes: Bool?
     /// Other names and numbers its helper says reach it, such as a Tailscale one.
     var otherHosts: [String]?
+    /// The fingerprint of its helper's certificate, for coming back over QUIC.
+    var quicPin: Data?
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }

@@ -159,6 +159,22 @@ import UIKit
         try await eventually("remembers what the Mac says") { store.computers.first?.otherHosts == ["127.0.0.1", "192.0.2.7"] }
     }
 
+    @Test func aMacThatCannotBeReachedOverQuicIsReachedAsBefore() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make()
+        let helper = FastServer(port: Session.helperPort, serviceName: nil) { FakeScreen(desktop: desktop) }
+        helper.start(keys: [key])
+        defer { helper.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        var computer = Computer(name: "Test", host: "127.0.0.1", isPaired: true)
+        computer.quicPin = Data(repeating: 1, count: 32)                // nothing answers it
+        try Secrets.setPairedKey(key, computer.id)
+        let (session, _, window) = try visit(computer, password: nil)
+        defer { session.stop(); window.isHidden = true }
+
+        session.start()
+        try await eventually("goes live the first way") { session.phase == .live && session.route == .fast }
+    }
+
     @Test func theMacsOtherScreenCanBeShown() async throws {
         let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make()
         let helper = FastServer(port: Session.helperPort, serviceName: nil) {

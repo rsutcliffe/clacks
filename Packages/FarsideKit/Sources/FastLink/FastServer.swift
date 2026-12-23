@@ -67,9 +67,14 @@ public final class FastServer: @unchecked Sendable {
     private let port: UInt16
     private let serviceName: String?
     private var listener: NWListener?
+    private var quicListener: NWListener?
+    private var keys: [PairedKey] = []
+    private var fingerprint: Data?
+    /// With one, QUIC is offered too, on the same port number. Set before `start`.
+    public var identity: QuicIdentity?
     private var current: FastSession?
     /// Oldest first. These have not shown a key yet.
-    private var pending: [NWConnection] = []
+    private var pending: [(link: any Link, address: String)] = []
     public var onStatus: (@MainActor (FastServerStatus) -> Void)?
     public var onProblem: (@MainActor (String) -> Void)?
     var speaksCapabilities = true      // off in tests, to stand in for an older helper
@@ -96,6 +101,8 @@ public final class FastServer: @unchecked Sendable {
                 }
                 next.start(queue: queue)
                 listener = next
+                self.keys = keys
+                listenForQuic()
             } catch { report("Farside cannot listen for your iPad: \(error.localizedDescription)") }
         }
     }
@@ -110,57 +117,80 @@ public final class FastServer: @unchecked Sendable {
     private func stopNow() {
         listener?.cancel()
         listener = nil
+        quicListener?.cancel()
+        quicListener = nil
+        fingerprint = nil
         if let current {
             current.end()
             Task { @MainActor in self.onStatus?(FastServerStatus()) }
         }
         current = nil
-        pending.forEach { $0.cancel() }
+        pending.forEach { $0.link.cancel() }
         pending = []
     }
 
+    /// Without it everything still works over the first way in, so a failure here is not reported.
+    private func listenForQuic() {
+        guard let identity = identity?.load() else { return }
+        let parameters = Quic.listening(identity.identity)
+        parameters.allowLocalEndpointReuse = true
+        guard let next = try? NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!) else { return }
+        next.newConnectionGroupHandler = { [weak self] in self?.accept($0) }
+        next.start(queue: queue)
+        quicListener = next
+        fingerprint = identity.fingerprint
+    }
+
     /// True when the connection was still waiting to show its key.
-    @discardableResult private func removePending(_ connection: NWConnection) -> Bool {
-        guard let i = pending.firstIndex(where: { $0 === connection }) else { return false }
+    @discardableResult private func removePending(_ link: any Link) -> Bool {
+        guard let i = pending.firstIndex(where: { $0.link === link }) else { return false }
         pending.remove(at: i)
         return true
     }
 
-    private static func address(_ connection: NWConnection) -> String {
-        if case .hostPort(let host, _) = connection.endpoint { "\(host)" } else { "" }
+    private static func address(_ endpoint: NWEndpoint?) -> String {
+        if case .hostPort(let host, _) = endpoint { "\(host)" } else { "" }
     }
 
     private func report(_ text: String) { Task { @MainActor in self.onProblem?(text) } }
 
-    private func accept(_ connection: NWConnection) {
+    private func wait(for link: any Link, from address: String) {
         // The oldest gives way, first from the same address, so silent connections cannot keep a paired device out.
-        let same = pending.filter { Self.address($0) == Self.address(connection) }
-        if let oldest = same.count >= 4 ? same.first : pending.count >= 32 ? pending.first : nil {
+        let same = pending.filter { $0.address == address }
+        if let oldest = (same.count >= 4 ? same.first : pending.count >= 32 ? pending.first : nil)?.link {
             removePending(oldest)
             oldest.cancel()
         }
-        pending.append(connection)
-        queue.asyncAfter(deadline: .now() + 5) { [weak self] in if self?.removePending(connection) == true { connection.cancel() } }
-        connection.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+        pending.append((link, address))
+        queue.asyncAfter(deadline: .now() + 5) { [weak self, weak link] in if let link, self?.removePending(link) == true { link.cancel() } }
+    }
+
+    /// From a connection that has shown its key.
+    private func received(_ type: UInt8, _ payload: Data, on link: any Link) {
+        if removePending(link) {
+            // Waking another Mac starts no visit, so whoever is viewing this one is left alone.
+            if type == MessageType.wake.rawValue, !payload.isEmpty, payload.count <= 24, payload.count % 6 == 0 {
+                sendWake(WakeSignal.addresses(payload))
+                link.send(frame(.woken)) { link.cancel() }
+                return
+            }
+            guard type == MessageType.hello.rawValue, let hello = try? Hello.decode(payload), hello.version == FastLinkInfo.version
+            else { link.cancel(); return }
+            begin(link, hello)
+        } else if current?.link === link { current?.handle(type, payload) }
+    }
+
+    private func accept(_ connection: NWConnection) {
+        wait(for: connection, from: Self.address(connection.endpoint))
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            guard let self, let connection else { return }
             switch state {
             case .ready:
                 guard connection.isProperlyEncrypted else { removePending(connection); connection.cancel(); return }
                 // Only a device holding a paired key gets this far.
-                connection.receiveFrames(limit: FastLinkInfo.maxClipboard + 64, onMessage: { [weak self] type, payload in
-                    guard let self else { return }
-                    if removePending(connection) {
-                        // Waking another Mac starts no visit, so whoever is viewing this one is left alone.
-                        if type == MessageType.wake.rawValue, !payload.isEmpty, payload.count <= 24, payload.count % 6 == 0 {
-                            sendWake(WakeSignal.addresses(payload))
-                            connection.send(content: frame(.woken), completion: .contentProcessed { _ in connection.cancel() })
-                            return
-                        }
-                        guard type == MessageType.hello.rawValue, let hello = try? Hello.decode(payload), hello.version == FastLinkInfo.version
-                        else { connection.cancel(); return }
-                        begin(connection, hello)
-                    } else if current?.connection === connection { current?.handle(type, payload) }
-                }, onEnd: { [weak self] in self?.ended(connection) })
+                connection.receiveFrames(limit: FastLinkInfo.maxClipboard + 64,
+                                         onMessage: { [weak self] in self?.received($0, $1, on: connection) },
+                                         onEnd: { [weak self] in self?.ended(connection) })
             case .failed, .cancelled: ended(connection)
             default: break
             }
@@ -168,18 +198,59 @@ public final class FastServer: @unchecked Sendable {
         connection.start(queue: queue)
     }
 
-    private func begin(_ connection: NWConnection, _ hello: Hello) {
+    /// Anyone can finish a QUIC handshake, so nothing is listened to until the proof of a paired key has arrived.
+    private func accept(_ group: NWConnectionGroup) {
+        let link = QuicLink(group, queue: queue)
+        wait(for: link, from: "quic")
+        let waiting = Visit()
+        group.newConnectionHandler = { [weak self, weak link] stream in
+            guard let self, let link else { return }
+            link.hold(stream)
+            stream.start(queue: queue)
+            stream.receiveFrames(limit: FastLinkInfo.maxClipboard + 64, onMessage: { [weak self, weak link, weak stream] type, payload in
+                guard let self, let link, let stream else { return }
+                switch MessageType(rawValue: type) {
+                case .channel where payload.first == Quic.video: link.video = stream
+                case .channel where payload.first == Quic.sound: link.sound = stream
+                case .proof where link.control == nil:
+                    guard let fingerprint, Quic.isPaired(payload, fingerprint: fingerprint, keys: keys) else { removePending(link); link.cancel(); return }
+                    link.control = stream
+                default:
+                    guard link.control === stream else { removePending(link); link.cancel(); return }
+                    if type == MessageType.hello.rawValue, waiting.hello == nil, current?.link !== link { waiting.hello = payload } else { received(type, payload, on: link); return }
+                }
+                // Greeted once every stream is here, so that no picture goes by the wrong one.
+                if link.control != nil, link.video != nil, link.sound != nil, let hello = waiting.hello {
+                    waiting.hello = nil
+                    received(MessageType.hello.rawValue, hello, on: link)
+                }
+            }, onEnd: { [weak self, weak link] in if let link { self?.ended(link) } })
+        }
+        group.stateUpdateHandler = { [weak self, weak link] state in
+            guard let link else { return }
+            switch state {
+            case .failed, .cancelled: self?.ended(link)
+            default: break
+            }
+        }
+        group.start(queue: queue)
+    }
+
+    private final class Visit: @unchecked Sendable { var hello: Data? }
+
+    private func begin(_ link: any Link, _ hello: Hello) {
         current?.end()                                   // told, so two devices do not keep taking the Mac from each other
-        let session = FastSession(connection, name: hello.deviceName, knowsSizes: hello.knowsSizes, knowsCover: hello.knowsCover, knowsExtras: hello.knowsExtras, knowsCapabilities: speaksCapabilities && hello.knowsCapabilities, screen: makeScreen(), queue: queue)
+        let session = FastSession(link, name: hello.deviceName, knowsSizes: hello.knowsSizes, knowsCover: hello.knowsCover, knowsExtras: hello.knowsExtras, knowsCapabilities: speaksCapabilities && hello.knowsCapabilities, screen: makeScreen(), queue: queue)
+        session.fingerprint = fingerprint
         session.onStatus = { [weak self] status in Task { @MainActor in self?.onStatus?(status) } }
         session.onProblem = { [weak self] in self?.report($0) }
         current = session
         session.start()
     }
 
-    private func ended(_ connection: NWConnection) {
-        if removePending(connection) { connection.cancel() }
-        guard current?.connection === connection else { return }
+    private func ended(_ link: any Link) {
+        if removePending(link) { link.cancel() }
+        guard current?.link === link else { return }
         current?.close()
         current = nil
         Task { @MainActor in self.onStatus?(FastServerStatus()) }
@@ -188,7 +259,8 @@ public final class FastServer: @unchecked Sendable {
 
 /// One connected iPad. Everything runs on the server's queue.
 final class FastSession: @unchecked Sendable {
-    let connection: NWConnection
+    let link: any Link
+    var fingerprint: Data?
     private let name: String
     private let knowsSizes: Bool
     private var sentSizes: ScreenSizes?
@@ -222,8 +294,8 @@ final class FastSession: @unchecked Sendable {
     private var roundTrips = LatencyStats(), ages = LatencyStats(), encodes = LatencyStats()
     private var bytesThisSecond = 0
 
-    init(_ connection: NWConnection, name: String, knowsSizes: Bool, knowsCover: Bool, knowsExtras: Bool, knowsCapabilities: Bool, screen: any SharedScreen, queue: DispatchQueue) {
-        self.connection = connection; self.name = name; self.knowsSizes = knowsSizes; self.knowsCover = knowsCover; self.knowsExtras = knowsExtras; self.knowsCapabilities = knowsCapabilities; self.screen = screen; self.queue = queue
+    init(_ link: any Link, name: String, knowsSizes: Bool, knowsCover: Bool, knowsExtras: Bool, knowsCapabilities: Bool, screen: any SharedScreen, queue: DispatchQueue) {
+        self.link = link; self.name = name; self.knowsSizes = knowsSizes; self.knowsCover = knowsCover; self.knowsExtras = knowsExtras; self.knowsCapabilities = knowsCapabilities; self.screen = screen; self.queue = queue
     }
 
     func start() {
@@ -288,6 +360,7 @@ final class FastSession: @unchecked Sendable {
             case .capabilities:
                 theirs = try Capabilities.decode(payload)
                 sendDisplays()
+                if theirs.contains(.quic), let fingerprint { send(.quic, fingerprint) }
                 if theirs.contains(.addresses) {
                     DispatchQueue.global(qos: .utility).async { [weak self, screen, queue] in
                         let found = screen.addresses()
@@ -330,7 +403,7 @@ final class FastSession: @unchecked Sendable {
         ending = true
         stopTimers()
         screen.releaseAll()
-        connection.send(content: frame(.ended), completion: .contentProcessed { _ in self.close() })
+        link.send(frame(.ended)) { self.queue.async { self.close() } }
         queue.asyncAfter(deadline: .now() + 0.5) { self.close() }        // a dead network never takes the message
     }
 
@@ -346,7 +419,7 @@ final class FastSession: @unchecked Sendable {
         screen.releaseAll()
         screen.stop()
         encoder = nil
-        connection.cancel()
+        link.cancel()
     }
 
     private func every(_ seconds: Double, _ body: @escaping (FastSession) -> Void) {
@@ -357,7 +430,7 @@ final class FastSession: @unchecked Sendable {
         timers.append(timer)
     }
 
-    private func send(_ type: MessageType, _ payload: Data) { connection.send(content: frame(type, payload), completion: .idempotent) }
+    private func send(_ type: MessageType, _ payload: Data) { link.send(frame(type, payload), done: nil) }
 
     private func captured(_ frame: Captured) {
         guard !closed else { return }
@@ -401,7 +474,7 @@ final class FastSession: @unchecked Sendable {
         w.u32(sequence); w.u8(encoded.isKeyframe ? 1 : 0); w.bytes(encoded.data)
         message.append(frame(.videoFrame, w.data))
         bytesThisSecond += message.count
-        connection.send(content: message, completion: .idempotent)
+        link.send(message, done: nil)
     }
 
     private func confirmed(_ number: UInt32) {
@@ -417,7 +490,7 @@ final class FastSession: @unchecked Sendable {
         guard now != lastPointer, pointerSends < 4 else { return }
         lastPointer = now
         pointerSends += 1
-        connection.send(content: frame(.pointer, now.encode()), completion: .contentProcessed { [weak self] _ in self?.pointerSends -= 1 })
+        link.send(frame(.pointer, now.encode())) { [weak self] in self?.queue.async { self?.pointerSends -= 1 } }
     }
 
     /// Dropped while the network is behind, so sound never piles up behind the picture.
@@ -426,7 +499,7 @@ final class FastSession: @unchecked Sendable {
         let messages = soundEncoder.map { $0.encode(data).map { frame(.soundPacket, $0) } } ?? [frame(.sound, data)]
         for message in messages {
             soundSends += 1
-            connection.send(content: message, completion: .contentProcessed { [weak self] _ in self?.soundSends -= 1 })
+            link.send(message) { [weak self] in self?.queue.async { self?.soundSends -= 1 } }
         }
     }
 

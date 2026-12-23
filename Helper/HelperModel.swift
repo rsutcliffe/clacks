@@ -50,6 +50,7 @@ struct PairedDevice: Codable, Identifiable, Equatable {
         }
         server.onStatus = { [weak self] in self?.status = $0; if $0.framesPerSecond > 0 { self?.problem = nil } }
         server.onProblem = { [weak self] in self?.problem = $0 }
+        server.identity = Self.identity()
         try? load()
         refresh()
         restart()
@@ -107,6 +108,15 @@ struct PairedDevice: Codable, Identifiable, Equatable {
     }
 
     // MARK: Devices
+
+    /// The certificate for QUIC: made once, then kept. Without it the helper works as before.
+    private static func identity() -> QuicIdentity? {
+        let account = "quic-identity"
+        if let saved = try? Keychain.read(account), let identity = try? JSONDecoder().decode(QuicIdentity.self, from: saved) { return identity }
+        guard let made = QuicIdentity.make() else { return nil }
+        try? Keychain.write(try? JSONEncoder().encode(made), account)
+        return made
+    }
 
     private func restart() { server.start(keys: canSee ? devices.map(\.key) : []) }
 
