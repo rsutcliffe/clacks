@@ -34,6 +34,24 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     var otherHosts: [String]?
     /// The fingerprint of its helper's certificate, for coming back over QUIC.
     var quicPin: Data?
+    /// A machine to go through first, written as name@address:port.
+    var jumpHost: String?
+    var jumpIdentity: HostIdentity?
+
+    /// The jump host taken apart. The name and port may be left out.
+    var jump: (username: String, host: String, port: Int)? {
+        var rest = Substring((jumpHost ?? "").trimmingCharacters(in: .whitespaces))
+        var user = username, port = 22
+        if let at = rest.lastIndex(of: "@") { user = String(rest[..<at]); rest = rest[rest.index(after: at)...] }
+        // An IPv6 address has colons of its own, so only a single colon or one after ] marks a port.
+        if let colon = rest.lastIndex(of: ":"), rest.filter({ $0 == ":" }).count == 1 || rest[..<colon].hasSuffix("]") {
+            guard let number = Int(rest[rest.index(after: colon)...]), (1...65535).contains(number) else { return nil }
+            port = number
+            rest = rest[..<colon]
+        }
+        let host = rest.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return host.isEmpty || user.isEmpty ? nil : (user, host, port)
+    }
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
@@ -46,12 +64,24 @@ enum Secrets {
     static func pairedKey(_ id: UUID) throws -> PairedKey? { try Keychain.read("paired-\(id)").map { try JSONDecoder().decode(PairedKey.self, from: $0) } }
     static func setPairedKey(_ value: PairedKey?, _ id: UUID) throws { try Keychain.write(try value.map { try JSONEncoder().encode($0) }, "paired-\(id)") }
 
-    /// This device's SSH key, made the first time it is needed.
-    static func sshKey() throws -> SSHKey {
-        if let saved = try Keychain.read("ssh-key") { return try SSHKey(rawRepresentation: saved) }
-        let key = SSHKey()
-        try Keychain.write(key.rawRepresentation, "ssh-key")
-        return key
+    /// This device's SSH keys, the one to hand out first. One is made the first time it is needed, in the
+    /// security chip where there is one. A key from before that is still offered, so Macs set up with it go on working.
+    static func sshKeys() throws -> [SSHKey] {
+        var keys: [SSHKey] = []
+        if let saved = try Keychain.read("ssh-hardware-key") {
+            keys.append(try SSHKey.inHardware(rawRepresentation: saved))
+        } else if SSHKey.hardwareIsAvailable, let made = try? SSHKey.inHardware() {
+            try Keychain.write(made.rawRepresentation, "ssh-hardware-key")
+            keys.append(made)
+        }
+        if let saved = try Keychain.read("ssh-key") {
+            keys.append(try SSHKey(rawRepresentation: saved))
+        } else if keys.isEmpty {
+            let made = SSHKey()
+            try Keychain.write(made.rawRepresentation, "ssh-key")
+            keys.append(made)
+        }
+        return keys
     }
 }
 

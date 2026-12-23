@@ -114,6 +114,18 @@ struct GlideTests {
         #expect(spy.keys.map(\.hid).sorted() == [0x1A, 0x1A, 0x2C, 0x2C])
     }
 
+    @Test func aJumpHostIsReadAsNameAddressAndPort() {
+        func read(_ text: String) -> [String]? {
+            var mac = Computer(); mac.username = "sam"; mac.jumpHost = text
+            return mac.jump.map { [$0.username, $0.host, String($0.port)] }
+        }
+        #expect(read("gate.example.com") == ["sam", "gate.example.com", "22"])
+        #expect(read("pi@10.0.0.2:2222") == ["pi", "10.0.0.2", "2222"])
+        #expect(read("[fe80::1]:22") == ["sam", "fe80::1", "22"])
+        #expect(read("fe80::1") == ["sam", "fe80::1", "22"])
+        #expect(read("gate:no") == nil && read("") == nil)
+    }
+
     private final class Spy: Remote {
         var total = CGPoint.zero
         var keys: [KeyPress] = [], typed: [String] = []
@@ -182,7 +194,7 @@ struct GlideTests {
         #expect(try Secrets.password(id) == "test-pä55")
         try Secrets.setPassword(nil, id)
         #expect(try Secrets.password(id) == nil)
-        #expect(try Secrets.sshKey().publicLine == Secrets.sshKey().publicLine)
+        #expect(try Secrets.sshKeys().map(\.publicLine) == Secrets.sshKeys().map(\.publicLine))
     }
 }
 

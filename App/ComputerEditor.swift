@@ -52,10 +52,14 @@ struct ComputerEditor: View {
                             Text("This device's key").tag(Computer.SSHSignIn.key)
                         }
                         port("SSH port", $computer.sshPort)
+                        LabeledContent("Jump host") {
+                            TextField("None", text: Binding(get: { computer.jumpHost ?? "" }, set: { computer.jumpHost = $0.isEmpty ? nil : $0 }))
+                                .multilineTextAlignment(.trailing).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        }
                     }
                     port("Screen Sharing port", $computer.screenSharingPort)
                 } header: { Text("Screen Sharing") } footer: {
-                    if computer.usesTunnel { Text("Encrypts everything with SSH. The Mac needs Remote Login turned on. This device's key is in Settings.") } else {
+                    if computer.usesTunnel { Text("Encrypts everything with SSH. The Mac needs Remote Login turned on. This device's key is in Settings.\n\nA jump host is a machine to go through first, written name@address, with :port if it is not 22. It signs in with this device's key, so add the key to it.") } else {
                         Label { Text("Anyone on the same network could watch the screen and read what you type. Use this only on a network you trust.").foregroundStyle(Color.primary) } icon: {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                         }
@@ -202,6 +206,11 @@ struct ComputerEditor: View {
             return
         }
         if let saved = store.computers.first(where: { $0.id == computer.id }), saved.host != computer.host || saved.sshPort != computer.sshPort { computer.identity = nil }
+        if !(computer.jumpHost ?? "").isEmpty, computer.jump == nil {
+            toast = .failure("Write the jump host as name@address, with :port if it is not 22.")
+            return
+        }
+        if let saved = store.computers.first(where: { $0.id == computer.id }), saved.jumpHost != computer.jumpHost { computer.jumpIdentity = nil }
         do {
             if password != savedPassword { try Secrets.setPassword(password.isEmpty ? nil : password, computer.id) }
             try store.save(computer)

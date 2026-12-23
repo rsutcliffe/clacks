@@ -69,6 +69,29 @@ private final class Pixels: @unchecked Sendable {
         } catch TunnelError.newHost(let found) { return found }
     }
 
+    @Test func theSecondKeyIsTriedWhenTheFirstIsNotKnownThere() async throws {
+        let key = SSHKey.ecdsa(), server = try SSHServer(accepting: key)
+        let found = try await identity(server, key)
+        let tunnel = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .keys([SSHKey.ecdsa(), key]), known: found)
+        #expect(try await tunnel.run("echo hello") == Data("hello\n".utf8))
+        tunnel.close()
+    }
+
+    @Test func aMacIsReachedThroughAJumpHost() async throws {
+        let key = SSHKey(), jump = try SSHServer(accepting: key), mac = try SSHServer(accepting: key)
+        let jumpFound = try await identity(jump, key), macFound = try await identity(mac, key)
+        func through(_ jumpKnown: HostIdentity?, _ macKnown: HostIdentity?) async throws -> SSHTunnel {
+            try await SSHTunnel.connect(host: "127.0.0.1", port: mac.port, username: NSUserName(), signIn: .key(key), known: macKnown,
+                                        via: JumpHost(host: "127.0.0.1", port: jump.port, username: NSUserName(), signIn: .key(key), known: jumpKnown))
+        }
+        await #expect(throws: TunnelError.newJumpHost(jumpFound)) { _ = try await through(nil, nil) }
+        await #expect(throws: TunnelError.newHost(macFound)) { _ = try await through(jumpFound, nil) }
+        let tunnel = try await through(jumpFound, macFound)
+        #expect(try await tunnel.run("echo hello") == Data("hello\n".utf8))
+        #expect(mac.log.contains("Accepted publickey"))
+        tunnel.close()
+    }
+
     @Test func screenSharingAndCommandsThroughTheTunnel() async throws {
         let key = SSHKey(), server = try SSHServer(accepting: key)
         let found = try await identity(server, key)
