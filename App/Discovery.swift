@@ -41,7 +41,8 @@ import Observation
     }
 
     /// The Mac's own network name, such as "Studio.local", which stays right when its number changes.
-    static func hostName(of found: Found) async -> String? {
+    /// Not on the main actor: the callback below inherits where it is written, and the system runs it on another queue.
+    nonisolated static func hostName(of found: Found) async -> String? {
         let type = found.hasScreenSharing ? "_rfb._tcp" : FastLinkInfo.serviceType
         let answer = AsyncStream.makeStream(of: String.self)
         let box = Unmanaged.passRetained(Box(answer.continuation))

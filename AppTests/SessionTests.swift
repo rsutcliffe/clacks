@@ -1,6 +1,7 @@
 import FakeMac
 import FastLink
 import Foundation
+import Network
 import RFB
 import Testing
 import UIKit
@@ -128,5 +129,23 @@ import UIKit
         defer { session.stop(); window.isHidden = true }
         session.start()
         try await eventually("gives up at once", seconds: 4) { if case .problem(let why) = session.phase { why.contains("Screen Sharing") } else { false } }
+    }
+}
+
+/// The answer comes back on a background queue, which once crashed the app on every Add.
+@MainActor @Suite struct DiscoveryTests {
+    @Test func anAnnouncedMacGivesItsAddress() async throws {
+        let name = "Farside test \(UUID().uuidString.prefix(8))"
+        let listener = try NWListener(using: .tcp)
+        listener.service = NWListener.Service(name: name, type: "_rfb._tcp")
+        listener.newConnectionHandler = { $0.cancel() }
+        listener.start(queue: .global())
+        defer { listener.cancel() }
+        let host = await Discovery.hostName(of: .init(name: name, hasHelper: false, hasScreenSharing: true))
+        #expect(host?.hasSuffix(".local") == true)
+    }
+
+    @Test func aMacThatHasGoneGivesNothing() async {
+        #expect(await Discovery.hostName(of: .init(name: "Not here \(UUID().uuidString)", hasHelper: false, hasScreenSharing: true)) == nil)
     }
 }
