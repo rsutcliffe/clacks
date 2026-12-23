@@ -105,11 +105,12 @@ struct GlideTests {
 
     private final class Spy: Remote {
         var total = CGPoint.zero
+        var keys: [KeyPress] = [], typed: [String] = []
         func move(to p: CGPoint) {}
         func button(_ button: PointerButton, down: Bool, clicks: Int, at p: CGPoint) {}
         func scroll(dx: CGFloat, dy: CGFloat, at p: CGPoint) { total.x += dx; total.y += dy }
-        func key(_ key: KeyPress, down: Bool, isRepeat: Bool) {}
-        func type(_ text: String, modifiers: KeyModifiers) {}
+        func key(_ key: KeyPress, down: Bool, isRepeat: Bool) { keys.append(key) }
+        func type(_ text: String, modifiers: KeyModifiers) { typed.append(text) }
         func releaseAll() {}
     }
 

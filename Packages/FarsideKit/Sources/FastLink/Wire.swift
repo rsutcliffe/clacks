@@ -105,6 +105,9 @@ public struct KeyModifiers: OptionSet, Sendable, Hashable {
     public static let option = KeyModifiers(rawValue: 4), command = KeyModifiers(rawValue: 8), capsLock = KeyModifiers(rawValue: 16)
 }
 
+/// What a pencil is doing: touching, held just above the glass, or gone.
+public enum PenPhase: UInt8, Sendable { case down = 0, move, up, hover, away }
+
 public enum InputEvent: Equatable, Sendable {
     case move(ScreenPoint)
     case button(PointerButton, down: Bool, clicks: UInt8, at: ScreenPoint)
@@ -114,6 +117,13 @@ public enum InputEvent: Equatable, Sendable {
     case key(code: UInt16, down: Bool, modifiers: KeyModifiers, isRepeat: Bool)
     /// Typed text, or one character with modifiers held.
     case text(String, modifiers: KeyModifiers)
+    // The rest only to a helper that says it takes them.
+    /// The mouse moved this far, for programs that care how far and not where.
+    case nudge(dx: Int32, dy: Int32)
+    /// A button where the Mac's pointer already is.
+    case press(PointerButton, down: Bool)
+    /// A pencil. Pressure is 0...65535. Tilt is -1000...1000, right and up.
+    case pen(PenPhase, at: ScreenPoint, pressure: UInt16, tiltX: Int32, tiltY: Int32, clicks: UInt8)
 
     static let maxText = 4096
 
@@ -125,6 +135,10 @@ public enum InputEvent: Equatable, Sendable {
         case .scroll(let dx, let dy, let p): w.u8(3); w.i32(dx); w.i32(dy); w.u32(p.x); w.u32(p.y)
         case .key(let code, let down, let m, let again): w.u8(4); w.u16(code); w.u8(down ? 1 : 0); w.u8(m.rawValue); w.u8(again ? 1 : 0)
         case .text(let text, let m): w.u8(5); w.u8(m.rawValue); w.bytes(Data(text.utf8))
+        case .nudge(let dx, let dy): w.u8(6); w.i32(dx); w.i32(dy)
+        case .press(let b, let down): w.u8(7); w.u8(b.rawValue); w.u8(down ? 1 : 0)
+        case .pen(let phase, let p, let pressure, let x, let y, let clicks):
+            w.u8(8); w.u8(phase.rawValue); w.u32(p.x); w.u32(p.y); w.u16(pressure); w.i32(x); w.i32(y); w.u8(clicks)
         }
         return w.data
     }
@@ -149,6 +163,18 @@ public enum InputEvent: Equatable, Sendable {
             let modifiers = KeyModifiers(rawValue: try r.u8())
             guard r.remaining.count <= maxText else { throw LinkError.tooLarge }
             return .text(String(decoding: r.remaining, as: UTF8.self), modifiers: modifiers)
+        case 6:
+            let dx = try r.i32(), dy = try r.i32()
+            guard (-10_000...10_000).contains(dx), (-10_000...10_000).contains(dy) else { throw LinkError.unexpected }
+            return .nudge(dx: dx, dy: dy)
+        case 7:
+            guard let button = PointerButton(rawValue: try r.u8()) else { throw LinkError.unexpected }
+            return .press(button, down: try r.u8() != 0)
+        case 8:
+            guard let phase = PenPhase(rawValue: try r.u8()) else { throw LinkError.unexpected }
+            let p = try point(), pressure = try r.u16(), x = try r.i32(), y = try r.i32()
+            guard (-1000...1000).contains(x), (-1000...1000).contains(y) else { throw LinkError.unexpected }
+            return .pen(phase, at: p, pressure: pressure, tiltX: x, tiltY: y, clicks: min(max(try r.u8(), 1), 3))
         default: throw LinkError.unexpected
         }
     }
@@ -201,7 +227,8 @@ struct Capabilities: OptionSet, Equatable {
     static let clips = Capabilities(rawValue: 1 << 9)
     static let files = Capabilities(rawValue: 1 << 10)
     static let microphone = Capabilities(rawValue: 1 << 11)
-    static let mine: Capabilities = [.compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone]
+    static let precise = Capabilities(rawValue: 1 << 12)          // mouse movements and a pencil
+    static let mine: Capabilities = [.compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }

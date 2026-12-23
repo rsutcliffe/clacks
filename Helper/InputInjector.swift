@@ -7,6 +7,7 @@ final class InputInjector: @unchecked Sendable {
     private let source = CGEventSource(stateID: .hidSystemState)
     private var buttons = Set<PointerButton>(), keys = Set<UInt16>()
     private var position = CGPoint.zero
+    private var penNear = false
     private static let modifierKeys: Set<UInt16> = [54, 55, 56, 57, 58, 59, 60, 61, 62]
     private static let arrows: Set<UInt16> = [MacKey.left, MacKey.right, MacKey.up, MacKey.down]
     private static let navigation: Set<UInt16> = Set(MacKey.functionKeys).union([MacKey.home, MacKey.end, MacKey.pageUp, MacKey.pageDown, MacKey.forwardDelete])
@@ -38,6 +39,23 @@ final class InputInjector: @unchecked Sendable {
             key(code, down, modifiers, isRepeat)
         case .text(let text, let modifiers):
             if modifiers.isDisjoint(with: [.command, .control, .option]) { type(text) } else { shortcut(text, modifiers) }
+        case .nudge(let dx, let dy):
+            // From wherever the pointer is now: a game may have moved it back to the middle.
+            let from = CGEvent(source: nil)?.location ?? position
+            position = CGPoint(x: min(max(from.x + Double(dx), bounds.minX), bounds.maxX - 1), y: min(max(from.y + Double(dy), bounds.minY), bounds.maxY - 1))
+            let held = buttons.min { $0.rawValue < $1.rawValue }
+            let type: CGEventType = switch held { case .left: .leftMouseDragged; case .right: .rightMouseDragged; case .middle: .otherMouseDragged; case nil: .mouseMoved }
+            let event = mouse(type, position, held ?? .left)
+            event?.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx))        // the movement itself, even at an edge
+            event?.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy))
+            event?.post(tap: .cghidEventTap)
+        case .press(let button, let down):
+            position = CGEvent(source: nil)?.location ?? position
+            if down { buttons.insert(button) } else { guard buttons.remove(button) != nil else { return } }
+            press(button, down, 1)
+        case .pen(let phase, let p, let pressure, let x, let y, let clicks):
+            position = point(p)
+            pen(phase, Double(pressure) / 65535, CGVector(dx: Double(x) / 1000, dy: Double(y) / 1000), clicks)
         }
     }
 
@@ -45,8 +63,42 @@ final class InputInjector: @unchecked Sendable {
     func releaseAll() {
         for button in buttons { press(button, false, 1) }
         for code in keys { key(code, false, [], false) }
+        if penNear { proximity(false) }
         buttons = []
         keys = []
+    }
+
+    /// A pencil is a tablet's pen to the Mac: drawing programs read how hard it presses and how it leans.
+    private func pen(_ phase: PenPhase, _ pressure: Double, _ tilt: CGVector, _ clicks: UInt8) {
+        guard phase != .away else { if penNear { proximity(false) }; return }
+        if !penNear { proximity(true) }
+        let type: CGEventType
+        switch phase {
+        case .down: buttons.insert(.left); type = .leftMouseDown
+        case .up: guard buttons.remove(.left) != nil else { return }; type = .leftMouseUp
+        default: type = buttons.contains(.left) ? .leftMouseDragged : .mouseMoved
+        }
+        guard let event = mouse(type, position, .left) else { return }
+        event.setIntegerValueField(.mouseEventSubtype, value: 1)                    // a tablet point
+        event.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
+        event.setDoubleValueField(.mouseEventPressure, value: pressure)
+        event.setIntegerValueField(.tabletEventDeviceID, value: 1)
+        event.setIntegerValueField(.tabletEventPointX, value: Int64(position.x))
+        event.setIntegerValueField(.tabletEventPointY, value: Int64(position.y))
+        event.setDoubleValueField(.tabletEventPointPressure, value: pressure)
+        event.setDoubleValueField(.tabletEventTiltX, value: tilt.dx)
+        event.setDoubleValueField(.tabletEventTiltY, value: tilt.dy)
+        event.post(tap: .cghidEventTap)
+    }
+
+    private func proximity(_ near: Bool) {
+        penNear = near
+        guard let event = CGEvent(source: source) else { return }
+        event.type = .tabletProximity
+        event.setIntegerValueField(.tabletProximityEventDeviceID, value: 1)
+        event.setIntegerValueField(.tabletProximityEventPointerType, value: 1)      // the writing end
+        event.setIntegerValueField(.tabletProximityEventEnterProximity, value: near ? 1 : 0)
+        event.post(tap: .cghidEventTap)
     }
 
     private func mouse(_ type: CGEventType, _ p: CGPoint, _ button: PointerButton) -> CGEvent? {

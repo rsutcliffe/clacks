@@ -14,6 +14,8 @@ public enum FastEvent: Sendable {
     case clipsReady
     /// The helper takes files.
     case filesReady
+    /// The helper takes mouse movements and a pencil.
+    case preciseReady
     /// The helper takes a microphone, and whether that Mac has somewhere to play it.
     case micReady(Bool)
     /// Sent at the start, after every change, and in answer to `use`. An older helper never sends it.
@@ -345,6 +347,7 @@ public final class FastClient: @unchecked Sendable {
                 send(.capabilities, mine.encode())
                 if theirs.contains(.clips) { onEvent(.clipsReady) }
                 if theirs.contains(.files) { onEvent(.filesReady) }
+                if theirs.contains(.precise) { onEvent(.preciseReady) }
                 if theirs.contains(.viewSize), let viewSize {
                     var w = ByteWriter()
                     w.u16(UInt16(clamping: viewSize.width)); w.u16(UInt16(clamping: viewSize.height))

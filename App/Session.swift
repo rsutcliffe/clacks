@@ -32,6 +32,8 @@ import UniformTypeIdentifiers
     private(set) var sizes: ScreenSizes?
     /// The helper can send the Mac's sound.
     private(set) var canSound = false
+    /// The helper takes a pencil and mouse movements.
+    private(set) var takesPrecise = false
     /// Nil until the helper says. False where the Mac has nowhere to play a microphone.
     private(set) var canSpeak: Bool?
     /// Off at the start of every visit.
@@ -178,6 +180,7 @@ import UniformTypeIdentifiers
         apps = nil
         takesClips = false
         takesFiles = false
+        takesPrecise = false
         sending?.cancel()
         sending = nil
         windowApp = 0
@@ -465,7 +468,9 @@ import UniformTypeIdentifiers
         }
         guard let client = fast else { throw CancellationError() }
         guard self.run == run else { throw CancellationError() }
-        becameLive(.fast, FastRemote { [weak client] in client?.send($0) })
+        let remote = FastRemote { [weak client] in client?.send($0) }
+        remote.takesPrecise = takesPrecise               // it may have said so already
+        becameLive(.fast, remote)
         try await client.waitUntilEnded()
     }
 
@@ -480,6 +485,7 @@ import UniformTypeIdentifiers
         case .clipsReady: takesClips = true
         case .filesReady: takesFiles = true; sendWaiting()
         case .micReady(let has): canSpeak = has
+        case .preciseReady: takesPrecise = true; (screen.remote as? FastRemote)?.takesPrecise = true
         case .sizes(let s): took(s)
         case .covered(let name): covered(name)
         case .soundReady: canSound = true; applySound()

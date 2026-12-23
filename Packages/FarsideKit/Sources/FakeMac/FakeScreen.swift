@@ -160,6 +160,9 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
             if modifiers.isDisjoint(with: [.command, .control, .option]), let text = Self.characters[code] {
                 desktop.type(modifiers.contains(.shift) ? text.uppercased() : text)
             } else if code == MacKey.delete { desktop.deleteBack() } else { desktop.note("key \(code) \(Self.names(modifiers))") }
+        case .nudge(let dx, let dy): desktop.note("nudge \(dx) \(dy)")
+        case .press(_, let down): desktop.note("press \(down)")
+        case .pen(let phase, _, let pressure, let x, let y, _): desktop.note("pen \(phase) \(pressure) \(x) \(y)")
         case .text(let text, let modifiers):
             if modifiers.isEmpty { desktop.type(text) } else { desktop.note("shortcut \(Self.names(modifiers))+\(text)") }
         }
