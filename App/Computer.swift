@@ -30,6 +30,8 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     var wakesForNetwork: Bool?
     /// Its helper can send that signal to other Macs.
     var helperWakes: Bool?
+    /// Other names and numbers its helper says reach it, such as a Tailscale one.
+    var otherHosts: [String]?
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }

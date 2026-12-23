@@ -26,6 +26,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     /// Starts sending the Mac's sound to `send`, or stops when nil. `stop` also ends it.
     func sound(_ send: (@Sendable (Data) -> Void)?)
     func wakeInfo() -> WakeInfo?
+    /// Other names and numbers this Mac can be reached by. May take a moment.
+    func addresses() -> [String]
     /// The viewer's size in points. A screen that can take its shape does.
     func fit(width: Int, height: Int)
     /// How often the viewer can draw, and whether it can show colour for every pixel.
@@ -37,6 +39,7 @@ extension SharedScreen {
     public var hasSound: Bool { false }
     public func sound(_ send: (@Sendable (Data) -> Void)?) {}
     public func wakeInfo() -> WakeInfo? { nil }
+    public func addresses() -> [String] { [] }
     public func fit(width: Int, height: Int) {}
     public func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool) {}
 }
@@ -277,6 +280,13 @@ final class FastSession: @unchecked Sendable {
                 sendSizes()
             case .capabilities:
                 theirs = try Capabilities.decode(payload)
+                if theirs.contains(.addresses) {
+                    DispatchQueue.global(qos: .utility).async { [weak self, screen, queue] in
+                        let found = screen.addresses()
+                        guard !found.isEmpty else { return }
+                        queue.async { if let self, !self.closed, !self.ending { self.send(.addresses, Reach.encode(found)) } }
+                    }
+                }
             case .viewSize:
                 var r = ByteReader(payload)
                 let width = Int(try r.u16()), height = Int(try r.u16())
