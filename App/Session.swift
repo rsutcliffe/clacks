@@ -69,6 +69,8 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var macClipboard: Clip?
     /// The helper takes pictures, links and styled text.
     @ObservationIgnored private var takesClips = false
+    @ObservationIgnored private var takesFiles = false
+    @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var run = 0            // events from an earlier connection are ignored
     @ObservationIgnored private var meter: Task<Void, Never>?
     /// Watches for the helper while on Screen Sharing, as at a Mac's login window, where the helper is not yet running.
@@ -94,6 +96,10 @@ import UniformTypeIdentifiers
         self.store = store
         usesTrackpad = UserDefaults.standard.object(forKey: "usesTrackpad") as? Bool ?? (UIDevice.current.userInterfaceIdiom == .phone)
         screen.usesTrackpad = usesTrackpad
+        screen.onFiles = { [weak self] files in
+            files.forEach(Outbox.shared.add)
+            self?.sendWaiting()
+        }
         screen.stickyModifiers = { [weak self] in self?.modifiers.keys.reduce(into: []) { $0.formUnion($1) } ?? [] }
         screen.usedStickyModifiers = { [weak self] in
             guard let self, modifiers.values.contains(.once) else { return }
@@ -165,6 +171,9 @@ import UniformTypeIdentifiers
         displays = nil
         apps = nil
         takesClips = false
+        takesFiles = false
+        sending?.cancel()
+        sending = nil
         windowApp = 0
         sizes = nil; sizesProblem = nil; sizeAsked = nil; isChangingSize = false
         screen.pixelsPerPoint = nil
@@ -430,6 +439,7 @@ import UniformTypeIdentifiers
         case .clipboard(let text): take(Clip(text: text))
         case .clip(let clip): take(clip)
         case .clipsReady: takesClips = true
+        case .filesReady: takesFiles = true; sendWaiting()
         case .sizes(let s): took(s)
         case .covered(let name): covered(name)
         case .soundReady: canSound = true; applySound()
@@ -664,6 +674,31 @@ import UniformTypeIdentifiers
 
     /// Off, once, locked, off.
     func cycle(_ m: KeyModifiers) { modifiers[m] = switch modifiers[m] { case nil: .once; case .once: .locked; case .locked: nil } }
+
+    // MARK: Files
+
+    /// Sends whatever is waiting to the Mac's Downloads folder, one at a time.
+    func sendWaiting() {
+        guard !Outbox.shared.files.isEmpty, sending == nil else { return }
+        guard !isViewOnly else { toast = .failure("Turn off Look only to send files."); return }
+        guard takesFiles, let fast else {
+            if phase == .live { toast = .failure("Sending files needs the Farside Helper, up to date, on this Mac.") }
+            return
+        }
+        sending = Task {
+            while !Task.isCancelled, let url = Outbox.shared.files.first {
+                toast = .success("Sending \(url.lastPathComponent)")
+                do {
+                    let name = try await fast.send(file: url)
+                    toast = .success("Saved \(name) in Downloads on the Mac")
+                } catch {
+                    toast = .failure("\(url.lastPathComponent) was not sent. \(error.localizedDescription)")
+                }
+                Outbox.shared.done(url)
+            }
+            if !Task.isCancelled { sending = nil }      // a cancelled one has already been replaced
+        }
+    }
 
     // MARK: Clipboard
 

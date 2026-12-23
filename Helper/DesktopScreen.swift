@@ -243,6 +243,8 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         }
     }
 
+    func fileFolder() -> URL? { FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first }
+
     // MARK: Screens
 
     @MainActor private func readScreens() {

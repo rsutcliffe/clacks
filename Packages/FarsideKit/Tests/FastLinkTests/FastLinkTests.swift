@@ -706,6 +706,31 @@ private final class Decoder: @unchecked Sendable {
         #expect(throws: LinkError.self) { try client.send(Clip(png: Data(count: Clip.limit + 1))) }
     }
 
+    @Test func aFileArrivesInPiecesAndWritesOverNothing() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "farside-\(UUID().uuidString)")
+        let downloads = folder.appending(path: "downloads"), source = folder.appending(path: "photo.bin")
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let data = Data((0..<700_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        try data.write(to: source)
+        let server = FastServer(port: 47_976 + 24, serviceName: nil) { let screen = FakeScreen(desktop: desktop); screen.folder = downloads; return screen }
+        server.start(keys: [key])
+        let ready = Box(false)
+        let client = FastClient(host: "127.0.0.1", port: 48_000, key: key, deviceName: "iPad") { if case .filesReady = $0 { ready.set(true) } }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect(timeout: 20)
+        for _ in 0..<500 where !ready.now { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(try await client.send(file: source) == "photo.bin")
+        #expect(try await client.send(file: source) == "photo 2.bin")
+        #expect(try Data(contentsOf: downloads.appending(path: "photo 2.bin")) == data)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: downloads.path).sorted() == ["photo 2.bin", "photo.bin"])
+        #expect(FileTransfer.safeName("../../.ssh/authorized_keys") == "authorized_keys")
+        #expect(FileTransfer.safeName("..") == "File")
+        #expect(FileTransfer.safeName(".zshrc") == "zshrc")
+    }
+
     @Test func theViewerSaysHowFastItDrawsOnlyToAHelperThatListens() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         for (helper, port) in [(true, UInt16(47_972)), (false, 47_973)] {
