@@ -21,7 +21,9 @@ struct ViewerView: View {
                 .allowsHitTesting(session.phase == .live)
                 .accessibilityHidden(session.phase != .live)
                 .accessibilitySortPriority(-1)
+            ExternalDisplayRequest().frame(width: 0, height: 0).accessibilityHidden(true)
             if session.phase == .live {
+                if ExternalDisplay.shared.isShowing && !session.showsKeyboard { ShortcutDeck(session: session) }
                 if !session.hasPicture {
                     HStack(spacing: 14) { ProgressView(); Text("Waiting for the first picture").font(.headline) }
                         .padding(22).background(Color.card, in: .rect(cornerRadius: 20))
@@ -36,6 +38,8 @@ struct ViewerView: View {
             } else { StatusCard(session: session, macs: macs, open: open, close: close) }
         }
         .toast($session.toast)
+        .onAppear { ExternalDisplay.shared.screen = session.screen }
+        .onDisappear { if ExternalDisplay.shared.screen === session.screen { ExternalDisplay.shared.screen = nil } }
         .confirmationDialog("Install Farside Helper on \(session.computer.name)?", isPresented: $session.asksToInstallHelper, titleVisibility: .visible) {
             Button("Install") { session.installHelper() }
         } message: { Text(HelperSetup.whatHappens) }

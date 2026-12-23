@@ -36,6 +36,7 @@ struct Root: View {
             .overlay { cover }
         }
         .overlay { cover }
+        .onChange(of: isLocked || phase == .background, initial: true) { _, hidden in ExternalDisplay.shared.isCovered = hidden }
         .onChange(of: phase, initial: true) { _, now in
             switch now {
             case .active:
