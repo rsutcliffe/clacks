@@ -15,6 +15,8 @@ import UIKit
         while !check() { try #require(Date.now < end, what); try await Task.sleep(for: .milliseconds(20)) }
     }
 
+    init() { Session.helperPort = 47_990 }
+
     private func visit(_ computer: Computer, password: String?) throws -> (Session, ComputerStore, UIWindow) {
         let store = ComputerStore(folder: .temporaryDirectory.appending(path: UUID().uuidString))
         try store.save(computer)
@@ -88,7 +90,7 @@ import UIKit
     @Test func theHelperIsPreferredAndScreenSharingIsTheFallback() async throws {
         let desktop = FakeDesktop(width: 1600, height: 1000), mac = try FakeVNC(desktop: desktop)
         let port = Int(try await mac.start()), key = PairedKey.make()
-        let helper = FastServer(serviceName: nil) { FakeScreen(desktop: desktop) }
+        let helper = FastServer(port: Session.helperPort, serviceName: nil) { FakeScreen(desktop: desktop) }
         helper.start(keys: [key])
         defer { mac.stop(); helper.stop() }
         try await Task.sleep(for: .milliseconds(300))
@@ -131,7 +133,7 @@ import UIKit
 
     @Test func theScreenSizeIsRememberedAndPutBack() async throws {
         let desktop = FakeDesktop(width: 1800, height: 1200), key = PairedKey.make()
-        let helper = FastServer(serviceName: nil) { FakeScreen(desktop: desktop) }
+        let helper = FastServer(port: Session.helperPort, serviceName: nil) { FakeScreen(desktop: desktop) }
         helper.start(keys: [key])
         defer { helper.stop() }
         try await Task.sleep(for: .milliseconds(300))
@@ -163,7 +165,7 @@ import UIKit
     @Test func aSizeChangeThatShowsNothingIsReportedAndACoveredScreenIsNamed() async throws {
         let desktop = FakeDesktop(width: 1800, height: 1200), key = PairedKey.make()
         nonisolated(unsafe) var cover: String?      // set between the two visits
-        let helper = FastServer(serviceName: nil) {
+        let helper = FastServer(port: Session.helperPort, serviceName: nil) {
             let screen = FakeScreen(desktop: desktop)
             screen.keepsPicture = true
             screen.cover = cover
@@ -198,7 +200,7 @@ import UIKit
         let desktop = FakeDesktop(width: 1280, height: 800), key = PairedKey.make()
         let asleep = try FakeVNC(desktop: desktop, port: 47_950)
         defer { asleep.stop() }
-        let helper = FastServer(serviceName: nil) { FakeScreen(desktop: desktop) }
+        let helper = FastServer(port: Session.helperPort, serviceName: nil) { FakeScreen(desktop: desktop) }
         let signals = OSAllocatedUnfairLock(initialState: [[String]]())
         helper.sendWake = { addresses in
             signals.withLock { $0.append(addresses) }

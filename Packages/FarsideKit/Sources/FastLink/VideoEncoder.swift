@@ -11,13 +11,15 @@ struct EncodedFrame: Sendable {
 /// Hardware HEVC for a desktop. Plain real-time mode, because TBDisplay measured the "low latency" rate control
 /// at 41 ms a frame against 11 ms for this at 4480 x 2520.
 final class VideoEncoder: @unchecked Sendable {
-    let width: Int, height: Int
+    let width: Int, height: Int, fps: Int, fullColour: Bool
     private let session: VTCompressionSession
     var needsKeyframe = true                    // touch on the session's queue only
 
-    init(width: Int, height: Int, fps: Int, bitrate: Int) throws {
+    init(width: Int, height: Int, fps: Int, bitrate: Int, fullColour: Bool = false) throws {
         self.width = width
         self.height = height
+        self.fps = fps
+        self.fullColour = fullColour
         #if os(macOS)
         let specification = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
         #else
@@ -37,11 +39,14 @@ final class VideoEncoder: @unchecked Sendable {
             kVTCompressionPropertyKey_ExpectedFrameRate: fps,
             // The link never loses a frame, so a keyframe is only needed when the iPad asks. Regular ones would be bursts.
             kVTCompressionPropertyKey_MaxKeyFrameInterval: 1_000_000,
-            kVTCompressionPropertyKey_ColorPrimaries: kCVImageBufferColorPrimaries_ITU_R_709_2,
+            kVTCompressionPropertyKey_ColorPrimaries: kCVImageBufferColorPrimaries_P3_D65,
             kVTCompressionPropertyKey_TransferFunction: kCVImageBufferTransferFunction_ITU_R_709_2,
             kVTCompressionPropertyKey_YCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
         ]
         for (key, value) in settings { VTSessionSetProperty(session, key: key, value: value as CFTypeRef) }
+        // Colour for every pixel, so thin coloured text stays sharp. Apple's encoder lists this profile but the SDK
+        // has no name for it. An encoder without it refuses, and keeps the ordinary profile set above.
+        if fullColour { VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: "HEVC_Main444_AutoLevel" as CFString) }
         VTCompressionSessionPrepareToEncodeFrames(session)
     }
 

@@ -283,7 +283,8 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         stopGliding()
         guard !isViewOnly, let glide = Glide(velocity) else { return }
         let link = CADisplayLink(target: self, selector: #selector(glideOn))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        let fastest = Float(window?.screen.maximumFramesPerSecond ?? 60)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: fastest, preferred: fastest)
         link.add(to: .main, forMode: .common)
         gliding = (glide, link)
     }
