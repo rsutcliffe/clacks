@@ -9,10 +9,15 @@ final class SoundPlayer: @unchecked Sendable {
 
     init(_ buffer: SoundBuffer) { self.buffer = buffer }
 
-    func start() throws {
+    /// The microphone needs a session that records as well as plays.
+    static func prepare(recording: Bool) throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, options: .mixWithOthers)
+        try session.setCategory(recording ? .playAndRecord : .playback, options: recording ? [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP] : .mixWithOthers)
         try session.setActive(true)
+    }
+
+    func start(recording: Bool = false) throws {
+        try Self.prepare(recording: recording)
         let format = AVAudioFormat(standardFormatWithSampleRate: SoundBuffer.rate, channels: 2)!
         let node = Self.node(buffer, format)
         engine.attach(node)

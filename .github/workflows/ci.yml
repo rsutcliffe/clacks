@@ -18,6 +18,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test the shared code
         run: swift test --package-path Packages/FarsideKit --jobs 3
+      - name: Test the microphone driver
+        run: ./Scripts/test-driver.sh
       - name: Build the app and the helper
         run: |
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen

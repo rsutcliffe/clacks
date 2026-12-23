@@ -49,6 +49,7 @@ enum MessageType: UInt8 {
     case window                               // one app's window on its own: the app's number, or 0 for the whole screen
     case clip                                 // a picture, a link or styled text, with its plain text
     case fileStart, fileData, fileEnd, fileDone    // a file from the iPad, and what became of it
+    case micReady, mic                        // whether the Mac can be spoken to, and the iPad's microphone, compressed
 }
 
 struct ByteWriter {
@@ -199,7 +200,8 @@ struct Capabilities: OptionSet, Equatable {
     static let window = Capabilities(rawValue: 1 << 8)
     static let clips = Capabilities(rawValue: 1 << 9)
     static let files = Capabilities(rawValue: 1 << 10)
-    static let mine: Capabilities = [.compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files]
+    static let microphone = Capabilities(rawValue: 1 << 11)
+    static let mine: Capabilities = [.compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }

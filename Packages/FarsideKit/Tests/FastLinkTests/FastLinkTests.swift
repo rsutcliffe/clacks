@@ -731,6 +731,24 @@ private final class Decoder: @unchecked Sendable {
         #expect(FileTransfer.safeName(".zshrc") == "zshrc")
     }
 
+    @Test func theMacHearsTheMicrophoneOnlyWhereItCanPlayIt() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let server = FastServer(port: 47_976 + 26, serviceName: nil) { let screen = FakeScreen(desktop: desktop); screen.hasMicrophone = true; return screen }
+        server.start(keys: [key])
+        let ready = Box(false)
+        let client = FastClient(host: "127.0.0.1", port: 48_002, key: key, deviceName: "iPad") { if case .micReady(true) = $0 { ready.set(true) } }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect(timeout: 20)
+        for _ in 0..<500 where !ready.now { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(ready.now)
+        client.speak(Data((0..<19_200).map { UInt8($0 % 7) }))          // a tenth of a second
+        for _ in 0..<500 where !desktop.events.contains("heard true") { try await Task.sleep(for: .milliseconds(20)) }
+        client.speak(nil)
+        for _ in 0..<500 where !desktop.events.contains("microphone off") { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(desktop.events.contains("heard true") && desktop.events.contains("microphone off"))
+    }
+
     @Test func theViewerSaysHowFastItDrawsOnlyToAHelperThatListens() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         for (helper, port) in [(true, UInt16(47_972)), (false, 47_973)] {
