@@ -397,11 +397,13 @@ import UIKit
         }
     }
 
+    private static let pictureContext = CIContext()
+
     private func keepLastScreen() {
         let image: UIImage? = if route == .fast {
             screen.video.sampleBufferRenderer.displayedPixelBuffer().flatMap { buffer in
                 let ci = CIImage(cvPixelBuffer: buffer)
-                return CIContext().createCGImage(ci, from: ci.extent).flatMap { UIImage(cgImage: $0).smaller }
+                return Self.pictureContext.createCGImage(ci, from: ci.extent).flatMap { UIImage(cgImage: $0).smaller }
             }
         } else { screen.picture?.snapshot() }
         if let image { store.setLastScreen(image, computer.id) }

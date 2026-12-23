@@ -341,7 +341,7 @@ private final class Decoder: @unchecked Sendable {
         try await eventually("sound") { bytes.now > 48_000 }
         var left = [Float](repeating: 0, count: 480), right = left
         buffer.read(left: &left, right: &right, frames: 480)
-        #expect(left == right && left.max()! > 0.2 && left.min()! < -0.2)
+        #expect(zip(left, right).allSatisfy { abs($0 - $1) < 0.05 } && left.max()! > 0.2 && left.min()! < -0.2)
 
         client.useSound(false)
         try await Task.sleep(for: .milliseconds(500))
@@ -362,7 +362,106 @@ private final class Decoder: @unchecked Sendable {
         buffer.read(left: &left, right: &right, frames: 100)
         #expect(left.allSatisfy { $0 == 0 } && buffer.queuedFrames == 100)          // still filling
         for _ in 0..<100 { buffer.add(Data(repeating: 1, count: 1_920)) }
-        #expect(buffer.queuedFrames <= 12_000)
+        #expect(buffer.queuedFrames <= 48_000)                                      // never grows past its ring
+        buffer.read(left: &left, right: &right, frames: 100)
+        #expect(buffer.queuedFrames <= 3_840)                                       // and the reader skips forward
+    }
+
+    private static func samples(_ values: some Sequence<Int16>) -> Data {
+        var data = Data()
+        for v in values { for _ in 0..<2 { data.append(UInt8(UInt16(bitPattern: v) & 0xFF)); data.append(UInt8(UInt16(bitPattern: v) >> 8)) } }
+        return data
+    }
+
+    @Test func theSoundBufferKeepsOrderAndFadesAtTheEdges() {
+        let buffer = SoundBuffer()
+        var next: Int16 = 0
+        func add(_ count: Int) { buffer.add(Self.samples((0..<count).map { _ in next &+= 1; return next })) }
+        var left = [Float](repeating: 0, count: 960), right = left, heard: [Float] = []
+        add(3_840)
+        for round in 0..<120 {                                      // more than once round the ring
+            buffer.read(left: &left, right: &right, frames: 480)
+            #expect(left == right)
+            if round > 0, round < 60 { heard += left.prefix(480) }
+            add(480)
+            if next > 30_000 { next = 0 }
+        }
+        #expect(zip(heard, heard.dropFirst()).allSatisfy { abs($1 - $0 - 1 / 32_768) < 0.000001 })
+        for _ in 0..<7 { buffer.read(left: &left, right: &right, frames: 480) }      // 480 frames are left
+        buffer.read(left: &left, right: &right, frames: 960)
+        #expect(left[0] != 0 && left[479] == 0 && left[959] == 0)   // runs dry quietly
+    }
+
+    @Test func compressedSoundComesBackAndIsSmall() throws {
+        let encoder = try #require(SoundCodec.Encoder()), decoder = try #require(SoundCodec.Decoder())
+        let tone = Self.samples((0..<48_000).map { Int16(8_000 * sin(Double($0) * 2 * .pi * 440 / SoundBuffer.rate)) })
+        let packets = encoder.encode(tone)
+        #expect(packets.count > 90 && packets.reduce(0) { $0 + $1.count } < tone.count / 8)
+        let back = packets.reduce(into: Data()) { $0 += decoder.decode($1) }
+        let values = back.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }.dropFirst(9_600)
+        let loudness = sqrt(values.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(values.count))
+        #expect(abs(loudness - 8_000 / sqrt(2)) < 600)
+    }
+
+    @Test func silenceStopsBeingSent() {
+        var gate = SilenceGate()
+        let quiet = Data(count: 1_920), loud = Data(repeating: 1, count: 1_920)
+        let first = gate.passes(loud)
+        #expect(first)
+        var sent = 0
+        for _ in 0..<100 where gate.passes(quiet) { sent += 1 }
+        #expect(sent == 20)
+        let again = gate.passes(loud), after = gate.passes(quiet)
+        #expect(again && after)
+    }
+
+    @Test(arguments: [(true, true, true), (false, true, false), (true, false, false)])
+    func soundWorksWithAnOlderSide(app: Bool, helper: Bool, compressed: Bool) async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let port: UInt16 = 47_960 + (app ? 0 : 1) + (helper ? 0 : 2)
+        let bytes = Box(0), ready = Box(false), packed = Box(false)
+        let server = FastServer(port: port, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.wake = WakeInfo(addresses: ["02:00:00:00:00:01"], wakes: true)
+            screen.wakeTakes = 3
+            return screen
+        }
+        server.speaksCapabilities = helper
+        server.start(keys: [key])
+        let woke = Box(false)
+        let client = FastClient(host: "127.0.0.1", port: port, key: key, deviceName: "iPad") {
+            switch $0 {
+            case .soundReady: ready.set(true)
+            case .sound(let data): bytes.change { $0 += data.count }
+            case .wakeInfo: woke.set(true)
+            default: break
+            }
+        }
+        client.speaksCapabilities = app
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect()
+        try await eventually("sound offered before the slow waking details") { ready.now }
+        #expect(!woke.now)
+        client.useSound(true)
+        try await eventually("sound") { bytes.now > 48_000 }
+        packed.set(client.isDecodingSound)
+        #expect(packed.now == compressed)
+        try await eventually("waking details follow") { woke.now }
+    }
+
+    @Test func anUnchangedPointerIsNotDrawnTwice() throws {
+        func image(_ grey: CGFloat) throws -> CGImage {
+            let c = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.setFillColor(CGColor(gray: grey, alpha: 1))
+            c.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+            return try #require(c.makeImage())
+        }
+        let first = PointerDrawing(try image(0.2), hotX: 1, hotY: 1)
+        let same = PointerDrawing(try image(0.2), hotX: 1, hotY: 1)
+        #expect(first != nil && first == same)
+        #expect(first != PointerDrawing(try image(0.8), hotX: 1, hotY: 1))
+        #expect(first != PointerDrawing(try image(0.2), hotX: 2, hotY: 1))
     }
 
     @Test func wakingDetailsAreReadFromAMac() {
