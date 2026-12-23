@@ -213,6 +213,20 @@ import UIKit
         #expect(view.zoom == 1)
     }
 
+    @Test func aMonitorTakesThePictureAndGivesItBack() {
+        let screen = ScreenView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        screen.showContent(CGSize(width: 1920, height: 1080), isVideo: true)
+        let monitor = UIView(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        screen.away = monitor
+        #expect(screen.picture?.superview === monitor)
+        #expect(screen.viewport.bounds == monitor.bounds.size)
+        screen.away = nil
+        #expect(screen.picture?.superview === screen)
+        #expect(screen.viewport.bounds == screen.bounds.size)
+        #expect(Set(Shortcut.all.map(\.id)).count == Shortcut.all.count)
+        #expect(Shortcut.usual.split(separator: ",").allSatisfy { id in Shortcut.all.contains { $0.id == id } })
+    }
+
     @Test func theMacsOtherScreenCanBeShown() async throws {
         let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make()
         let helper = FastServer(port: Session.helperPort, serviceName: nil) {

@@ -6,6 +6,19 @@ import UIKit
 final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPointerInteractionDelegate {
     var remote: (any Remote)?
     var usesTrackpad = false { didSet { resetGestures() } }
+    /// A monitor's view, while the picture is shown there and this one is the trackpad.
+    var away: UIView? {
+        didSet {
+            guard away !== oldValue else { return }
+            let host = away ?? self
+            if let picture { host.insertSubview(picture, at: 0) }
+            host.layer.addSublayer(pointerLayer)
+            resetGestures()
+            updateInset()
+            layoutPicture()
+        }
+    }
+    private var isTrackpad: Bool { usesTrackpad || away != nil }
     var isViewOnly = false { didSet { if isViewOnly { releaseEverything() } } }
     var stickyModifiers: () -> KeyModifiers = { [] }
     var usedStickyModifiers: () -> Void = {}
@@ -52,8 +65,13 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        picture?.frame = bounds
-        viewport.bounds = bounds.size
+        layoutPicture()
+    }
+
+    func layoutPicture() {
+        let size = (away ?? self).bounds
+        picture?.frame = size
+        viewport.bounds = size.size
         place()
     }
 
@@ -186,7 +204,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         // Counting taps here, not waiting for a double tap, lets a single click go out at once.
         let again = Date.now.timeIntervalSince(lastTap.time) < 0.4 && hypot(place.x - lastTap.place.x, place.y - lastTap.place.y) < 30
         let count = again ? lastTap.count + 1 : 1
-        if !usesTrackpad { movePointer(to: again ? pointer : viewport.unit(at: place)) }      // a double click must land on one spot
+        if !isTrackpad { movePointer(to: again ? pointer : viewport.unit(at: place)) }      // a double click must land on one spot
         lastTap = (.now, place, count)
         press(.left, true, clicks: count)
         press(.left, false, clicks: count)
@@ -194,7 +212,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     @objc private func twoFingerTapped(_ g: UITapGestureRecognizer) {
         becomeFirstResponder()
-        if !usesTrackpad { movePointer(to: viewport.unit(at: g.location(in: self))) }
+        if !isTrackpad { movePointer(to: viewport.unit(at: g.location(in: self))) }
         press(.right, true)
         press(.right, false)
     }
@@ -204,14 +222,14 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         switch g.state {
         case .began:
             becomeFirstResponder()
-            if !usesTrackpad { movePointer(to: viewport.unit(at: place)) }
+            if !isTrackpad { movePointer(to: viewport.unit(at: place)) }
             holdFrom = place
             dragging = true
             press(.left, true)
             UIImpactFeedbackGenerator(style: .medium, view: self).impactOccurred(at: place)
         case .changed:
             guard dragging else { return }
-            if usesTrackpad { nudge(by: CGPoint(x: place.x - holdFrom.x, y: place.y - holdFrom.y), speed: 0); holdFrom = place } else { movePointer(to: viewport.unit(at: place), follow: true) }
+            if isTrackpad { nudge(by: CGPoint(x: place.x - holdFrom.x, y: place.y - holdFrom.y), speed: 0); holdFrom = place } else { movePointer(to: viewport.unit(at: place), follow: true) }
         case .ended, .cancelled, .failed:
             guard dragging else { return }
             dragging = false
@@ -224,7 +242,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         let d = g.translation(in: self), v = g.velocity(in: self)
         g.setTranslation(.zero, in: self)
         guard g.state == .changed || g.state == .ended else { return }
-        if usesTrackpad { nudge(by: d, speed: hypot(v.x, v.y)) } else if viewport.isZoomed { viewport.pan(by: d) } else {
+        if isTrackpad { nudge(by: d, speed: hypot(v.x, v.y)) } else if viewport.isZoomed { viewport.pan(by: d) } else {
             scroll(d, at: g.location(in: self))
             if g.state == .ended { glide(v) }
         }
@@ -248,7 +266,8 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     private var isPinching = false
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {
-        let centre = g.location(in: self)
+        // With the picture on a monitor, the fingers are not over anything in it: zoom about the pointer.
+        let centre = away == nil ? g.location(in: self) : viewport.point(for: pointer)
         switch g.state {
         case .began: isPinching = true; pinchCentre = centre
         case .changed:
@@ -261,7 +280,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     private func scroll(_ d: CGPoint, at place: CGPoint) {
         guard !isViewOnly, d != .zero else { return }
-        if !usesTrackpad, pointerTouches == 0 { pointer = viewport.unit(at: place); lastLocalMove = .now; placePointer() }
+        if !isTrackpad, pointerTouches == 0 { pointer = viewport.unit(at: place); lastLocalMove = .now; placePointer() }
         send(scroll: d)
     }
 
@@ -397,12 +416,15 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     func deleteBackward() { tapKey(0x2A) }
 
     /// Presses and lets go of one key, with whatever modifiers are switched on in the key row.
-    func tapKey(_ hid: Int, _ extra: KeyModifiers = []) {
+    func tapKey(_ hid: Int, _ extra: KeyModifiers = [], character: String = "") {
         guard !isViewOnly else { return }
-        let characters = hid == 0x2C ? " " : ""
+        let characters = character.isEmpty && hid == 0x2C ? " " : character
         let press = KeyPress(hid: hid, characters: characters, plain: characters, modifiers: stickyModifiers().union(extra))
-        remote?.key(press, down: true, isRepeat: false)
-        remote?.key(press, down: false, isRepeat: false)
+        // Paste brings this device's clipboard first, and Copy and Cut fetch the Mac's, as from a keyboard.
+        if character.isEmpty || !intercept(press) {
+            remote?.key(press, down: true, isRepeat: false)
+            remote?.key(press, down: false, isRepeat: false)
+        }
         usedStickyModifiers()
     }
 
@@ -476,7 +498,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     }
 
     private func updateInset() {
-        let covered = keyRowHeight > 0 || showsKeyboard ? min(keyboardHeight + keyRowHeight, bounds.height * 0.75) : 0
+        let covered = away == nil && (keyRowHeight > 0 || showsKeyboard) ? min(keyboardHeight + keyRowHeight, bounds.height * 0.75) : 0
         guard covered != viewport.bottomInset else { return }
         var next = viewport
         next.bottomInset = covered
