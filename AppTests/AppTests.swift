@@ -90,13 +90,27 @@ struct GlideTests {
 }
 
 @MainActor struct ScrollScaleTests {
+    @Test func threeFingerSwipesAndTrackpadPinchesBecomeMacShortcuts() {
+        let view = ScreenView(frame: CGRect(x: 0, y: 0, width: 1000, height: 625)), spy = Spy()
+        view.remote = spy
+        view.swiped(.left)
+        view.swiped(.up)
+        #expect(spy.keys.map(\.hid) == [0x4F, 0x4F, 0x52, 0x52] && spy.keys.allSatisfy { $0.modifiers == .control })
+        view.magnify(by: 1.1)
+        #expect(spy.typed.isEmpty)
+        view.magnify(by: 1.35)          // 1.485 in all: two steps
+        view.magnify(by: 0.6)
+        #expect(spy.typed == ["=", "=", "-", "-"])
+    }
+
     private final class Spy: Remote {
         var total = CGPoint.zero
+        var keys: [KeyPress] = [], typed: [String] = []
         func move(to p: CGPoint) {}
         func button(_ button: PointerButton, down: Bool, clicks: Int, at p: CGPoint) {}
         func scroll(dx: CGFloat, dy: CGFloat, at p: CGPoint) { total.x += dx; total.y += dy }
-        func key(_ key: KeyPress, down: Bool, isRepeat: Bool) {}
-        func type(_ text: String, modifiers: KeyModifiers) {}
+        func key(_ key: KeyPress, down: Bool, isRepeat: Bool) { keys.append(key) }
+        func type(_ text: String, modifiers: KeyModifiers) { typed.append(text) }
         func releaseAll() {}
     }
 

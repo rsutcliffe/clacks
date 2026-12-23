@@ -30,6 +30,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Steady on a poor network.** Where it can, the helper link uses QUIC, so a lost piece of picture does not hold up the pointer or the sound. Where QUIC is blocked it connects as before.
 - **Home and away.** A Mac with the helper tells the iPad its other addresses, a Tailscale one included, and Farside uses whichever answers. There is nothing to set up.
 - **Typing.** Optionally comes closer to the text box you click in (with the helper).
+- **Pencil, mouse and swipes.** With the helper, Apple Pencil presses, leans and hovers as a tablet's pen does, and a mouse can be locked to the Mac for games and 3D. A three-finger swipe changes desktop or shows Mission Control, and pinching on a trackpad zooms the app on the Mac.
 - **Microphone.** Apps on the Mac can hear you. Click Install next to Farside Microphone in the helper (it asks for an administrator's password), tap Mic on the iPad, and choose Farside Microphone as the Mac's microphone. It is Farside's own driver: nothing else to download.
 - **Files.** With the helper, drag a file onto the Mac's screen, or share it to Farside from another app, and it lands in Downloads on the Mac.
 - **Clipboard.** With the helper, pictures, links and styled text cross as well as plain text, up to 8 MB. What password managers copy stays on the Mac.

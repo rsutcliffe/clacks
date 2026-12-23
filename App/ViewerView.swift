@@ -224,6 +224,11 @@ private struct ControlBar: View {
             } else {
                 Text(session.route == .fast ? "Update the helper on this Mac to list its apps" : "The list of apps needs the Farside Helper")
             }
+            if session.takesPrecise {
+                Button("Lock the mouse, for games and 3D", systemImage: "computermouse") {
+                    if GameMouse.isPlugged { GameMouse.show(over: session.screen) } else { session.toast = .failure("Connect a mouse or trackpad to this device first.") }
+                }
+            }
             Section("Mac shortcuts") {
                 Button("Spotlight", systemImage: "magnifyingglass") { session.screen.tapKey(0x2C, .command) }
                 Button("Mission Control", systemImage: "rectangle.3.group") { session.screen.tapKey(0x52, .control) }

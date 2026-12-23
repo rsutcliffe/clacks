@@ -120,6 +120,12 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     }
 
     private func movePointer(to p: CGPoint, follow: Bool = false) {
+        drawPointer(at: p, follow: follow)
+        if !isViewOnly { remote?.move(to: p) }
+        onActivity()
+    }
+
+    private func drawPointer(at p: CGPoint, follow: Bool = false) {
         lastLocalMove = .now
         pointer = p
         pointerVisible = true
@@ -128,9 +134,32 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         CATransaction.setDisableActions(true)
         placePointer()
         CATransaction.commit()
-        if !isViewOnly { remote?.move(to: p) }
+    }
+
+    // MARK: Pencil
+
+    private var takesPen: Bool { !isViewOnly && remote?.takesPrecise == true }
+
+    /// To a helper that knows about pencils, the tip is a tablet's pen. Otherwise it is a mouse, through the gestures.
+    private func pen(_ touches: Set<UITouch>, _ phase: PenPhase) {
+        guard takesPen, let touch = touches.first(where: { $0.type == .pencil }) else { return }
+        let p = viewport.unit(at: touch.location(in: self))
+        drawPointer(at: p)
+        let lean = cos(touch.altitudeAngle), round = touch.azimuthAngle(in: self)
+        // A pencil with no pressure sensor reports none: it presses evenly.
+        let pressure = touch.maximumPossibleForce > 0 && touch.force > 0 ? touch.force / touch.maximumPossibleForce : 0.5
+        remote?.pen(phase, at: p, pressure: phase == .up ? 0 : pressure, tilt: CGVector(dx: cos(round) * lean, dy: -sin(round) * lean), clicks: max(touch.tapCount, 1))
+        if phase == .up { remote?.pen(.away, at: p, pressure: 0, tilt: .zero, clicks: 1) }
         onActivity()
     }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { !(touch.type == .pencil && takesPen) }
+
+    // MARK: Locked mouse
+
+    func nudgeMac(dx: CGFloat, dy: CGFloat) { if !isViewOnly { remote?.nudge(dx: dx, dy: dy) } }
+    func pressMac(_ button: PointerButton, down: Bool) { if !isViewOnly { remote?.press(button, down: down) } }
+    func wheel(dx: CGFloat, dy: CGFloat) { if !isViewOnly { send(scroll: CGPoint(x: dx, y: dy)) } }
 
     private func press(_ button: PointerButton, _ down: Bool, clicks: Int = 1) {
         guard !isViewOnly else { return }
@@ -167,6 +196,13 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     private lazy var pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched))
     private lazy var wheel = UIPanGestureRecognizer(target: self, action: #selector(wheelTurned))
     private lazy var hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered))
+    private lazy var trackpadPinch = UIPinchGestureRecognizer(target: self, action: #selector(trackpadPinched))
+    private lazy var spaceSwipes = [UISwipeGestureRecognizer.Direction.left, .right, .up, .down].map { direction in
+        let g = UISwipeGestureRecognizer(target: self, action: #selector(threeFingersSwiped))
+        g.numberOfTouchesRequired = 3
+        g.direction = direction
+        return g
+    }
     private var dragging = false
     private var holdFrom = CGPoint.zero
     private var pinchCentre = CGPoint.zero
@@ -184,7 +220,9 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         tap.allowedTouchTypes = finger + pen
         pencil.allowedTouchTypes = pen
         wheel.allowedTouchTypes = []                       // scrolling devices only
-        for g in [tap, twoFingerTap, hold, slide, twoFingerSlide, pencil, pinch, wheel, hover] as [UIGestureRecognizer] {
+        trackpadPinch.allowedTouchTypes = []               // and pinching devices only
+        for g in spaceSwipes { g.allowedTouchTypes = finger }
+        for g in [tap, twoFingerTap, hold, slide, twoFingerSlide, pencil, pinch, trackpadPinch, wheel, hover] + spaceSwipes as [UIGestureRecognizer] {
             g.delegate = self
             g.cancelsTouchesInView = false
             addGestureRecognizer(g)
@@ -198,6 +236,37 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         Set([g, other]) == Set([pinch, twoFingerSlide]) || g === hover || other === hover
+    }
+
+    /// Fingers on the glass zoom this picture. A pinch on a trackpad goes to the app on the Mac.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        if g === pinch { return event.type != .transform }
+        if g === trackpadPinch { return event.type == .transform }
+        return true
+    }
+
+    private var magnified: CGFloat = 1
+    @objc private func trackpadPinched(_ g: UIPinchGestureRecognizer) {
+        if g.state == .began { magnified = 1 }
+        magnify(by: g.scale)
+        g.scale = 1
+    }
+
+    /// The Mac takes no pinch from another program, so each fifth of a pinch is one Command-Plus or Command-Minus.
+    func magnify(by factor: CGFloat) {
+        guard !isViewOnly else { return }
+        magnified *= factor
+        while magnified >= 1.2 { magnified /= 1.2; remote?.type("=", modifiers: .command); onActivity() }
+        while magnified <= 1 / 1.2 { magnified *= 1.2; remote?.type("-", modifiers: .command); onActivity() }
+    }
+
+    @objc private func threeFingersSwiped(_ g: UISwipeGestureRecognizer) { swiped(g.direction) }
+
+    /// As on a Mac's trackpad: fingers left shows the space to the right, up shows Mission Control, down the app's windows.
+    func swiped(_ direction: UISwipeGestureRecognizer.Direction) {
+        let arrow = switch direction { case .left: 0x4F; case .right: 0x50; case .up: 0x52; default: 0x51 }
+        tapKey(arrow, .control)
+        onActivity()
     }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
@@ -271,6 +340,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {
         // With the picture on a monitor, the fingers are not over anything in it: zoom about the pointer.
         let centre = away == nil ? g.location(in: self) : viewport.point(for: pointer)
+        guard g.numberOfTouches < 3 else { return }        // three fingers are for swiping
         switch g.state {
         case .began: isPinching = true; pinchCentre = centre
         case .changed:
@@ -334,12 +404,18 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     // MARK: Mouse and trackpad
 
     private var mouseButtons = Set<PointerButton>()
+    private var hoveringPen = false
     private var pointerTouches: Int { mouseButtons.count }
 
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? { .hidden() }
 
     @objc private func hovered(_ g: UIHoverGestureRecognizer) {
-        if g.state == .began || g.state == .changed, mouseButtons.isEmpty, !dragging { movePointer(to: viewport.unit(at: g.location(in: self))) }
+        let p = viewport.unit(at: g.location(in: self))
+        if takesPen, g.zOffset > 0 || hoveringPen {          // a pencil held above the glass
+            hoveringPen = g.state == .began || g.state == .changed
+            drawPointer(at: p)
+            remote?.pen(hoveringPen ? .hover : .away, at: p, pressure: 0, tilt: .zero, clicks: 1)
+        } else if g.state == .began || g.state == .changed, mouseButtons.isEmpty, !dragging { movePointer(to: p) }
     }
 
     @objc private func wheelTurned(_ g: UIPanGestureRecognizer) {
@@ -370,10 +446,11 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         stopGliding()
         becomeFirstResponder()
         mouse(touches, event, ended: false)
+        pen(touches, .down)
     }
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: false) }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: true) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: true) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: false); pen(touches, .move) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: true); pen(touches, .up) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: true); pen(touches, .up) }
 
     // MARK: Keyboard
 

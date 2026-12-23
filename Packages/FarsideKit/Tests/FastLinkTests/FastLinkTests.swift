@@ -749,6 +749,24 @@ private final class Decoder: @unchecked Sendable {
         #expect(desktop.events.contains("heard true") && desktop.events.contains("microphone off"))
     }
 
+    @Test func aPencilAndMouseMovementsReachAHelperThatTakesThem() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let server = FastServer(port: 47_976 + 28, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [key])
+        let ready = Box(false)
+        let client = FastClient(host: "127.0.0.1", port: 48_004, key: key, deviceName: "iPad") { if case .preciseReady = $0 { ready.set(true) } }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect(timeout: 20)
+        for _ in 0..<500 where !ready.now { try await Task.sleep(for: .milliseconds(20)) }
+        client.send(.nudge(dx: -3, dy: 7))
+        client.send(.press(.left, down: true))
+        client.send(.pen(.down, at: ScreenPoint(x: 500_000, y: 500_000), pressure: 32_768, tiltX: -500, tiltY: 250, clicks: 1))
+        let wanted = ["nudge -3 7", "press true", "pen down 32768 -500 250"]
+        for _ in 0..<500 where !wanted.allSatisfy(desktop.events.contains) { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(wanted.allSatisfy(desktop.events.contains))
+    }
+
     @Test func theViewerSaysHowFastItDrawsOnlyToAHelperThatListens() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         for (helper, port) in [(true, UInt16(47_972)), (false, 47_973)] {

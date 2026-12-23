@@ -12,6 +12,18 @@ import RFB
     func key(_ key: KeyPress, down: Bool, isRepeat: Bool)
     func type(_ text: String, modifiers: KeyModifiers)
     func releaseAll()
+    /// Whether the other end takes a pencil and mouse movements.
+    var takesPrecise: Bool { get }
+    func nudge(dx: CGFloat, dy: CGFloat)
+    func press(_ button: PointerButton, down: Bool)
+    func pen(_ phase: PenPhase, at p: CGPoint, pressure: CGFloat, tilt: CGVector, clicks: Int)
+}
+
+extension Remote {
+    var takesPrecise: Bool { false }
+    func nudge(dx: CGFloat, dy: CGFloat) {}
+    func press(_ button: PointerButton, down: Bool) {}
+    func pen(_ phase: PenPhase, at p: CGPoint, pressure: CGFloat, tilt: CGVector, clicks: Int) {}
 }
 
 /// One physical key: its place on the keyboard (USB HID usage) and what it types here.
@@ -32,6 +44,29 @@ struct KeyPress: Equatable {
     private var held: [Int: UInt16] = [:]
     private var buttons = Set<PointerButton>(), last = ScreenPoint(x: 0, y: 0)
     private var owedX: CGFloat = 0, owedY: CGFloat = 0
+    var takesPrecise = false
+    private var movedX: CGFloat = 0, movedY: CGFloat = 0
+    private var pressedInPlace = Set<PointerButton>()
+
+    func nudge(dx: CGFloat, dy: CGFloat) {
+        movedX += dx; movedY += dy
+        let x = movedX.rounded(.towardZero), y = movedY.rounded(.towardZero)
+        guard x != 0 || y != 0 else { return }
+        movedX -= x; movedY -= y
+        send(.nudge(dx: Int32(x), dy: Int32(y)))
+    }
+
+    func press(_ button: PointerButton, down: Bool) {
+        if down { pressedInPlace.insert(button) } else { pressedInPlace.remove(button) }
+        send(.press(button, down: down))
+    }
+
+    func pen(_ phase: PenPhase, at p: CGPoint, pressure: CGFloat, tilt: CGVector, clicks: Int) {
+        last = ScreenPoint(p)
+        func thousandths(_ v: CGFloat) -> Int32 { Int32((min(max(v, -1), 1) * 1000).rounded()) }
+        send(.pen(phase, at: last, pressure: UInt16((min(max(pressure, 0), 1) * 65535).rounded()), tiltX: thousandths(tilt.dx), tiltY: thousandths(tilt.dy), clicks: UInt8(clamping: min(max(clicks, 1), 3))))
+    }
+
     init(send: @escaping (InputEvent) -> Void) { self.send = send }
 
     func move(to p: CGPoint) { last = ScreenPoint(p); send(.move(last)) }
@@ -63,6 +98,8 @@ struct KeyPress: Equatable {
     func releaseAll() {
         for button in buttons { send(.button(button, down: false, clicks: 1, at: last)) }
         for code in held.values { send(.key(code: code, down: false, modifiers: [], isRepeat: false)) }
+        for button in pressedInPlace { send(.press(button, down: false)) }
+        pressedInPlace = []
         buttons = []; held = [:]
     }
 }
