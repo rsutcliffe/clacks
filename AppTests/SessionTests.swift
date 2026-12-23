@@ -102,11 +102,12 @@ import UIKit
         session.start()
         try await eventually("connects") { session.phase == .live }
         #expect(session.route == .fast)
-        try await eventually("shows video") { session.screen.viewport.content.width == 1600 && !session.screen.video.isHidden }
+        try await eventually("shows video") { session.screen.viewport.content.width == 1600 && session.screen.showsVideo }
         session.screen.insertText("Zoë")
         try await eventually("text arrives") { desktop.typedText == "Zoë" }
         try await Task.sleep(for: .milliseconds(500))
-        #expect(session.screen.video.sampleBufferRenderer.status != .failed)
+        try await eventually("decodes and draws it") { (session.screen.picture?.videoDraws ?? 0) > 0 }
+        #expect(session.screen.picture?.snapshot() != nil)
         desktop.setClipboard("copied on the Mac")
         try await eventually("says it was copied") { session.toast?.text == "Copied to this device" }
 

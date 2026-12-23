@@ -1,4 +1,3 @@
-import AVFoundation
 import FastLink
 import RFB
 import UIKit
@@ -19,7 +18,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     private(set) var viewport = Viewport() { didSet { if viewport != oldValue { place(); onViewport(viewport) } } }
     let picture = PictureView.make()
-    let video = AVSampleBufferDisplayLayer()
+    private(set) var showsVideo = false
     private let pointerLayer = CALayer()
     private var pointer = CGPoint(x: 0.5, y: 0.5), pointerSize = CGSize.zero, pointerTip = CGPoint.zero
     private var pointerVisible = true, hasMacPointer = false
@@ -31,9 +30,6 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         clipsToBounds = true
         isMultipleTouchEnabled = true
         if let picture { addSubview(picture) }
-        video.videoGravity = .resize
-        video.isHidden = true
-        layer.addSublayer(video)
         layer.addSublayer(pointerLayer)
         setPointer(image: Self.arrow, size: CGSize(width: 34, height: 50), tip: CGPoint(x: 3, y: 3))
         hasMacPointer = false
@@ -49,8 +45,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     // MARK: Picture and pointer
 
     func showContent(_ size: CGSize, isVideo: Bool) {
-        picture?.isHidden = isVideo
-        video.isHidden = !isVideo
+        showsVideo = isVideo
         viewport.content = size
         place()
     }
@@ -66,7 +61,6 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         picture?.viewport = viewport
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        video.frame = viewport.rect
         placePointer()
         CATransaction.commit()
     }
