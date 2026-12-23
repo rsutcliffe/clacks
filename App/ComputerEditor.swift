@@ -65,6 +65,15 @@ struct ComputerEditor: View {
                         }
                     }
                 }
+                if FilesShare.isOffered, computer.usesTunnel {
+                    Section {
+                        Toggle("Show in Files", isOn: Binding(get: { computer.showsInFiles ?? false }, set: { computer.showsInFiles = $0 }))
+                            .disabled(computer.identity == nil)
+                    } footer: {
+                        Text(computer.identity == nil ? "Connect to this Mac once first."
+                             : "Puts this Mac's home folder in the Files app. Deleting there moves to the Mac's Trash. For Desktop, Documents and Downloads, the Mac may need Allow full disk access for remote users, under Remote Login.")
+                    }
+                }
                 Section {
                     if HelperSetup.zip != nil {
                         if let working { HStack { ProgressView(); Text(working) } } else {
@@ -214,6 +223,10 @@ struct ComputerEditor: View {
         do {
             if password != savedPassword { try Secrets.setPassword(password.isEmpty ? nil : password, computer.id) }
             try store.save(computer)
+            if FilesShare.isOffered {
+                let saved = computer
+                Task { do { try await FilesShare.update(saved) } catch { toast = .failure("Files could not be set up: \(error.localizedDescription)") } }
+            }
             dismiss()
         } catch { toast = .failure("This Mac could not be saved: \(error.localizedDescription)") }
     }

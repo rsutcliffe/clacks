@@ -38,6 +38,7 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     /// A machine to go through first, written as name@address:port.
     var jumpHost: String?
     var jumpIdentity: HostIdentity?
+    var showsInFiles: Bool?
 
     /// The jump host taken apart. The name and port may be left out.
     var jump: (username: String, host: String, port: Int)? {
@@ -118,6 +119,7 @@ enum Secrets {
     func remove(_ computer: Computer) throws {
         try write(computers.filter { $0.id != computer.id })
         try Secrets.setPassword(nil, computer.id)
+        Task { try? await FilesShare.remove(computer) }
         try Secrets.setPairedKey(nil, computer.id)
         try? FileManager.default.removeItem(at: picture(computer.id))
         loaded[computer.id] = nil
