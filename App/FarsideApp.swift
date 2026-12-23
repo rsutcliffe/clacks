@@ -38,6 +38,20 @@ struct Root: View {
         }
         .overlay { cover }
         .toast($toast)
+        // Asked for by a shortcut or the widget. The first window takes it.
+        .onChange(of: Demand.shared.wanted, initial: true) { _, wanted in
+            guard let wanted else { return }
+            Demand.shared.wanted = nil
+            switch wanted {
+            case .connect(let id):
+                if let computer = store.computers.first(where: { $0.id == id }) { open(computer) } else { toast = .failure("That Mac is no longer in the list.") }
+            case .wake(let id):
+                if let computer = store.computers.first(where: { $0.id == id }), computer.hardwareAddresses?.isEmpty == false {
+                    Session.wake(computer, among: store.computers)
+                    toast = .success("Asked \(computer.name) to wake")
+                } else { toast = .failure("Connect to that Mac once, so that Farside learns how to wake it.") }
+            }
+        }
         // Another app's share sheet, "Copy to Farside".
         .onOpenURL { url in
             let scoped = url.startAccessingSecurityScopedResource()
