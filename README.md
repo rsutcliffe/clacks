@@ -30,6 +30,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Steady on a poor network.** Where it can, the helper link uses QUIC, so a lost piece of picture does not hold up the pointer or the sound. Where QUIC is blocked it connects as before.
 - **Home and away.** A Mac with the helper tells the iPad its other addresses, a Tailscale one included, and Farside uses whichever answers. There is nothing to set up.
 - **Typing.** Optionally comes closer to the text box you click in (with the helper).
+- **Clipboard.** With the helper, pictures, links and styled text cross as well as plain text, up to 8 MB. What password managers copy stays on the Mac.
 - **A bigger screen.** With a monitor plugged into the iPad, the Mac fills it and the iPad becomes its trackpad, with shortcut buttons you choose.
 - **One window.** Show only the front app's window, filling the screen (with the helper).
 - **The Mac's apps.** An Apps button lists what is open (with the helper) and gives Spotlight, Mission Control and desktop switching. The side bar can be tucked into a small tab.

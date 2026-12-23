@@ -14,8 +14,9 @@ public protocol SharedScreen: AnyObject, Sendable {
     /// Lets go of anything the iPad was holding down when it went away.
     func releaseAll()
     /// Text copied on this Mac since the last call.
-    func newClipboardText() -> String?
-    func setClipboard(_ text: String)
+    /// What has been copied on the Mac since the last time of asking.
+    func newClip() -> Clip?
+    func setClipboard(_ clip: Clip)
     /// Nil when this screen cannot change size. Called every second, so it must be quick.
     func sizes() -> ScreenSizes?
     /// Until `stop`, which puts the Mac's own size back. A size that cannot be used changes nothing.
@@ -203,7 +204,7 @@ public final class FastServer: @unchecked Sendable {
             case .ready:
                 guard connection.isProperlyEncrypted else { removePending(connection); connection.cancel(); return }
                 // Only a device holding a paired key gets this far.
-                connection.receiveFrames(limit: FastLinkInfo.maxClipboard + 64,
+                connection.receiveFrames(limit: Clip.limit + 64,
                                          onMessage: { [weak self] in self?.received($0, $1, on: connection) },
                                          onEnd: { [weak self] in self?.ended(connection) })
             case .failed, .cancelled: ended(connection)
@@ -222,7 +223,7 @@ public final class FastServer: @unchecked Sendable {
             guard let self, let link else { return }
             link.hold(stream)
             stream.start(queue: queue)
-            stream.receiveFrames(limit: FastLinkInfo.maxClipboard + 64, onMessage: { [weak self, weak link, weak stream] type, payload in
+            stream.receiveFrames(limit: Clip.limit + 64, onMessage: { [weak self, weak link, weak stream] type, payload in
                 guard let self, let link, let stream else { return }
                 switch MessageType(rawValue: type) {
                 case .channel where payload.first == Quic.video: link.video = stream
@@ -340,7 +341,7 @@ final class FastSession: @unchecked Sendable {
         send(.heartbeat, Data())
         every(0.008) { $0.sendPointer() }
         every(0.05) { if let shape = $0.screen.pointerShape(fresh: false) { $0.send(.pointerShape, shape.encode()) } }
-        every(0.5) { if let text = $0.screen.newClipboardText(), text.utf8.count <= FastLinkInfo.maxClipboard { $0.send(.clipboard, Data(text.utf8)) } }
+        every(0.5) { if let clip = $0.screen.newClip() { $0.send(clip) } }
         every(1) { $0.everySecond() }
         every(0.3) { $0.sendArea(); $0.sendWindow() }
         sendCover()                                       // before the sizes, so a remembered one is not applied under a cover
@@ -370,7 +371,9 @@ final class FastSession: @unchecked Sendable {
                 if let lastFrame { captured(lastFrame) }       // a still screen sends nothing new by itself
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
-                screen.setClipboard(String(decoding: payload, as: UTF8.self))
+                screen.setClipboard(Clip(text: String(decoding: payload, as: UTF8.self)))
+            case .clip:
+                screen.setClipboard(try Clip.decode(payload))
             case .useScreenSize:
                 var r = ByteReader(payload)
                 screen.use(try ScreenSize.read(&r))
@@ -556,6 +559,13 @@ final class FastSession: @unchecked Sendable {
         guard theirs.contains(.apps), let apps = screen.runningApps(), apps != sentApps else { return }
         sentApps = apps
         send(.apps, apps.encode())
+    }
+
+    /// An iPad that knows only text is given the text, or the link.
+    private func send(_ clip: Clip) {
+        if theirs.contains(.clips), clip.isRich, clip.size <= Clip.limit { return send(.clip, clip.encode()) }
+        guard let text = clip.text ?? clip.url, text.utf8.count <= FastLinkInfo.maxClipboard else { return }
+        send(.clipboard, Data(text.utf8))
     }
 
     private func sendArea() {

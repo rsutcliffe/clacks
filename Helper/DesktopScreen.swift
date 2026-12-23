@@ -26,7 +26,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     @MainActor private var tick = 0
     private var shape: PointerShape?, shapeIsNew = false
     @MainActor private var drawn: PointerDrawing?
-    private var copied: String?
+    private var copied: Clip?
     private var soundCapture: MacSound?
     private var pasteboardSeen = NSPasteboard.general.changeCount
     private var size = (0, 0)
@@ -199,16 +199,28 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         pasteboardSeen = board.changeCount
         // Password managers mark what they copy. It stays on this Mac.
         let hidden = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"].map { NSPasteboard.PasteboardType($0) }
-        guard board.availableType(from: hidden) == nil, let text = board.string(forType: .string) else { return }
-        lock.withLock { copied = text }
+        guard board.availableType(from: hidden) == nil else { return }
+        var clip = Clip(text: board.string(forType: .string), rtf: board.data(forType: .rtf), html: board.data(forType: .html), png: board.data(forType: .png))
+        if let link = board.string(forType: .URL), link.hasPrefix("http") { clip.url = link }      // never a path to a file on this Mac
+        // Screenshots and most apps offer a picture only as TIFF. A copied file's icon is not its contents.
+        if clip.png == nil, board.availableType(from: [.fileURL]) == nil, let tiff = board.data(forType: .tiff) {
+            clip.png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        }
+        if clip.size > Clip.limit { clip = Clip(text: clip.text) }
+        guard !clip.isEmpty else { return }
+        lock.withLock { copied = clip }
     }
 
-    func newClipboardText() -> String? { lock.withLock { defer { copied = nil }; return copied } }
+    func newClip() -> Clip? { lock.withLock { defer { copied = nil }; return copied } }
 
-    func setClipboard(_ text: String) {
+    func setClipboard(_ clip: Clip) {
         DispatchQueue.main.async { [self] in
+            let item = NSPasteboardItem()
+            if let text = clip.text ?? clip.url { item.setString(text, forType: .string) }
+            if let url = clip.url { item.setString(url, forType: .URL) }
+            for (data, type) in [(clip.rtf, NSPasteboard.PasteboardType.rtf), (clip.html, .html), (clip.png, .png)] { if let data { item.setData(data, forType: type) } }
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            NSPasteboard.general.writeObjects([item])
             pasteboardSeen = NSPasteboard.general.changeCount        // do not send it straight back
         }
     }

@@ -681,6 +681,31 @@ private final class Decoder: @unchecked Sendable {
         #expect(alone.now == 0)
     }
 
+    @Test func picturesLinksAndStyledTextCrossBothWays() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let server = FastServer(port: 47_976 + 22, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [key])
+        let heard = Box<Clip?>(nil), ready = Box(false)
+        let client = FastClient(host: "127.0.0.1", port: 47_998, key: key, deviceName: "iPad") {
+            if case .clip(let clip) = $0 { heard.set(clip) }
+            if case .clipsReady = $0 { ready.set(true) }
+        }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect(timeout: 20)
+        for _ in 0..<500 where !ready.now { try await Task.sleep(for: .milliseconds(20)) }
+        // Larger than the old limit for text.
+        let out = Clip(text: "a picture", rtf: Data("{}".utf8), png: Data(repeating: 7, count: 3_000_000))
+        try client.send(out)
+        for _ in 0..<500 where desktop.receivedClip != out { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(desktop.receivedClip == out)
+        let back = Clip(url: "https://example.com", html: Data("<b>x</b>".utf8))
+        desktop.copy(back)
+        for _ in 0..<500 where heard.now != back { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(heard.now == back)
+        #expect(throws: LinkError.self) { try client.send(Clip(png: Data(count: Clip.limit + 1))) }
+    }
+
     @Test func theViewerSaysHowFastItDrawsOnlyToAHelperThatListens() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         for (helper, port) in [(true, UInt16(47_972)), (false, 47_973)] {

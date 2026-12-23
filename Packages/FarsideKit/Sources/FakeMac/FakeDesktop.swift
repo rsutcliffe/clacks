@@ -1,5 +1,8 @@
+import FastLink
 import CoreGraphics
+import FastLink
 import CoreText
+import FastLink
 import Foundation
 
 /// A drawn desktop that reacts to input, so the app can be tested without touching a real Mac.
@@ -21,6 +24,12 @@ public final class FakeDesktop: @unchecked Sendable {
     private var grab: CGPoint?
     private var clicks = 0, scroll = 0.0
     private var typed = "", clipboard = ""
+    private var copied: Clip?, lastReceived: Clip?
+    /// Something richer than text copied on the pretend Mac.
+    public func copy(_ clip: Clip) { lock.withLock { copied = clip } }
+    func takeCopied() -> Clip? { lock.withLock { defer { copied = nil }; return copied } }
+    func received(_ clip: Clip) { lock.withLock { lastReceived = clip } }
+    public var receivedClip: Clip? { lock.withLock { lastReceived } }
     private var menu: CGPoint?
     private var animating: Bool
     private let artwork: [UInt32]
