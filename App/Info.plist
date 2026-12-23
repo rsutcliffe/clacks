@@ -50,6 +50,8 @@
 	<string>Farside can ask for Face ID before it shows or controls your Macs.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Farside finds your Macs on this network and connects to them.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Farside sends your voice to your Mac only while the Mic button is on.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

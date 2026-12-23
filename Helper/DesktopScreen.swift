@@ -28,6 +28,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     @MainActor private var drawn: PointerDrawing?
     private var copied: Clip?
     private var soundCapture: MacSound?
+    private var microphone: MicOutput?
     private var pasteboardSeen = NSPasteboard.general.changeCount
     private var size = (0, 0)
     private var screens: [Displays.One] = []
@@ -105,6 +106,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         }
         stream?.stopCapture { _ in }
         sound(nil)
+        speak(nil)
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         DispatchQueue.main.async { self.timer?.invalidate(); self.timer = nil }
         // Any screen this visit resized, whichever is showing now. The rest are left alone.
@@ -241,6 +243,17 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             }
             try? await stream.updateConfiguration(c)
         }
+    }
+
+    var hasMicrophone: Bool { MicOutput.device() != nil }
+
+    func speak(_ data: Data?) {
+        let mic = lock.withLock {
+            if data == nil { defer { microphone = nil }; return microphone }
+            if microphone == nil { microphone = MicOutput() }
+            return microphone
+        }
+        if let data { mic?.add(data) } else { mic?.stop() }
     }
 
     func fileFolder() -> URL? { FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first }

@@ -168,6 +168,8 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     public func releaseAll() { desktop.note("released all") }
 
     public var folder: URL?
+    public var hasMicrophone = false
+    public func speak(_ data: Data?) { if let data { desktop.note("heard \(data.count > 0)") } else { desktop.note("microphone off") } }
     public func fileFolder() -> URL? { folder }
 
     public func newClip() -> Clip? {

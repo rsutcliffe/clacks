@@ -14,6 +14,8 @@ public enum FastEvent: Sendable {
     case clipsReady
     /// The helper takes files.
     case filesReady
+    /// The helper takes a microphone, and whether that Mac has somewhere to play it.
+    case micReady(Bool)
     /// Sent at the start, after every change, and in answer to `use`. An older helper never sends it.
     case sizes(ScreenSizes)
     /// The app now filling the Mac's screen over everything else, or nil when nothing is.
@@ -119,6 +121,16 @@ public final class FastClient: @unchecked Sendable {
         guard clip.size <= Clip.limit else { throw LinkError.refused("That is too big for the clipboard. The limit is 8 MB.") }
         queue.async { self.send(.clip, clip.encode()) }
     }
+
+    /// Only after `micReady(true)`. 48 kHz, two channels, 16-bit. Nil says the microphone is off.
+    public func speak(_ data: Data?) {
+        queue.async { [self] in
+            guard let data else { micEncoder = nil; send(.mic, Data()); return }
+            if micEncoder == nil { micEncoder = SoundCodec.Encoder() }
+            for packet in micEncoder?.encode(data) ?? [] { send(.mic, packet) }
+        }
+    }
+    private var micEncoder: SoundCodec.Encoder?
 
     /// Only after `filesReady`, and one at a time. Returns the name the Mac saved it under.
     public func send(file url: URL) async throws -> String {
@@ -319,6 +331,7 @@ public final class FastClient: @unchecked Sendable {
                 var r = ByteReader(payload)
                 let id = try r.u32(), name = String(decoding: r.remaining, as: UTF8.self)
                 fileWaiter.removeValue(forKey: id)?.resume(returning: name)
+            case .micReady: onEvent(.micReady(payload.first == 1))
             case .clip: onEvent(.clip(try Clip.decode(payload)))
             case .screenSizes: onEvent(.sizes(try ScreenSizes.decode(payload)))
             case .covered: onEvent(.covered(try cleanName(payload).isEmpty ? nil : cleanName(payload)))

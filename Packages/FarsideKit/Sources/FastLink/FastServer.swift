@@ -19,6 +19,10 @@ public protocol SharedScreen: AnyObject, Sendable {
     func setClipboard(_ clip: Clip)
     /// Where files from the iPad are put. Nil if none are taken.
     func fileFolder() -> URL?
+    /// Whether there is somewhere to play the iPad's microphone.
+    var hasMicrophone: Bool { get }
+    /// Samples as for sound, or nil when the iPad has stopped speaking.
+    func speak(_ data: Data?)
     /// Nil when this screen cannot change size. Called every second, so it must be quick.
     func sizes() -> ScreenSizes?
     /// Until `stop`, which puts the Mac's own size back. A size that cannot be used changes nothing.
@@ -62,6 +66,8 @@ extension SharedScreen {
     public func runningApps() -> RunningApps? { nil }
     public func activate(app: UInt32) {}
     public func fileFolder() -> URL? { nil }
+    public var hasMicrophone: Bool { false }
+    public func speak(_ data: Data?) {}
     public func showWindow(app: UInt32) {}
     public func windowShown() -> UInt32 { 0 }
     public func typingArea() -> CGRect? { nil }
@@ -287,6 +293,7 @@ final class FastSession: @unchecked Sendable {
     private var sentApps: RunningApps?
     private var sentWindow: UInt32 = 0
     private var incoming: FileTransfer.Incoming?
+    private var micDecoder: SoundCodec.Decoder?
     private var sentArea = Data()
     private let knowsCover: Bool
     private var sentCover = ""
@@ -376,6 +383,14 @@ final class FastSession: @unchecked Sendable {
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
                 screen.setClipboard(Clip(text: String(decoding: payload, as: UTF8.self)))
+            case .mic:
+                if payload.isEmpty {
+                    micDecoder = nil
+                    screen.speak(nil)
+                } else if screen.hasMicrophone {
+                    if micDecoder == nil { micDecoder = SoundCodec.Decoder() }
+                    if let data = micDecoder?.decode(payload), !data.isEmpty { screen.speak(data) }
+                }
             case .fileStart:
                 var r = ByteReader(payload)
                 let id = try r.u32(), size = UInt64(try r.u32()) << 32 | UInt64(try r.u32())
@@ -401,6 +416,7 @@ final class FastSession: @unchecked Sendable {
                 theirs = try Capabilities.decode(payload)
                 sendDisplays()
                 sendApps()
+                if theirs.contains(.microphone) { send(.micReady, Data([screen.hasMicrophone ? 1 : 0])) }
                 if theirs.contains(.quic), let fingerprint { send(.quic, fingerprint) }
                 if theirs.contains(.addresses) {
                     DispatchQueue.global(qos: .utility).async { [weak self, screen, queue] in

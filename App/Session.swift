@@ -1,4 +1,5 @@
 import AVFoundation
+import AVFAudio
 import FastLink
 import Network
 import Observation
@@ -31,6 +32,11 @@ import UniformTypeIdentifiers
     private(set) var sizes: ScreenSizes?
     /// The helper can send the Mac's sound.
     private(set) var canSound = false
+    /// Nil until the helper says. False where the Mac has nowhere to play a microphone.
+    private(set) var canSpeak: Bool?
+    /// Off at the start of every visit.
+    private(set) var isSpeaking = false
+    @ObservationIgnored private var mic: MicCapture?
     @ObservationIgnored private var soundBuffer: SoundBuffer?
     @ObservationIgnored private var player: SoundPlayer?
     @ObservationIgnored private var whyNotFast: String?
@@ -177,7 +183,8 @@ import UniformTypeIdentifiers
         windowApp = 0
         sizes = nil; sizesProblem = nil; sizeAsked = nil; isChangingSize = false
         screen.pixelsPerPoint = nil
-        player?.stop(); player = nil; soundBuffer = nil; canSound = false
+        stopMic()
+        player?.stop(); player = nil; soundBuffer = nil; canSound = false; canSpeak = nil
         route = nil
         hasPicture = false
         Self.keepAwake(self, false)
@@ -346,9 +353,41 @@ import UniformTypeIdentifiers
         player = nil
         if usesSound {
             let next = SoundPlayer(soundBuffer)
-            do { try next.start(); player = next } catch { toast = .failure("Sound could not start: \(error.localizedDescription)"); return }
+            do { try next.start(recording: isSpeaking); player = next } catch { toast = .failure("Sound could not start: \(error.localizedDescription)"); return }
         }
         fast.useSound(usesSound)
+    }
+
+    func toggleMic() {
+        if isSpeaking { stopMic(); applySound(); return }
+        guard canSpeak == true, let fast else { return }
+        Task {
+            guard await AVAudioApplication.requestRecordPermission() else {
+                toast = .failure("Farside is not allowed to use the microphone. You can allow it in the Settings app.")
+                return
+            }
+            guard self.fast === fast, !isSpeaking else { return }
+            isSpeaking = true
+            applySound()                                  // the sound starts again in a session that can record
+            do {
+                try SoundPlayer.prepare(recording: true)
+                let capture = MicCapture()
+                try capture.start { [weak fast] data in fast?.speak(data) }
+                mic = capture
+                toast = .success("The Mac can hear you. Choose BlackHole as its microphone.")
+            } catch {
+                stopMic(); applySound()
+                toast = .failure("The microphone could not start: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func stopMic() {
+        guard isSpeaking else { return }
+        mic?.stop()
+        mic = nil
+        isSpeaking = false
+        fast?.speak(nil)
     }
 
     private func becameLive(_ route: Route, _ remote: any Remote) {
@@ -440,6 +479,7 @@ import UniformTypeIdentifiers
         case .clip(let clip): take(clip)
         case .clipsReady: takesClips = true
         case .filesReady: takesFiles = true; sendWaiting()
+        case .micReady(let has): canSpeak = has
         case .sizes(let s): took(s)
         case .covered(let name): covered(name)
         case .soundReady: canSound = true; applySound()
