@@ -76,6 +76,8 @@ import UIKit
     @ObservationIgnored private var video: VideoFeed?
     /// The Mac's screens, when its helper says there is more than one.
     private(set) var displays: Displays?
+    /// What is open on the Mac, when its helper says.
+    private(set) var apps: RunningApps?
 
     /// How long a sleeping Mac is given to answer.
     @ObservationIgnored var wakeSeconds = 45.0
@@ -156,6 +158,7 @@ import UIKit
         sizer?.close(); fast?.close(); standard?.close(); tunnel?.close()
         sizer = nil; fast = nil; standard = nil; tunnel = nil
         displays = nil
+        apps = nil
         sizes = nil; sizesProblem = nil; sizeAsked = nil; isChangingSize = false
         screen.pixelsPerPoint = nil
         player?.stop(); player = nil; soundBuffer = nil; canSound = false
@@ -306,6 +309,8 @@ import UIKit
         fast?.show(display: id)
     }
 
+    func showApp(_ id: UInt32) { fast?.activate(app: id) }
+
     // MARK: Sound
 
     var usesSound: Bool {
@@ -419,6 +424,7 @@ import UIKit
         case .soundReady: canSound = true; applySound()
         case .wakeInfo(let info): learn(info, fromHelper: true)
         case .displays(let found): displays = found
+        case .apps(let found): apps = found
         case .quic(let fingerprint):
             var next = computer
             next.quicPin = fingerprint

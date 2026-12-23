@@ -76,6 +76,9 @@ public enum FastPicture {
     public static let longestEdge = 4096
 }
 
+/// The apps open on the Mac, and the one in front, in the same shape as its screens: a number and a name each.
+public typealias RunningApps = Displays
+
 /// The Mac's screens, and the one being shown. Only sent when there is a choice.
 public struct Displays: Equatable, Sendable {
     public struct One: Equatable, Sendable, Identifiable {
@@ -94,7 +97,7 @@ public struct Displays: Equatable, Sendable {
     func encode() -> Data {
         var w = ByteWriter()
         w.u32(current)
-        for one in all.prefix(8) {
+        for one in all.prefix(32) {
             let name = Data(one.name.prefix(30).utf8)
             w.u32(one.id); w.u8(UInt8(name.count)); w.bytes(name)
         }
@@ -104,7 +107,7 @@ public struct Displays: Equatable, Sendable {
         var r = ByteReader(data)
         let current = try r.u32()
         var all: [One] = []
-        while !r.remaining.isEmpty, all.count < 8 {
+        while !r.remaining.isEmpty, all.count < 32 {
             let id = try r.u32(), length = Int(try r.u8())
             all.append(One(id: id, name: try cleanName(Data(try r.bytes(length)))))
         }
