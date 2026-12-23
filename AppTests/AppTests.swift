@@ -103,6 +103,17 @@ struct GlideTests {
         #expect(spy.typed == ["=", "=", "-", "-"])
     }
 
+    @Test func aGameControllerPressesKeysOnceAndLetsGoOfThem() {
+        let view = ScreenView(frame: CGRect(x: 0, y: 0, width: 1000, height: 625)), spy = Spy()
+        view.remote = spy
+        let pad = PadControl(screen: view)
+        let forward = PadControl.State(move: CGVector(dx: 0, dy: 1), buttons: [.a])
+        pad.apply(forward, over: 0.016)
+        pad.apply(forward, over: 0.016)                                  // still held: nothing new
+        pad.apply(PadControl.State(move: CGVector(dx: 0.2, dy: 0.3)), over: 0.016)     // a loose stick presses nothing
+        #expect(spy.keys.map(\.hid).sorted() == [0x1A, 0x1A, 0x2C, 0x2C])
+    }
+
     private final class Spy: Remote {
         var total = CGPoint.zero
         var keys: [KeyPress] = [], typed: [String] = []
