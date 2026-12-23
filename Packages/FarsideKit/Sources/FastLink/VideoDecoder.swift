@@ -27,7 +27,10 @@ public final class VideoDecoder: @unchecked Sendable {
             session = nil
         }
         if session == nil {
-            let wanted: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            // High dynamic range keeps its ten bits.
+            let curve = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+            let highRange = curve == kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String
+            let wanted: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: highRange ? kCVPixelFormatType_ARGB2101010LEPacked : kCVPixelFormatType_32BGRA,
                                            kCVPixelBufferMetalCompatibilityKey: true]
             VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,
                                          imageBufferAttributes: wanted as CFDictionary, decompressionSessionOut: &session)

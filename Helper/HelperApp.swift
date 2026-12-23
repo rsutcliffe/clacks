@@ -35,6 +35,7 @@ private struct Panel: View {
             }
             VStack(alignment: .leading) {
                 Toggle("Match the iPad's screen shape", isOn: $model.fitsViewer)
+                Toggle("Send high dynamic range", isOn: $model.highRange)
                 Toggle("Black out this screen while viewed", isOn: $model.hidesScreen)
                 if model.hidesScreen { Text("The keyboard and mouse here still work.").font(.caption).foregroundStyle(.secondary) }
             }

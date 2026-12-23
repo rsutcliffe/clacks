@@ -11,15 +11,16 @@ struct EncodedFrame: Sendable {
 /// Hardware HEVC for a desktop. Plain real-time mode, because TBDisplay measured the "low latency" rate control
 /// at 41 ms a frame against 11 ms for this at 4480 x 2520.
 final class VideoEncoder: @unchecked Sendable {
-    let width: Int, height: Int, fps: Int, fullColour: Bool
+    let width: Int, height: Int, fps: Int, fullColour: Bool, highRange: Bool
     private let session: VTCompressionSession
     var needsKeyframe = true                    // touch on the session's queue only
 
-    init(width: Int, height: Int, fps: Int, bitrate: Int, fullColour: Bool = false) throws {
+    init(width: Int, height: Int, fps: Int, bitrate: Int, fullColour: Bool = false, highRange: Bool = false) throws {
         self.width = width
         self.height = height
         self.fps = fps
         self.fullColour = fullColour
+        self.highRange = highRange
         #if os(macOS)
         let specification = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
         #else
@@ -44,9 +45,23 @@ final class VideoEncoder: @unchecked Sendable {
             kVTCompressionPropertyKey_YCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
         ]
         for (key, value) in settings { VTSessionSetProperty(session, key: key, value: value as CFTypeRef) }
+        // Brighter than white: ten bits, the wider HDR colours, and its own brightness curve.
+        if highRange {
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_HEVC_Main10_AutoLevel)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_2020)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_2020)
+        }
+        // Brighter than white: ten bits, the wider HDR colours, and its own brightness curve.
+        if highRange {
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_HEVC_Main10_AutoLevel)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_2020)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_2020)
+        }
         // Colour for every pixel, so thin coloured text stays sharp. Apple's encoder lists this profile but the SDK
         // has no name for it. An encoder without it refuses, and keeps the ordinary profile set above.
-        if fullColour { VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: "HEVC_Main444_AutoLevel" as CFString) }
+        if fullColour { VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: (highRange ? "HEVC_Main44410_AutoLevel" : "HEVC_Main444_AutoLevel") as CFString) }
         VTCompressionSessionPrepareToEncodeFrames(session)
     }
 

@@ -46,6 +46,8 @@ public final class FastClient: @unchecked Sendable {
     public var viewSize: (width: Int, height: Int)?
     /// How often the viewer's screen draws. Set before connecting.
     public var framesPerSecond = 60
+    /// Whether the viewer's screen can go brighter than white. Set before connecting.
+    public var showsHighRange = false
     private var waitingMove: InputEvent?
 
     public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
@@ -206,7 +208,7 @@ public final class FastClient: @unchecked Sendable {
                 }
                 if theirs.contains(.viewer) {
                     var w = ByteWriter()
-                    w.u16(UInt16(clamping: framesPerSecond)); w.u8(FullColour.canDecode ? 1 : 0)
+                    w.u16(UInt16(clamping: framesPerSecond)); w.u8((FullColour.canDecode ? 1 : 0) | (showsHighRange ? 2 : 0))
                     send(.viewer, w.data)
                 }
             case .soundPacket:
