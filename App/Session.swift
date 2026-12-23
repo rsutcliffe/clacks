@@ -69,6 +69,8 @@ import UIKit
     @ObservationIgnored private var run = 0            // events from an earlier connection are ignored
     @ObservationIgnored private var meter: Task<Void, Never>?
     @ObservationIgnored private var video: VideoFeed?
+    /// The Mac's screens, when its helper says there is more than one.
+    private(set) var displays: Displays?
 
     /// How long a sleeping Mac is given to answer.
     @ObservationIgnored var wakeSeconds = 45.0
@@ -146,6 +148,7 @@ import UIKit
         screen.remote = nil
         sizer?.close(); fast?.close(); standard?.close(); tunnel?.close()
         sizer = nil; fast = nil; standard = nil; tunnel = nil
+        displays = nil
         sizes = nil; sizesProblem = nil; sizeAsked = nil; isChangingSize = false
         screen.pixelsPerPoint = nil
         player?.stop(); player = nil; soundBuffer = nil; canSound = false
@@ -277,6 +280,14 @@ import UIKit
         if next != computer { save(next) }
     }
 
+    // MARK: Screens
+
+    func showScreen(_ id: UInt32) {
+        guard let displays, id != displays.current, displays.all.contains(where: { $0.id == id }) else { return }
+        screen.releaseEverything()                       // nothing stays held on the screen being left
+        fast?.show(display: id)
+    }
+
     // MARK: Sound
 
     var usesSound: Bool {
@@ -354,6 +365,7 @@ import UIKit
         case .covered(let name): covered(name)
         case .soundReady: canSound = true; applySound()
         case .wakeInfo(let info): learn(info, fromHelper: true)
+        case .displays(let found): displays = found
         case .addresses(let found):
             var next = computer
             next.otherHosts = found.filter { $0 != computer.host }
@@ -583,6 +595,11 @@ import UIKit
 
     /// Command-V brings this device's clipboard along. Command-C and Command-X fetch the Mac's afterwards.
     private func intercept(_ key: KeyPress) -> Bool {
+        // Command, Option and a number goes to that screen.
+        if key.modifiers.subtracting(.capsLock) == [.command, .option], let all = displays?.all {
+            let number = Int(key.hid) - 0x1E                        // the keyboard's own number for "1"
+            if all.indices.contains(number) { showScreen(all[number].id); return true }
+        }
         guard key.modifiers.subtracting(.capsLock) == .command, canSync else { return false }
         switch key.hid {
         case KeyPress.v:

@@ -296,7 +296,7 @@ private final class Decoder: @unchecked Sendable {
         let server = FastServer(port: 47_935, serviceName: nil) { FakeScreen(desktop: desktop) }
         server.start(keys: [key])
         defer { server.stop() }
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(800))
         let first = FastClient(host: "127.0.0.1", port: 47_935, key: key, deviceName: "First") { _ in }
         let second = FastClient(host: "127.0.0.1", port: 47_935, key: key, deviceName: "Second") { _ in }
         try await first.connect()

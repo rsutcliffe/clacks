@@ -19,6 +19,8 @@ import UIKit
 
     private func visit(_ computer: Computer, password: String?) throws -> (Session, ComputerStore, UIWindow) {
         let store = ComputerStore(folder: .temporaryDirectory.appending(path: UUID().uuidString))
+        var computer = computer
+        computer.isMuted = true                     // the pretend Mac's tone would come out of this computer's speakers
         try store.save(computer)
         try Secrets.setPassword(password, computer.id)
         let session = Session(computer, store: store)
@@ -152,6 +154,29 @@ import UIKit
         session.start()
         try await eventually("connects") { session.phase == .live && session.route == .fast }
         try await eventually("remembers what the Mac says") { store.computers.first?.otherHosts == ["127.0.0.1", "192.0.2.7"] }
+    }
+
+    @Test func theMacsOtherScreenCanBeShown() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make()
+        let helper = FastServer(port: Session.helperPort, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.screens = Displays(current: 1, all: [.init(id: 1, name: "Built-in"), .init(id: 44, name: "Studio Display")])
+            return screen
+        }
+        helper.start(keys: [key])
+        defer { helper.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        let computer = Computer(name: "Test", host: "127.0.0.1", isPaired: true)
+        try Secrets.setPairedKey(key, computer.id)
+        let (session, _, window) = try visit(computer, password: nil)
+        defer { session.stop(); window.isHidden = true }
+
+        session.start()
+        try await eventually("hears of both screens") { session.displays?.all.count == 2 }
+        #expect(session.displays?.position == 1)
+        session.showScreen(try #require(session.displays?.next?.id))
+        try await eventually("shows the second") { session.displays?.current == 44 && session.displays?.position == 2 }
+        #expect(session.displays?.next?.id == 1)
     }
 
     @Test func theScreenSizeIsRememberedAndPutBack() async throws {

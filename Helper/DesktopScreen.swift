@@ -10,7 +10,6 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     /// The screen being shared. Changes when one is made to fit the iPad.
     private var display: CGDirectDisplayID { lock.withLock { shown } }
     private var shown: CGDirectDisplayID
-    private let real: CGDirectDisplayID
     private let options: Options
     private let frames = DispatchQueue(label: "farside.capture", qos: .userInteractive)
     private let input = InputInjector()
@@ -30,11 +29,12 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var soundCapture: MacSound?
     private var pasteboardSeen = NSPasteboard.general.changeCount
     private var size = (0, 0)
+    private var screens: [Displays.One] = []
     private var tuned = (rate: 60, fullColour: false, highRange: false)
 
     struct Options: Sendable { var fitsViewer = false, hidesScreen = false, highRange = false }
 
-    init(display: CGDirectDisplayID, options: Options = Options()) { shown = display; real = display; self.options = options }
+    init(display: CGDirectDisplayID, options: Options = Options()) { shown = display; self.options = options }
 
     // MARK: Picture
 
@@ -96,8 +96,9 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         sound(nil)
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         DispatchQueue.main.async { self.timer?.invalidate(); self.timer = nil }
+        // Any screen this visit resized, whichever is showing now. The rest are left alone.
+        for one in lock.withLock({ screens }) { DisplaySize.restore(one.id, for: self) }
         DisplaySize.restore(display, for: self)
-        DisplaySize.restore(real, for: self)
         let owner = ObjectIdentifier(self)
         DispatchQueue.main.async { Stage.end(for: owner) }
     }
@@ -134,12 +135,13 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
 
     @MainActor private func startWatching() {
         guard !stopped else { return }
+        readScreens()
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self else { return }
             MainActor.assumeIsolated {
                 self.tick += 1
                 self.readShape()
-                if self.tick.isMultiple(of: 10) { self.readPasteboard(); self.followResolution() }
+                if self.tick.isMultiple(of: 10) { self.readPasteboard(); self.readScreens(); self.followResolution() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -210,6 +212,36 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
                 try? await stream.updateContentFilter(SCContentFilter(display: shared, excludingWindows: []))
             }
             try? await stream.updateConfiguration(c)
+        }
+    }
+
+    // MARK: Screens
+
+    @MainActor private func readScreens() {
+        let found = NSScreen.screens.compactMap { screen in
+            (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { Displays.One(id: $0.uint32Value, name: screen.localizedName) }
+        }
+        lock.withLock { screens = found }
+    }
+
+    /// Not offered while a screen is made to fit the iPad, because the others then show the same as it.
+    func displays() -> Displays? {
+        lock.withLock {
+            guard screens.count > 1, screens.contains(where: { $0.id == shown }) else { return nil }
+            return Displays(current: shown, all: screens)
+        }
+    }
+
+    func show(display id: UInt32) {
+        let known = lock.withLock {
+            guard screens.contains(where: { $0.id == id }) else { return false }
+            shown = id
+            return true
+        }
+        guard known else { return }
+        Task { @MainActor in
+            size = (0, 0)
+            followResolution()
         }
     }
 

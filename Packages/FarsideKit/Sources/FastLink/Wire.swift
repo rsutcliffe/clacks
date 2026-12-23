@@ -41,6 +41,7 @@ enum MessageType: UInt8 {
     case viewSize                             // to a helper that can fit its screen to the viewer
     case viewer                               // to a helper that fits its picture to who is looking
     case addresses                            // other ways to reach this Mac
+    case displays, useDisplay                 // the Mac's screens, and switching between them
 }
 
 struct ByteWriter {
@@ -184,7 +185,8 @@ struct Capabilities: OptionSet, Equatable {
     static let viewSize = Capabilities(rawValue: 1 << 1)
     static let viewer = Capabilities(rawValue: 1 << 2)
     static let addresses = Capabilities(rawValue: 1 << 3)
-    static let mine: Capabilities = [.compressedSound, .viewSize, .viewer, .addresses]
+    static let displays = Capabilities(rawValue: 1 << 4)
+    static let mine: Capabilities = [.compressedSound, .viewSize, .viewer, .addresses, .displays]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }

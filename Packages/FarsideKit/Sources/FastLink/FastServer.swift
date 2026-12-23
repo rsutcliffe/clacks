@@ -28,6 +28,10 @@ public protocol SharedScreen: AnyObject, Sendable {
     func wakeInfo() -> WakeInfo?
     /// Other names and numbers this Mac can be reached by. May take a moment.
     func addresses() -> [String]
+    /// Nil when there is nothing to choose between. Called every second, so it must be quick.
+    func displays() -> Displays?
+    /// Switches to another of them. One that is not there changes nothing.
+    func show(display: UInt32)
     /// The viewer's size in points. A screen that can take its shape does.
     func fit(width: Int, height: Int)
     /// How often the viewer can draw, and whether it can show colour for every pixel.
@@ -40,6 +44,8 @@ extension SharedScreen {
     public func sound(_ send: (@Sendable (Data) -> Void)?) {}
     public func wakeInfo() -> WakeInfo? { nil }
     public func addresses() -> [String] { [] }
+    public func displays() -> Displays? { nil }
+    public func show(display: UInt32) {}
     public func fit(width: Int, height: Int) {}
     public func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool) {}
 }
@@ -186,6 +192,7 @@ final class FastSession: @unchecked Sendable {
     private let name: String
     private let knowsSizes: Bool
     private var sentSizes: ScreenSizes?
+    private var sentDisplays: Displays?
     private let knowsCover: Bool
     private var sentCover = ""
     private let knowsExtras: Bool
@@ -280,6 +287,7 @@ final class FastSession: @unchecked Sendable {
                 sendSizes()
             case .capabilities:
                 theirs = try Capabilities.decode(payload)
+                sendDisplays()
                 if theirs.contains(.addresses) {
                     DispatchQueue.global(qos: .utility).async { [weak self, screen, queue] in
                         let found = screen.addresses()
@@ -300,6 +308,12 @@ final class FastSession: @unchecked Sendable {
                 fullColour = flags & 1 != 0
                 screen.tune(framesPerSecond: frameRate, fullColour: fullColour, highRange: flags & 2 != 0)
                 if let lastFrame { captured(lastFrame) }       // a still screen would keep the old picture
+            case .useDisplay:
+                var r = ByteReader(payload)
+                screen.show(display: try r.u32())
+                sentSizes = nil
+                sendDisplays()
+                sendSizes()
             case .setSound:
                 soundEncoder = theirs.contains(.compressedSound) ? SoundCodec.Encoder() : nil
                 gate = SilenceGate()
@@ -424,6 +438,12 @@ final class FastSession: @unchecked Sendable {
         send(.covered, Data(cover.utf8))
     }
 
+    private func sendDisplays() {
+        guard theirs.contains(.displays), let displays = screen.displays(), displays != sentDisplays else { return }
+        sentDisplays = displays
+        send(.displays, displays.encode())
+    }
+
     private func sendSizes() {
         guard knowsSizes, let sizes = screen.sizes(), sizes != sentSizes else { return }
         sentSizes = sizes
@@ -433,6 +453,7 @@ final class FastSession: @unchecked Sendable {
     private func everySecond() {
         send(.heartbeat, Data())
         sendCover()
+        sendDisplays()
         sendSizes()
         var status = FastServerStatus()
         status.deviceName = name

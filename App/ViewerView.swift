@@ -124,6 +124,10 @@ private struct ControlBar: View {
     }
 
     @ViewBuilder private var controls: some View {
+        if let displays = session.displays, let next = displays.next, displays.all.count > 1 {
+            item("Screen\n\(displays.position) of \(displays.all.count)", "display.2") { session.showScreen(next.id) }
+                .accessibilityHint("Shows \(next.name) instead")
+        }
         item("Keys", "keyboard", on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly)
         item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.usesTrackpad.toggle() }
             .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
