@@ -144,6 +144,40 @@ import UIKit
         #expect(store.computers.first?.screenSize == nil)
     }
 
+    @Test func aSizeChangeThatShowsNothingIsReportedAndACoveredScreenIsNamed() async throws {
+        let desktop = FakeDesktop(width: 1800, height: 1200), key = PairedKey.make()
+        nonisolated(unsafe) var cover: String?      // set between the two visits
+        let helper = FastServer(serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.keepsPicture = true
+            screen.cover = cover
+            return screen
+        }
+        try await Task.sleep(for: .seconds(2))       // the port is shared with the test before
+        helper.start(keys: [key])
+        defer { helper.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        let computer = Computer(name: "Test", host: "127.0.0.1", isPaired: true)
+        try Secrets.setPairedKey(key, computer.id)
+        let (session, store, window) = try visit(computer, password: nil)
+        defer { session.stop(); window.isHidden = true }
+        session.start()
+        try await eventually("knows the sizes") { session.sizes != nil && session.screen.viewport.content.width > 0 }
+        session.choose(ScreenSize(width: 1280, height: 800, pixelWidth: 2560))
+        try await eventually("says the picture did not change", seconds: 15) { session.toast?.text.contains("has not changed size") == true }
+        session.stop()
+
+        cover = "Other App"
+        try await Task.sleep(for: .seconds(1))
+        let again = Session(try #require(store.computers.first), store: store)
+        defer { again.stop() }
+        again.start()
+        try await eventually("names what covers the screen") { again.coveredBy == "Other App" && again.sizes != nil }
+        #expect(again.toast?.text.contains("Other App") == true)
+        try await Task.sleep(for: .seconds(1))
+        #expect(desktop.width == 1800)                     // the remembered size is left alone
+    }
+
     @Test func switchingLetsGoOfTheFirstMacBeforeTheSecond() async throws {
         let desks = [FakeDesktop(width: 1600, height: 1000), FakeDesktop(width: 1280, height: 800)], macs = try desks.map { try FakeVNC(desktop: $0) }
         defer { macs.forEach { $0.stop() } }
@@ -164,6 +198,29 @@ import UIKit
         second.start()
         try await eventually("the second") { second.phase == .live }
         #expect("Living Room Mini".onTwoLines == "Living\nRoom Mini" && "iMac".onTwoLines == "iMac")
+    }
+
+    @Test func aSlowLinkTurnsLessDataOnUntilThePersonTurnsItOff() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000, animating: true)
+        var options = FakeVNC.Options()
+        options.link = (delay: 0.002, speed: 400_000)
+        let mac = try FakeVNC(desktop: desktop, options: options)
+        let computer = Computer(name: "Test", host: "127.0.0.1", username: "test", screenSharingPort: Int(try await mac.start()), usesTunnel: false)
+        defer { mac.stop() }
+        let (session, store, window) = try visit(computer, password: "test")
+        defer { session.stop(); window.isHidden = true }
+        session.start()
+        try await eventually("turns it on", seconds: 30) { session.usesReducedColour }
+        #expect(session.toast?.text.contains("Less data") == true)
+        session.usesReducedColour = false
+        #expect(store.computers.first?.keepsFullColour == true)
+        try await Task.sleep(for: .seconds(5))
+        #expect(!session.usesReducedColour)
+    }
+
+    @Test func aMacSavedByTheFirstReleaseStillLoads() throws {
+        let old = #"{"id":"7B0C4C1E-0000-0000-0000-000000000001","name":"Old","host":"old.local","username":"a","screenSharingPort":5900,"usesTunnel":true,"sshPort":22,"sshSignIn":"password","isPaired":false,"reducedColour":false}"#
+        #expect(try JSONDecoder().decode(Computer.self, from: Data(old.utf8)).name == "Old")
     }
 
     @Test func aFloodOfEventsKeepsOnlyTheNewest() {

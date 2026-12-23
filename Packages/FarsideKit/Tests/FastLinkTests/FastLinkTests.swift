@@ -195,7 +195,7 @@ private final class Decoder: @unchecked Sendable {
             case .pointer: pointers.change { $0 += 1 }
             case .pointerShape: shapes.change { $0 += 1 }
             case .size(let w, let h): #expect(w == 1600 && h == 1000)
-            case .sizes: break
+            case .sizes, .covered: break
             }
         }
         defer { server.stop(); client.close() }
@@ -311,6 +311,23 @@ private final class Decoder: @unchecked Sendable {
 }
 
 @Suite(.serialized) struct ScreenSizeTests {
+    @Test func aCoveredScreenIsNamed() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make(), heard = Box("")
+        let server = FastServer(port: 47_944, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.cover = "Other App"
+            return screen
+        }
+        server.start(keys: [key])
+        let client = FastClient(host: "127.0.0.1", port: 47_944, key: key, deviceName: "iPad Air 11-inch (M4)") {
+            if case .covered(let name) = $0 { heard.set(name ?? "") }
+        }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect()
+        try await eventually("named") { heard.now == "Other App" }
+    }
+
     @Test func theSizeChangesAndGoesBackHoweverTheVisitEnds() async throws {
         let key = PairedKey.make(), desktop = FakeDesktop(width: 1800, height: 1200)
         let server = FastServer(port: 47_936, serviceName: nil) { FakeScreen(desktop: desktop) }

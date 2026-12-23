@@ -141,12 +141,65 @@ private final class Pixels: @unchecked Sendable {
 
     @Test func sizesChangeOverSSHAndDamageIsRefused() async throws {
         try await open { tunnel in
-            let pretend = #"/bin/bash -c 'echo own 1800 1169 3600; echo size 1280 800 2560; echo ready; while read a b c; do test -n "$a" && echo now $a $b $c; done'"#
+            let pretend = #"/bin/bash -c 'echo own 1800 1169 3600; echo size 1280 800 2560; echo cover Other App; echo ready; while read a b c; do test -n "$a" && echo now $a $b $c; done'"#
             let sizer = try await ScreenSizer.open(tunnel, command: pretend), small = ScreenSize(width: 1280, height: 800, pixelWidth: 2560)
             #expect(try await sizer.use(small).now == small)
+            #expect(await sizer.coveredBy == "Other App")
             for bad in ["exit 1", "echo hello; sleep 1", "echo own 1 2; echo ready", "echo ready"] {
                 await #expect(throws: TunnelError.sizesRefused) { _ = try await ScreenSizer.open(tunnel, command: bad) }
             }
+        }
+    }
+
+    /// A small signed app zipped the way the real helper is, installed into temporary folders. Nothing is opened.
+    @Test func theHelperIsInstalledReplacedAndRemoved() async throws {
+        let work = URL.temporaryDirectory.appending(path: "farside-install-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: work) }
+        func zip(_ content: String, identifier: String = HelperInstaller.identifier, signed: Bool = true) throws -> Data {
+            let app = work.appending(path: "\(UUID().uuidString)/Farside Helper.app"), contents = app.appending(path: "Contents")
+            try FileManager.default.createDirectory(at: contents.appending(path: "MacOS"), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: contents.appending(path: "Resources"), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: URL(filePath: "/usr/bin/true"), to: contents.appending(path: "MacOS/Farside Helper"))
+            try Data(content.utf8).write(to: contents.appending(path: "Resources/version"))
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": identifier, "CFBundleExecutable": "Farside Helper"],
+                                               format: .xml, options: 0).write(to: contents.appending(path: "Info.plist"))
+            func tool(_ path: String, _ arguments: [String]) throws {
+                let done = DispatchSemaphore(value: 0)
+                _ = try Process.run(URL(filePath: path), arguments: arguments) { _ in done.signal() }
+                done.wait()
+            }
+            if signed { try tool("/usr/bin/codesign", ["--force", "--sign", "-", app.path]) }
+            let out = work.appending(path: "\(UUID().uuidString).zip")
+            try tool("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--keepParent", app.path, out.path])
+            return try Data(contentsOf: out)
+        }
+        try await open { tunnel in
+            var installer = HelperInstaller(tunnel)
+            installer.applications = work.appending(path: "My Applications").path
+            installer.support = work.appending(path: "Support Folder").path
+            installer.runs = false
+            let version = work.appending(path: "My Applications/Farside Helper.app/Contents/Resources/version")
+            let key = PairedKey.make()
+
+            try await installer.install(zip: try zip("one"), pairing: (key, "My iPad"))
+            #expect(try String(contentsOf: version, encoding: .utf8) == "one")
+            let support = work.appending(path: "Support Folder"), file = support.appending(path: PairingFile.name)
+            #expect((try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+            let taken = try #require(PairingFile.take(from: support))
+            #expect(taken.key == key && taken.name == "My iPad" && !FileManager.default.fileExists(atPath: file.path))
+            #expect(PairingFile.take(from: support) == nil)
+
+            try await installer.install(zip: try zip("two"), pairing: nil)
+            #expect(try String(contentsOf: version, encoding: .utf8) == "two")
+
+            for bad in [Data("not a zip".utf8), try zip("three", signed: false), try zip("three", identifier: "com.example.other")] {
+                await #expect(throws: HelperInstaller.Failure.self) { try await installer.install(zip: bad, pairing: nil) }
+            }
+            #expect(try String(contentsOf: version, encoding: .utf8) == "two")        // the old one still stands
+
+            try Data("x".utf8).write(to: file)                                          // readable by others: not believed
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+            #expect(PairingFile.take(from: support) == nil)
         }
     }
 

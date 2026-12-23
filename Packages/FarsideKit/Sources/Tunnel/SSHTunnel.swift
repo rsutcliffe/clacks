@@ -121,7 +121,7 @@ public final class SSHTunnel: @unchecked Sendable {
     }
 
     /// Runs one command and returns what it printed.
-    public func run(_ command: String, input: Data = Data()) async throws -> Data {
+    public func run(_ command: String, input: Data = Data(), seconds: Int = 10) async throws -> Data {
         let done = channel.eventLoop.makePromise(of: Data.self)
         do {
             let child = try await child(.session) { child in
@@ -129,7 +129,7 @@ public final class SSHTunnel: @unchecked Sendable {
                     try child.pipeline.syncOperations.addHandler(CommandHandler(command, input, done))
                 }
             }
-            let timeout = channel.eventLoop.scheduleTask(in: .seconds(10)) { child.close(promise: nil) }
+            let timeout = channel.eventLoop.scheduleTask(in: .seconds(Int64(seconds))) { child.close(promise: nil) }
             defer { timeout.cancel(); child.close(promise: nil) }
             return try await done.futureResult.get()
         } catch {

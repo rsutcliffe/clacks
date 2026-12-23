@@ -28,9 +28,15 @@ import UIKit
     private(set) var isZoomed = false
     private(set) var hasPicture = false
     private(set) var sizes: ScreenSizes?
+    /// The app filling the Mac's screen, when one is. Changing size would not help then.
+    private(set) var coveredBy: String?
     private(set) var sizesProblem: String?
     private(set) var isChangingSize = false
+    /// Pictures drawn in the last second. Nil while nothing on the Mac is changing.
+    private(set) var framesPerSecond: Int?
     var toast: Toast?
+    var asksToInstallHelper = false
+    @ObservationIgnored private var offeredHelper = false
 
     var usesTrackpad: Bool { didSet { screen.usesTrackpad = usesTrackpad; UserDefaults.standard.set(usesTrackpad, forKey: "usesTrackpad") } }
     var isViewOnly = false { didSet { screen.isViewOnly = isViewOnly; if isViewOnly { showsKeyboard = false } } }
@@ -45,13 +51,17 @@ import UIKit
     @ObservationIgnored private var standard: RFBClient?
     @ObservationIgnored private var tunnel: SSHTunnel?
     @ObservationIgnored private var sizer: ScreenSizer?
+    @ObservationIgnored private var pictureCheck: Task<Void, Never>?
     @ObservationIgnored private var sizeAsked: ScreenSize?
+    @ObservationIgnored private var sizeBefore = CGSize.zero
     @ObservationIgnored private var everLive = false
     @ObservationIgnored private var acceptsUnencrypted = false
     @ObservationIgnored private var size = CGSize.zero
     @ObservationIgnored private var pasteboardSent = -1
     @ObservationIgnored private var macClipboard: String?
     @ObservationIgnored private var run = 0            // events from an earlier connection are ignored
+    @ObservationIgnored private var meter: Task<Void, Never>?
+    @ObservationIgnored private var video: VideoFeed?
 
     init(_ computer: Computer, store: ComputerStore) {
         self.computer = computer
@@ -119,6 +129,7 @@ import UIKit
 
     private func tearDown() {
         run += 1
+        meter?.cancel(); meter = nil; video = nil; framesPerSecond = nil
         screen.releaseEverything()
         screen.remote = nil
         sizer?.close(); fast?.close(); standard?.close(); tunnel?.close()
@@ -194,6 +205,7 @@ import UIKit
         phase = .live
         UIApplication.shared.isIdleTimerDisabled = true
         screen.becomeFirstResponder()
+        meter = Task { [weak self] in await self?.measure() }
         var next = computer
         next.lastUsed = .now
         save(next)
@@ -202,6 +214,7 @@ import UIKit
     private func connectFast(_ key: PairedKey) async throws {
         let run = run
         let video = VideoFeed(screen.video.sampleBufferRenderer)
+        self.video = video
         let client = FastClient(host: computer.host, key: key, deviceName: UIDevice.current.name) { [weak self] event in
             if case .frame(let sample) = event { video.show(sample); return }        // straight to the decoder, never through the main thread
             DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
@@ -223,6 +236,7 @@ import UIKit
             screen.macPointer(UIImage(data: s.png)?.cgImage, size: CGSize(width: Int(s.width), height: Int(s.height)), tip: CGPoint(x: Int(s.hotX), y: Int(s.hotY)))
         case .clipboard(let text): take(text)
         case .sizes(let s): took(s)
+        case .covered(let name): covered(name)
         case .frame: break
         }
     }
@@ -232,8 +246,7 @@ import UIKit
         let transport: any ByteTransport
         if computer.usesTunnel {
             guard !computer.username.isEmpty else { throw NeedsPassword.password }
-            let signIn: SSHTunnel.SignIn = computer.sshSignIn == .key ? .key(try Secrets.sshKey()) : .password(password)
-            let tunnel = try await SSHTunnel.connect(host: computer.host, port: computer.sshPort, username: computer.username, signIn: signIn, known: computer.identity)
+            let tunnel = try await HelperSetup.tunnel(to: computer, password: password)
             guard self.run == run else { tunnel.close(); throw CancellationError() }
             self.tunnel = tunnel
             transport = try await tunnel.open(port: computer.screenSharingPort)
@@ -296,6 +309,55 @@ import UIKit
         if let image { store.setLastScreen(image, computer.id) }
     }
 
+    // MARK: Speed
+
+    private func measure() async {
+        var pace = Pace(), last = ContinuousClock.now
+        while (try? await Task.sleep(for: .seconds(1))) != nil {
+            let now = ContinuousClock.now, seconds = (now - last) / .seconds(1)
+            last = now
+            var frames = video?.take() ?? 0
+            if let load = standard?.takeLoad() {
+                frames = load.updates
+                if pace.add(updates: load.updates, busy: load.busy, seconds: seconds) { wasSlow() }
+            }
+            framesPerSecond = frames == 0 ? nil : Int((Double(frames) / seconds).rounded())
+        }
+    }
+
+    private func wasSlow() {
+        var said: String?
+        if !computer.reducedColour, computer.keepsFullColour != true {
+            var next = computer
+            next.reducedColour = true
+            save(next)
+            standard?.setDepth(.reduced)
+            said = "The picture was slow, so Less data is now on."
+        }
+        if !offeredHelper, route == .secure, !computer.isPaired, HelperSetup.zip != nil {
+            offeredHelper = true
+            var offer = Toast.success((said.map { $0 + " " } ?? "The picture is slow. ") + "The Farside Helper is much faster.")
+            offer.action = Toast.Action(title: "Install") { [weak self] in self?.asksToInstallHelper = true }
+            toast = offer
+        } else if let said { toast = .success(said) }
+    }
+
+    func installHelper() {
+        guard let tunnel else { return }
+        let id = computer.id
+        toast = .success("Installing the helper on the Mac")
+        let hidden = coveredBy.map { " Quit \($0) on that Mac first, or you will not see the question." } ?? ""
+        Task {
+            do {
+                try await HelperSetup.install(over: tunnel, for: id)
+                var next = computer
+                next.isPaired = true
+                save(next)
+                toast = .success("Installed. On the Mac, choose Allow and turn on both permissions. Then connect again." + hidden)
+            } catch { toast = .failure(error.localizedDescription) }
+        }
+    }
+
     // MARK: Screen size
 
     var bestSize: ScreenSize? { sizes?.best(for: screen.bounds.size) }
@@ -306,19 +368,49 @@ import UIKit
             let found = try await ScreenSizer.open(tunnel)
             guard self.run == run else { found.close(); return }
             sizer = found
+            covered(await found.coveredBy)
             took(await found.sizes)
         } catch { if self.run == run { sizesProblem = error.localizedDescription } }
     }
 
+    private func covered(_ name: String?) {
+        guard name != coveredBy else { return }
+        coveredBy = name
+        if let name { toast = .failure("\(name) is filling this Mac's screen, so you are seeing its picture, not the Mac's own desktop. Changing the screen size will not help.") }
+    }
+
     private func took(_ next: ScreenSizes) {
         let isFirst = sizes == nil
+        let before = sizes?.now
         sizes = next
         screen.pixelsPerPoint = CGFloat(next.now.pixelWidth) / CGFloat(max(next.now.width, 1))
         if let asked = sizeAsked {
             sizeAsked = nil
             isChangingSize = false
             if next.now != asked { toast = .failure("The Mac did not change to \(asked.width) by \(asked.height).") }
-        } else if isFirst, let wanted = computer.screenSize, wanted != next.now, next.all.contains(wanted) { change(to: wanted) }
+            else if let before { checkPicture(from: before, to: asked) }
+        } else if isFirst, coveredBy == nil, let wanted = computer.screenSize, wanted != next.now, next.all.contains(wanted) { change(to: wanted) }
+    }
+
+    /// The Mac saying it changed is not enough: the picture arriving here has to change size too.
+    private func checkPicture(from old: ScreenSize, to new: ScreenSize) {
+        let limit = route == .fast ? FastPicture.longestEdge : Int.max
+        guard Self.pictureSize(old, limit: limit) != Self.pictureSize(new, limit: limit) else { return }
+        let run = run, shown = sizeBefore
+        pictureCheck?.cancel()
+        pictureCheck = Task {
+            for _ in 0..<24 {
+                try? await Task.sleep(for: .milliseconds(250))
+                if Task.isCancelled || self.run != run || size != shown { return }
+            }
+            toast = .failure("The Mac says it is now \(new.width) by \(new.height), but the picture here has not changed size.")
+        }
+    }
+
+    private static func pictureSize(_ s: ScreenSize, limit: Int) -> [Int] {
+        let width = s.pixelWidth, height = s.pixelWidth * s.height / max(s.width, 1)
+        let scale = min(1, Double(limit) / Double(max(width, height, 1)))
+        return [Int(Double(width) * scale) / 2, Int(Double(height) * scale) / 2]
     }
 
     /// Remembered for the next visit. The Mac goes back to its own size when this one ends.
@@ -331,6 +423,8 @@ import UIKit
     }
 
     private func change(to size: ScreenSize) {
+        pictureCheck?.cancel()
+        sizeBefore = self.size
         sizeAsked = size
         isChangingSize = true
         if let fast { fast.use(size); return }
@@ -356,6 +450,7 @@ import UIKit
         set {
             var next = computer
             next.reducedColour = newValue
+            if !newValue { next.keepsFullColour = true }
             save(next)
             standard?.setDepth(newValue ? .reduced : .full)
         }
@@ -460,6 +555,9 @@ import UIKit
 private final class VideoFeed: @unchecked Sendable {
     private let renderer: AVSampleBufferVideoRenderer
     var onLost: (@Sendable () -> Void)?, onFirst: (@Sendable () -> Void)?
+    private let lock = NSLock()
+    private var frames = 0
+    func take() -> Int { lock.withLock { defer { frames = 0 }; return frames } }
     init(_ renderer: AVSampleBufferVideoRenderer) { self.renderer = renderer }
 
     func show(_ sample: VideoSample) {                   // always on the link's own queue
@@ -468,6 +566,7 @@ private final class VideoFeed: @unchecked Sendable {
             if !sample.isKeyframe { onLost?(); return }
         }
         renderer.enqueue(sample.buffer)
+        lock.withLock { frames += 1 }
         onFirst?()
         onFirst = nil
     }

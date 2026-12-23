@@ -20,7 +20,8 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 
 - **Magic Keyboard, mouse and trackpad.** The Mac's own pointer replaces the iPad's. Right-click, scrolling and Command shortcuts go to the Mac. iPadOS keeps a few for itself, such as Command-Tab, so those have buttons.
 - **Touch.** Tap to click, tap with two fingers to right-click, hold to drag, slide to scroll, pinch to zoom. Apple Pencil is a precise pointer.
-- **Screen size.** Make everything on the Mac larger, with the size that best suits your device suggested first. Farside remembers it, and the Mac goes back to its own size when you leave. Needs the secure tunnel or the helper.
+- **Screen size.** Make everything on the Mac larger, with the size that best suits your device suggested first. Farside remembers it, and the Mac goes back to its own size when you leave. Needs the secure tunnel or the helper. Farside checks that the picture really changed, and tells you when another full-screen app is covering the Mac's screen.
+- **Speed on show.** The control bar shows frames a second. When Standard stays slow, Farside turns on Less data and offers to install the helper.
 - **Several Macs.** The control bar shows which Mac you are looking at. Tap its name to switch.
 - **Scrolling** glides after a flick and keeps up with your finger. Its speed is in Settings.
 - **Trackpad mode.** Slide anywhere to move the pointer. This is how iPhone starts.
@@ -34,18 +35,18 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 2. Turn on **Screen Sharing**, and **Remote Login** for the secure tunnel.
 3. In Farside, add the Mac with your account's short name and password.
 
-For Fast, run Farside Helper on the Mac and allow Screen Recording and Accessibility when it asks. Choose Pair a Device in its menu, then Pair with Helper in Farside, and check that both show the same six digits.
+### Fast: install the helper from the iPad
 
-Fast is the one to use for games, video and pages full of pictures. Over Standard, pictures that fill a large screen cannot scroll smoothly. A smaller screen size and **Less data** both help.
+1. Connect to the Mac once over the secure tunnel.
+2. Open the Mac's details in Farside and tap **Install Helper**. It is copied over the tunnel, checked, opened and paired.
+3. On the Mac, choose **Allow**, then turn on **Screen Recording** and **Accessibility** for Farside Helper.
+4. Connect again.
 
-To make a copy of the helper for another Mac:
+Someone must be logged in at the Mac. The helper goes in `~/Applications` and opens at login. **Remove Helper** moves it to the Mac's Trash. If another app is filling the Mac's screen, quit it first, or you will not see the questions.
 
-```bash
-xcodebuild -project Farside.xcodeproj -scheme "Farside Helper" -configuration Release -derivedDataPath build -destination 'generic/platform=macOS'
-ditto -c -k --keepParent "build/Build/Products/Release/Farside Helper.app" "build/Farside Helper.zip"
-```
+You can also pair by hand: run the helper, choose Pair a Device in its menu, then Pair with Helper in Farside, and check that both show the same six digits.
 
-It is not notarised, so macOS may block it the first time. Open System Settings, Privacy & Security, and choose **Open Anyway**.
+Fast is the one to use for games, video and pages full of pictures. Over Standard, pictures that fill a large screen cannot scroll smoothly.
 
 ## Build it
 
@@ -53,6 +54,7 @@ You need Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The app
 
 ```bash
 echo "DEVELOPMENT_TEAM = YOURTEAMID" > Local.xcconfig
+./Scripts/package-helper.sh   # optional: puts the helper inside the app
 xcodegen generate
 open Farside.xcodeproj
 ```

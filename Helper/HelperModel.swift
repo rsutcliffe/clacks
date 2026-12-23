@@ -49,6 +49,25 @@ struct PairedDevice: Codable, Identifiable, Equatable {
         try? load()
         refresh()
         restart()
+        Task { await takePairingFile() }
+    }
+
+    /// An iPad that installed this helper over Remote Login asks to be added. The person at the Mac decides,
+    /// because any program running as this user could leave such a file.
+    private func takePairingFile() async {
+        guard let file = PairingFile.take(from: .applicationSupportDirectory.appending(path: "Farside Helper")) else { return }
+        if devices.contains(where: { $0.key == file.key }) { return }       // an update: already allowed
+        let alert = NSAlert()
+        alert.messageText = "Allow \(file.name.isEmpty ? "this device" : file.name) to see and control this Mac?"
+        alert.informativeText = "It asked while installing Farside Helper over Remote Login. Choose Don't Allow if that was not you."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Don't Allow")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        change { $0.filter { $0.name != file.name } + [PairedDevice(name: file.name.isEmpty ? "Device" : file.name, added: .now, key: file.key)] }
+        opensAtLogin = true
+        if !canSee { askToSee() }
+        if !canControl { askToControl() }
     }
 
     var isReady: Bool { canSee && canControl }

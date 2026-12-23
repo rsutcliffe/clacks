@@ -11,6 +11,8 @@ public enum FastEvent: Sendable {
     case clipboard(String)
     /// Sent at the start, after every change, and in answer to `use`. An older helper never sends it.
     case sizes(ScreenSizes)
+    /// The app now filling the Mac's screen over everything else, or nil when nothing is.
+    case covered(String?)
 }
 
 public struct VideoSample: @unchecked Sendable {
@@ -172,6 +174,7 @@ public final class FastClient: @unchecked Sendable {
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
                 onEvent(.clipboard(String(decoding: payload, as: UTF8.self)))
             case .screenSizes: onEvent(.sizes(try ScreenSizes.decode(payload)))
+            case .covered: onEvent(.covered(try cleanName(payload).isEmpty ? nil : cleanName(payload)))
             case .ended: finish(.success(()))
             default: throw LinkError.unexpected
             }

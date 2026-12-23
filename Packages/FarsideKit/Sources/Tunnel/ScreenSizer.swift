@@ -6,6 +6,8 @@ import RFB
 /// The change lasts only as long as the script, so closing this, or losing the connection, puts the Mac's own size back.
 public actor ScreenSizer {
     public private(set) var sizes: ScreenSizes
+    /// The app filling the whole screen over everything else when this was opened.
+    public private(set) var coveredBy: String?
     private let stream: any ByteTransport
     private var buffered = Data()
     private var beat: Task<Void, Never>?
@@ -26,6 +28,7 @@ public actor ScreenSizer {
             switch line.first {
             case "own": own = Self.size(line)
             case "size": if all.count < 512, let size = Self.size(line) { all.append(size) }
+            case "cover": coveredBy = String(line.dropFirst().joined(separator: " ").prefix(60))
             case "ready": break reading
             default: throw TunnelError.sizesRefused
             }
@@ -97,6 +100,16 @@ public actor ScreenSizer {
     modes[text(own)] = own;
     say("own " + text(own));
     Object.keys(modes).forEach(function (k) { say("size " + k); });
+    try {
+    ObjC.bindFunction("CGWindowListCopyWindowInfo", ["id", ["unsigned int", "unsigned int"]]);
+    var b = $.CGDisplayBounds(d), system = ["Window Server", "loginwindow", "ScreenSaverEngine"];
+    var cover = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(1, 0)).filter(function (w) {
+    var r = w.kCGWindowBounds;
+    return w.kCGWindowLayer >= 1000 && w.kCGWindowAlpha >= 0.99 && system.indexOf(w.kCGWindowOwnerName) < 0 &&
+    r.X <= b.origin.x && r.Y <= b.origin.y && r.X + r.Width >= b.origin.x + b.size.width && r.Y + r.Height >= b.origin.y + b.size.height;
+    })[0];
+    if (cover) { say("cover " + cover.kCGWindowOwnerName); }
+    } catch (e) {}
     say("ready");
     for (var rest = "", data; (data = $.NSFileHandle.fileHandleWithStandardInput.availableData).length > 0;) {
     rest += ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, 4)) || "";

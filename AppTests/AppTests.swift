@@ -160,3 +160,13 @@ struct GlideTests {
         #expect(try Secrets.sshKey().publicLine == Secrets.sshKey().publicLine)
     }
 }
+
+struct PaceTests {
+    @Test func onlyALongBusyRunCountsAsSlow() {
+        var pace = Pace()
+        func seconds(_ n: Int, _ updates: Int, _ busy: Double) -> [Bool] { (0..<n).map { _ in pace.add(updates: updates, busy: busy, seconds: 1) } }
+        #expect(!seconds(60, 0, 0).contains(true))              // a still screen
+        #expect(!seconds(60, 30, 0.9).contains(true))           // busy, but quick enough
+        #expect(seconds(5, 3, 0.95) == [false, false, true, false, false])      // said once
+    }
+}

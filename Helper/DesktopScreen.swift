@@ -6,7 +6,6 @@ import ScreenCaptureKit
 /// The real desktop: captured with ScreenCaptureKit, controlled with CGEvent.
 final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     /// Larger displays are scaled down to this. The video encoder and an iPad both handle it with room to spare.
-    private static let longestEdge = 5120
 
     private let display: CGDirectDisplayID
     private let frames = DispatchQueue(label: "farside.capture", qos: .userInteractive)
@@ -33,7 +32,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private func configuration() -> SCStreamConfiguration {
         let mode = CGDisplayCopyDisplayMode(display)
         let width = mode?.pixelWidth ?? 1920, height = mode?.pixelHeight ?? 1080
-        let scale = min(1, Double(Self.longestEdge) / Double(max(width, height)))
+        let scale = min(1, Double(FastPicture.longestEdge) / Double(max(width, height)))
         let c = SCStreamConfiguration()
         c.width = Int(Double(width) * scale) / 2 * 2
         c.height = Int(Double(height) * scale) / 2 * 2
@@ -174,6 +173,17 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
 
     func sizes() -> ScreenSizes? { DisplaySize.sizes(display) }
     func use(_ size: ScreenSize) { DisplaySize.use(size, on: display, for: self) }
+
+    func coveredBy() -> String? {
+        let bounds = CGDisplayBounds(display), system = ["Window Server", "loginwindow", "ScreenSaverEngine"]
+        let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[CFString: Any]] ?? []
+        return windows.lazy.compactMap { w -> String? in
+            guard (w[kCGWindowLayer] as? Int ?? 0) >= 1000, (w[kCGWindowAlpha] as? Double ?? 0) >= 0.99,
+                  let name = w[kCGWindowOwnerName] as? String, !system.contains(name),
+                  let box = w[kCGWindowBounds] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: box), frame.contains(bounds) else { return nil }
+            return name
+        }.first
+    }
 
     // MARK: Input
 

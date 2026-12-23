@@ -1,6 +1,7 @@
 import FastLink
 import Observation
 import SwiftUI
+import Tunnel
 
 struct ComputerEditor: View {
     let store: ComputerStore
@@ -8,6 +9,8 @@ struct ComputerEditor: View {
     @State private var password = ""
     @State private var pairing = Pairing()
     @State private var asksToRemove = false
+    @State private var asksToInstall = false
+    @State private var working: String?
     @State private var toast: Toast?
     @Environment(\.dismiss) private var dismiss
 
@@ -59,7 +62,13 @@ struct ComputerEditor: View {
                     }
                 }
                 Section {
-                    if !computer.isPaired {
+                    if HelperSetup.zip != nil {
+                        if let working { HStack { ProgressView(); Text(working) } } else {
+                            Button(computer.isPaired ? "Update Helper" : "Install Helper") { asksToInstall = true }.disabled(!canInstall)
+                            if computer.isPaired { Button("Remove Helper From the Mac", role: .destructive) { uninstall() }.disabled(!canInstall) }
+                        }
+                        if !canInstall { Text("To install it from here, turn on the secure tunnel and connect to this Mac once.").font(.subheadline).foregroundStyle(.secondary) }
+                    } else if !computer.isPaired {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Smoother with the Farside Helper").font(.headline)
                             Text("Games, videos and pages full of pictures scroll smoothly. On the Mac, open Farside Helper, allow its two permissions, and choose Pair a Device in its menu. Then tap Pair with Helper here.")
@@ -67,7 +76,7 @@ struct ComputerEditor: View {
                         }.padding(.vertical, 4)
                     }
                     helper
-                } header: { Text("Farside Helper") } footer: { Text("Always encrypted. Farside uses the helper when it can, and Screen Sharing otherwise.") }
+                } header: { Text("Farside Helper") } footer: { Text("Much smoother for games, video and pictures. Always encrypted. Farside uses the helper when it can, and Screen Sharing otherwise.") }
                 if !isNew { Section { Button("Remove This Mac", role: .destructive) { asksToRemove = true } } }
             }
             .navigationTitle(isNew ? "Add a Mac" : computer.name)
@@ -76,6 +85,9 @@ struct ComputerEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(host.isEmpty) }
             }
+            .confirmationDialog("Install Farside Helper on \(computer.name)?", isPresented: $asksToInstall, titleVisibility: .visible) {
+                Button("Install") { install() }
+            } message: { Text(HelperSetup.whatHappens) }
             .confirmationDialog("Remove \(computer.name)?", isPresented: $asksToRemove, titleVisibility: .visible) {
                 Button("Remove", role: .destructive) { remove() }
             } message: { Text("Its password and pairing are deleted from this device. Nothing changes on the Mac.") }
@@ -112,6 +124,42 @@ struct ComputerEditor: View {
             Text(text)
             Button("Try Again") { pair() }
         }
+    }
+
+    private var canInstall: Bool { computer.usesTunnel && computer.identity != nil && host == store.computers.first(where: { $0.id == computer.id })?.host }
+
+    private func install() {
+        overTunnel("Installing the helper") { tunnel in
+            try await HelperSetup.install(over: tunnel, for: computer.id)
+            try setPaired(true)
+            toast = .success("Installed. Connect to the Mac, choose Allow there and turn on both permissions.")
+        }
+    }
+
+    private func uninstall() {
+        overTunnel("Removing the helper") { tunnel in
+            try await HelperInstaller(tunnel).remove()
+            try Secrets.setPairedKey(nil, computer.id)
+            try setPaired(false)
+            toast = .success("The helper is in the Trash on the Mac")
+        }
+    }
+
+    private func overTunnel(_ doing: String, _ body: @escaping @MainActor (SSHTunnel) async throws -> Void) {
+        working = doing
+        Task {
+            defer { working = nil }
+            do {
+                let tunnel = try await HelperSetup.tunnel(to: computer, password: password)
+                defer { tunnel.close() }
+                try await body(tunnel)
+            } catch { toast = .failure(error.localizedDescription) }
+        }
+    }
+
+    private func setPaired(_ paired: Bool) throws {
+        computer.isPaired = paired
+        if !isNew { try store.save(computer) }
     }
 
     private func pair() {
