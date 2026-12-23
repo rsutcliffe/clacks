@@ -17,6 +17,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     /// What has been copied on the Mac since the last time of asking.
     func newClip() -> Clip?
     func setClipboard(_ clip: Clip)
+    /// Where files from the iPad are put. Nil if none are taken.
+    func fileFolder() -> URL?
     /// Nil when this screen cannot change size. Called every second, so it must be quick.
     func sizes() -> ScreenSizes?
     /// Until `stop`, which puts the Mac's own size back. A size that cannot be used changes nothing.
@@ -59,6 +61,7 @@ extension SharedScreen {
     public func show(display: UInt32) {}
     public func runningApps() -> RunningApps? { nil }
     public func activate(app: UInt32) {}
+    public func fileFolder() -> URL? { nil }
     public func showWindow(app: UInt32) {}
     public func windowShown() -> UInt32 { 0 }
     public func typingArea() -> CGRect? { nil }
@@ -283,6 +286,7 @@ final class FastSession: @unchecked Sendable {
     private var sentDisplays: Displays?
     private var sentApps: RunningApps?
     private var sentWindow: UInt32 = 0
+    private var incoming: FileTransfer.Incoming?
     private var sentArea = Data()
     private let knowsCover: Bool
     private var sentCover = ""
@@ -372,6 +376,20 @@ final class FastSession: @unchecked Sendable {
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
                 screen.setClipboard(Clip(text: String(decoding: payload, as: UTF8.self)))
+            case .fileStart:
+                var r = ByteReader(payload)
+                let id = try r.u32(), size = UInt64(try r.u32()) << 32 | UInt64(try r.u32())
+                incoming?.discard()
+                incoming = screen.fileFolder().flatMap { FileTransfer.Incoming(id: id, size: size, name: String(decoding: r.remaining, as: UTF8.self), folder: $0) }
+                if incoming == nil { fileDone(id, nil) }
+            case .fileData:
+                var r = ByteReader(payload)
+                let id = try r.u32()
+                if incoming?.id == id, incoming?.add(Data(r.remaining)) == false { incoming = nil; fileDone(id, nil) }
+            case .fileEnd:
+                var r = ByteReader(payload)
+                let id = try r.u32()
+                if let file = incoming, file.id == id { incoming = nil; fileDone(id, file.finish()) }
             case .clip:
                 screen.setClipboard(try Clip.decode(payload))
             case .useScreenSize:
@@ -446,6 +464,7 @@ final class FastSession: @unchecked Sendable {
         guard !closed else { return }
         closed = true
         stopTimers()
+        incoming?.discard()
         screen.releaseAll()
         screen.stop()
         encoder = nil
@@ -566,6 +585,12 @@ final class FastSession: @unchecked Sendable {
         if theirs.contains(.clips), clip.isRich, clip.size <= Clip.limit { return send(.clip, clip.encode()) }
         guard let text = clip.text ?? clip.url, text.utf8.count <= FastLinkInfo.maxClipboard else { return }
         send(.clipboard, Data(text.utf8))
+    }
+
+    /// The name it was saved under, or nil if it was not saved.
+    private func fileDone(_ id: UInt32, _ name: String?) {
+        var w = ByteWriter(); w.u32(id); w.bytes(Data((name ?? "").utf8))
+        send(.fileDone, w.data)
     }
 
     private func sendArea() {

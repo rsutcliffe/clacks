@@ -44,6 +44,9 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIApplicationSupportsIndirectInputEvents: true
+        CFBundleDocumentTypes:
+          - { CFBundleTypeName: File, LSHandlerRank: Alternate, LSItemContentTypes: [public.data] }
+        LSSupportsOpeningDocumentsInPlace: false
         CADisableMinimumFrameDurationOnPhone: true
         NSLocalNetworkUsageDescription: Farside finds your Macs on this network and connects to them.
         NSBonjourServices: [_rfb._tcp, _farside._tcp]

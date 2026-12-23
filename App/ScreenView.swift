@@ -26,6 +26,8 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     var intercept: (KeyPress) -> Bool = { _ in false }
     var onViewport: (Viewport) -> Void = { _ in }
     var onActivity: () -> Void = {}
+    /// Files dragged on to the Mac's screen from another app.
+    var onFiles: ([URL]) -> Void = { _ in }
     /// Pixels for each point on the Mac's display, once it has said. Until then, a guess from the number of pixels.
     var pixelsPerPoint: CGFloat?
 
@@ -48,6 +50,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         hasMacPointer = false
         addGestures()
         addInteraction(UIPointerInteraction(delegate: self))
+        addInteraction(UIDropInteraction(delegate: self))
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         isAccessibilityElement = true
         accessibilityLabel = "Mac screen"
@@ -518,4 +521,21 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         UIColor.white.setStroke(); UIColor.black.setFill()
         path.stroke(); path.fill()
     }.cgImage
+}
+
+extension ScreenView: UIDropInteractionDelegate {
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool { !isViewOnly && session.hasItemsConforming(toTypeIdentifiers: ["public.data"]) }
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal { UIDropProposal(operation: .copy) }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+        for provider in session.items.map(\.itemProvider) {
+            guard let type = provider.registeredTypeIdentifiers.first else { continue }
+            let suggested = provider.suggestedName
+            _ = provider.loadFileRepresentation(forTypeIdentifier: type) { [weak self] url, _ in
+                // The file is only there until this returns, so it is copied first.
+                guard let url, let kept = Outbox.keep(url, named: suggested) else { return }
+                DispatchQueue.main.async { self?.onFiles([kept]) }
+            }
+        }
+    }
 }

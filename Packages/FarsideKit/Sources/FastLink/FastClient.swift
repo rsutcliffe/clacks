@@ -12,6 +12,8 @@ public enum FastEvent: Sendable {
     case clip(Clip)
     /// The helper takes pictures, links and styled text.
     case clipsReady
+    /// The helper takes files.
+    case filesReady
     /// Sent at the start, after every change, and in answer to `use`. An older helper never sends it.
     case sizes(ScreenSizes)
     /// The app now filling the Mac's screen over everything else, or nil when nothing is.
@@ -116,6 +118,44 @@ public final class FastClient: @unchecked Sendable {
     public func send(_ clip: Clip) throws {
         guard clip.size <= Clip.limit else { throw LinkError.refused("That is too big for the clipboard. The limit is 8 MB.") }
         queue.async { self.send(.clip, clip.encode()) }
+    }
+
+    /// Only after `filesReady`, and one at a time. Returns the name the Mac saved it under.
+    public func send(file url: URL) async throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let size = try handle.seekToEnd()
+        try handle.seek(toOffset: 0)
+        guard size <= FileTransfer.limit else { throw LinkError.refused("That file is too big. The limit is 4 GB.") }
+        let id = UInt32.random(in: 1 ... .max)
+        var start = ByteWriter()
+        start.u32(id); start.u32(UInt32(size >> 32)); start.u32(UInt32(truncatingIfNeeded: size)); start.bytes(Data(url.lastPathComponent.utf8))
+        try await sent(.fileStart, start.data)
+        while let piece = try handle.read(upToCount: FileTransfer.chunk), !piece.isEmpty {
+            try Task.checkCancellation()
+            var w = ByteWriter(); w.u32(id); w.bytes(piece)
+            try await sent(.fileData, w.data)                  // one piece on the way at a time, so input gets through between
+        }
+        let name: String = try await withCheckedThrowingContinuation { waiter in
+            queue.async { [self] in
+                guard result == nil else { return waiter.resume(throwing: LinkError.closed) }
+                fileWaiter[id] = waiter
+                var w = ByteWriter(); w.u32(id)
+                send(.fileEnd, w.data)
+            }
+        }
+        guard !name.isEmpty else { throw LinkError.refused("The Mac could not save that file.") }
+        return name
+    }
+
+    /// Returns once the network has taken it.
+    private func sent(_ type: MessageType, _ payload: Data) async throws {
+        try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, any Error>) in
+            queue.async { [self] in
+                guard result == nil, let link else { return waiter.resume(throwing: LinkError.closed) }
+                link.send(frame(type, payload)) { waiter.resume() }
+            }
+        }
     }
 
     public func sendClipboard(_ text: String) throws {
@@ -233,6 +273,8 @@ public final class FastClient: @unchecked Sendable {
         group.start(queue: queue)
     }
 
+    private var fileWaiter: [UInt32: CheckedContinuation<String, any Error>] = [:]
+
     private func finish(_ outcome: Result<Void, any Error>) {
         guard result == nil else { return }
         result = outcome
@@ -242,6 +284,8 @@ public final class FastClient: @unchecked Sendable {
         ready = nil
         ending?.resume(with: outcome)
         ending = nil
+        fileWaiter.values.forEach { $0.resume(throwing: LinkError.closed) }
+        fileWaiter = [:]
     }
 
     private func handle(_ type: UInt8, _ payload: Data) {
@@ -271,6 +315,10 @@ public final class FastClient: @unchecked Sendable {
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
                 onEvent(.clipboard(String(decoding: payload, as: UTF8.self)))
+            case .fileDone:
+                var r = ByteReader(payload)
+                let id = try r.u32(), name = String(decoding: r.remaining, as: UTF8.self)
+                fileWaiter.removeValue(forKey: id)?.resume(returning: name)
             case .clip: onEvent(.clip(try Clip.decode(payload)))
             case .screenSizes: onEvent(.sizes(try ScreenSizes.decode(payload)))
             case .covered: onEvent(.covered(try cleanName(payload).isEmpty ? nil : cleanName(payload)))
@@ -283,6 +331,7 @@ public final class FastClient: @unchecked Sendable {
                 if soundDecoder == nil { mine.remove(.compressedSound) }
                 send(.capabilities, mine.encode())
                 if theirs.contains(.clips) { onEvent(.clipsReady) }
+                if theirs.contains(.files) { onEvent(.filesReady) }
                 if theirs.contains(.viewSize), let viewSize {
                     var w = ByteWriter()
                     w.u16(UInt16(clamping: viewSize.width)); w.u16(UInt16(clamping: viewSize.height))

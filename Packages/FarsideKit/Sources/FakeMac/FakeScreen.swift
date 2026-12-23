@@ -167,6 +167,9 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
 
     public func releaseAll() { desktop.note("released all") }
 
+    public var folder: URL?
+    public func fileFolder() -> URL? { folder }
+
     public func newClip() -> Clip? {
         if let clip = desktop.takeCopied() { return clip }
         let now = desktop.clipboardText

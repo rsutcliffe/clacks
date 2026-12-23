@@ -20,6 +20,7 @@ struct Root: View {
     @State private var session: Session?
     @State private var isUnlocked = false
     @State private var lockProblem: String?
+    @State private var toast: Toast?
     @AppStorage("needsUnlock") private var needsUnlock = false
     @Environment(\.scenePhase) private var phase
 
@@ -36,6 +37,16 @@ struct Root: View {
             .overlay { cover }
         }
         .overlay { cover }
+        .toast($toast)
+        // Another app's share sheet, "Copy to Farside".
+        .onOpenURL { url in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard url.isFileURL, let kept = Outbox.keep(url) else { return }
+            if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+            Outbox.shared.add(kept)
+            if let session { session.sendWaiting() } else { toast = .success("Open a Mac to send \(kept.lastPathComponent) to it") }
+        }
         .onChange(of: isLocked || phase == .background, initial: true) { _, hidden in ExternalDisplay.shared.isCovered = hidden }
         .onChange(of: phase, initial: true) { _, now in
             switch now {
