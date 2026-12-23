@@ -57,6 +57,8 @@ struct ExternalDisplayRequest: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: Asker, context: Context) {}
 
     final class Asker: UIViewController {
+        // A Mac puts a window on any of its screens without being asked.
+        #if !targetEnvironment(macCatalyst)
         private var registration: AnyObject?
 
         override func viewDidAppear(_ animated: Bool) {
@@ -71,6 +73,7 @@ struct ExternalDisplayRequest: UIViewControllerRepresentable {
             super.viewDidDisappear(animated)
             if #available(iOS 27, *), let held = registration as? UISceneAccessoryRegistration { unregisterSceneAccessory(held); registration = nil }
         }
+        #endif
     }
 }
 
