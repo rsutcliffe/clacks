@@ -5,6 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 xcodegen generate >/dev/null          # picks up new files
 xcodebuild -quiet -project Farside.xcodeproj -scheme "Farside Helper" -configuration Release -derivedDataPath build -destination 'generic/platform=macOS' -jobs 4 build
+Scripts/test-driver.sh "build/Build/Products/Release/Farside Helper.app/Contents/Resources/FarsideMicrophone.driver"
 mkdir -p App/Bundled
 rm -f App/Bundled/FarsideHelper.zip
 ditto -c -k --norsrc --keepParent "build/Build/Products/Release/Farside Helper.app" App/Bundled/FarsideHelper.zip

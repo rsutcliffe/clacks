@@ -17,6 +17,14 @@ struct PairedDevice: Codable, Identifiable, Equatable {
     private(set) var status = FastServerStatus()
     private(set) var pairing = Pairing.closed
     private(set) var problem: String?
+    private(set) var hasMicDriver = MicDriver.isInstalled
+    private var micProblem: String?
+
+    func setMicDriver(_ install: Bool) {
+        micProblem = install ? MicDriver.install() : MicDriver.remove()
+        hasMicDriver = MicDriver.isInstalled
+        problem = micProblem
+    }
     private(set) var canSee = CGPreflightScreenCaptureAccess()
     private(set) var canControl = AXIsProcessTrusted()
     private(set) var displays: [(id: CGDirectDisplayID, name: String)] = []

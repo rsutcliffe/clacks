@@ -374,7 +374,7 @@ import UniformTypeIdentifiers
                 let capture = MicCapture()
                 try capture.start { [weak fast] data in fast?.speak(data) }
                 mic = capture
-                toast = .success("The Mac can hear you. Choose BlackHole as its microphone.")
+                toast = .success("The Mac can hear you. Choose Farside Microphone there.")
             } catch {
                 stopMic(); applySound()
                 toast = .failure("The microphone could not start: \(error.localizedDescription)")

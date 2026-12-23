@@ -156,9 +156,9 @@ private struct ControlBar: View {
             .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
         if session.route != .open { item("Copy", "document.on.document") { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
         if let canSpeak = session.canSpeak {
-            item(canSpeak ? (session.isSpeaking ? "Mic on" : "Mic off") : "Needs\nBlackHole", canSpeak && session.isSpeaking ? "mic.fill" : "mic.slash", on: session.isSpeaking) { session.toggleMic() }
+            item(canSpeak ? (session.isSpeaking ? "Mic on" : "Mic off") : "Set up\non Mac", canSpeak && session.isSpeaking ? "mic.fill" : "mic.slash", on: session.isSpeaking) { session.toggleMic() }
                 .disabled(!canSpeak)
-                .accessibilityLabel(canSpeak ? "Microphone" : "Microphone, needs BlackHole installed on the Mac")
+                .accessibilityLabel(canSpeak ? "Microphone" : "Microphone, install it from Farside Helper on the Mac")
                 .accessibilityHint("Lets apps on the Mac hear you")
         }
         if session.route == .fast && session.canSound {

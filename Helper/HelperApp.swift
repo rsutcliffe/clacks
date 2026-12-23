@@ -33,6 +33,7 @@ private struct Panel: View {
             if model.displays.count > 1 {
                 Picker("Share", selection: $model.display) { ForEach(model.displays, id: \.id) { Text($0.name).tag($0.id) } }
             }
+            microphone
             VStack(alignment: .leading) {
                 Toggle("Match the iPad's screen shape", isOn: $model.fitsViewer)
                 Toggle("Send high dynamic range", isOn: $model.highRange)
@@ -49,6 +50,19 @@ private struct Panel: View {
         .frame(width: 340)
         .onAppear { model.refresh() }
         .onReceive(refresh) { _ in model.refresh() }
+    }
+
+    private var microphone: some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text("Farside Microphone")
+                Text(model.hasMicDriver ? "Apps here can hear your iPad." : "Lets apps here hear your iPad. Sound stops for a moment.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button(model.hasMicDriver ? "Remove" : "Install") { model.setMicDriver(!model.hasMicDriver) }
+                .accessibilityLabel(model.hasMicDriver ? "Remove Farside Microphone" : "Install Farside Microphone")
+        }
     }
 
     private var header: some View {

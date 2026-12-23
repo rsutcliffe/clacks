@@ -68,6 +68,7 @@ targets:
     sources: [Helper, Shared]
     dependencies:
       - { package: FarsideKit, product: FastLink }
+      - { target: FarsideMicrophone, embed: true, link: false, copy: { destination: resources } }
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.helper
@@ -86,6 +87,18 @@ targets:
         LSUIElement: true
         NSLocalNetworkUsageDescription: Farside Helper lets your paired iPad find and use this Mac.
         NSBonjourServices: [_farside._tcp]
+  FarsideMicrophone:
+    type: bundle
+    platform: macOS
+    sources: [{ path: Driver, excludes: [Info.plist] }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.microphone
+        PRODUCT_NAME: FarsideMicrophone
+        WRAPPER_EXTENSION: driver
+        INFOPLIST_FILE: Driver/Info.plist
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
 schemes:
   Farside:
     build: { targets: { Farside: all } }

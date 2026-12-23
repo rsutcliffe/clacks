@@ -30,7 +30,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Steady on a poor network.** Where it can, the helper link uses QUIC, so a lost piece of picture does not hold up the pointer or the sound. Where QUIC is blocked it connects as before.
 - **Home and away.** A Mac with the helper tells the iPad its other addresses, a Tailscale one included, and Farside uses whichever answers. There is nothing to set up.
 - **Typing.** Optionally comes closer to the text box you click in (with the helper).
-- **Microphone.** With the helper and [BlackHole](https://existential.audio/blackhole/) installed on the Mac, apps there can hear you: tap Mic, and choose BlackHole as the Mac's microphone.
+- **Microphone.** Apps on the Mac can hear you. Click Install next to Farside Microphone in the helper (it asks for an administrator's password), tap Mic on the iPad, and choose Farside Microphone as the Mac's microphone. It is Farside's own driver: nothing else to download.
 - **Files.** With the helper, drag a file onto the Mac's screen, or share it to Farside from another app, and it lands in Downloads on the Mac.
 - **Clipboard.** With the helper, pictures, links and styled text cross as well as plain text, up to 8 MB. What password managers copy stays on the Mac.
 - **A bigger screen.** With a monitor plugged into the iPad, the Mac fills it and the iPad becomes its trackpad, with shortcut buttons you choose.

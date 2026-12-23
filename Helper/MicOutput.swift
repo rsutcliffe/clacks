@@ -2,27 +2,21 @@ import AVFAudio
 import CoreAudio
 import FastLink
 
-/// Plays the iPad's microphone into BlackHole, a sound device whose output Mac apps can choose as their microphone.
-/// macOS has no other way, short of a sound driver of our own, to be a microphone.
+/// Plays the iPad's microphone into the Farside Microphone device, which apps on the Mac choose as their microphone.
 final class MicOutput: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let buffer = SoundBuffer()
 
-    /// The BlackHole device, if it has been installed.
+    /// The device our driver makes, if it has been installed.
     static func device() -> AudioDeviceID? {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return nil }
-        var all = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &all) == noErr else { return nil }
-        return all.first { id in
-            var named = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-            var name: Unmanaged<CFString>?
-            var length = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-            guard AudioObjectGetPropertyData(id, &named, 0, nil, &length, &name) == noErr, let name else { return false }
-            return (name.takeRetainedValue() as String).hasPrefix("BlackHole")
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var uid = "FarsideMicrophone" as CFString
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = withUnsafePointer(to: &uid) {
+            AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, UInt32(MemoryLayout<CFString>.size), $0, &size, &id)
         }
+        return status == noErr && id != kAudioObjectUnknown ? id : nil
     }
 
     init?() {
