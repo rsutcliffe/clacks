@@ -314,6 +314,32 @@ public final class FastClient: @unchecked Sendable {
     }
 }
 
+extension FastClient {
+    /// Whether a paired helper is listening there. No visit starts, and whoever is viewing is left alone.
+    public static func answers(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, timeout: Double = 2) async -> Bool {
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: linkParameters(keys: [key]))
+        let queue = DispatchQueue(label: "farside.answers")
+        return await withCheckedContinuation { continuation in
+            nonisolated(unsafe) var done = false                 // every callback is on the queue
+            let finish: @Sendable (Bool) -> Void = { ok in
+                guard !done else { return }
+                done = true
+                connection.cancel()
+                continuation.resume(returning: ok)
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready: finish(connection.isProperlyEncrypted)
+                case .failed, .waiting: finish(false)
+                default: break
+                }
+            }
+            queue.asyncAfter(deadline: .now() + timeout) { finish(false) }
+            connection.start(queue: queue)
+        }
+    }
+}
+
 /// Asks a paired helper to wake another Mac. No visit starts.
 public enum FastWake {
     public static func send(_ addresses: [String], through host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey) async -> Bool {

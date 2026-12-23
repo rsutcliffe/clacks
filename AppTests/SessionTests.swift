@@ -175,6 +175,24 @@ import UIKit
         try await eventually("goes live the first way") { session.phase == .live && session.route == .fast }
     }
 
+    @Test func screenSharingMovesToTheHelperOnceItStarts() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), mac = try FakeVNC(desktop: desktop)
+        let port = Int(try await mac.start()), key = PairedKey.make()
+        let helper = FastServer(port: Session.helperPort, serviceName: nil) { FakeScreen(desktop: desktop) }
+        defer { mac.stop(); helper.stop() }
+        let computer = Computer(name: "Test", host: "127.0.0.1", username: "test", screenSharingPort: port, usesTunnel: false, isPaired: true)
+        try Secrets.setPairedKey(key, computer.id)
+        let (session, _, window) = try visit(computer, password: "test")
+        defer { session.stop(); window.isHidden = true }
+
+        session.connectUnencrypted()                                   // at the login window: no helper yet
+        try await eventually("connects without it") { session.phase == .live && session.route == .open }
+        helper.start(keys: [key])
+        try await eventually("moves over", seconds: 30) { session.route == .fast && session.phase == .live }
+        try await eventually("shows video") { session.screen.showsVideo }
+        #expect(session.toast?.text == "Now using the Fast connection")
+    }
+
     @Test func theMacsOtherScreenCanBeShown() async throws {
         let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make()
         let helper = FastServer(port: Session.helperPort, serviceName: nil) {
