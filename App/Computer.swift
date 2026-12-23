@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import Tunnel
 import UIKit
+import WidgetKit
 
 struct Computer: Codable, Identifiable, Equatable, Hashable {
     enum SSHSignIn: String, Codable, CaseIterable { case password, key }
@@ -92,8 +93,14 @@ enum Secrets {
     @ObservationIgnored private let folder: URL
     private var file: URL { folder.appending(path: "computers.json") }
 
-    init(folder: URL = .applicationSupportDirectory.appending(path: "Farside")) {
+    /// Only the person's real list is told to Shortcuts and the widget.
+    @ObservationIgnored private let isShared: Bool
+
+    init(folder: URL? = nil) {
+        isShared = folder == nil
+        let folder = folder ?? .applicationSupportDirectory.appending(path: "Farside")
         self.folder = folder
+        defer { share() }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         guard let data = try? Data(contentsOf: file) else { return }
         do { computers = try JSONDecoder().decode([Computer].self, from: data) } catch {
@@ -119,6 +126,15 @@ enum Secrets {
     private func write(_ next: [Computer]) throws {
         try JSONEncoder().encode(next).write(to: file, options: [.atomic, .completeFileProtection])
         computers = next
+        share()
+    }
+
+    private func share() {
+        let macs = computers.map { MacEntity(id: $0.id, name: $0.name) }
+        guard isShared, macs.map(\.name) != MacEntity.all.map(\.name) || macs.map(\.id) != MacEntity.all.map(\.id) else { return }
+        MacEntity.all = macs
+        WidgetCenter.shared.reloadAllTimelines()
+        FarsideShortcuts.updateAppShortcutParameters()
     }
 
     // MARK: Last screens

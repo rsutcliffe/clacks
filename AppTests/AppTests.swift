@@ -114,6 +114,17 @@ struct GlideTests {
         #expect(spy.keys.map(\.hid).sorted() == [0x1A, 0x1A, 0x2C, 0x2C])
     }
 
+    @Test func theListOfMacsGoesToShortcutsAndComesBack() async throws {
+        let before = MacEntity.all
+        defer { MacEntity.all = before }
+        let mac = MacEntity(id: UUID(), name: "Studio")
+        MacEntity.all = [mac]
+        #expect(try await MacQuery().entities(for: [mac.id]).map(\.name) == ["Studio"])
+        _ = try await ConnectMacIntent(mac).perform()
+        #expect(Demand.shared.wanted == .connect(mac.id))
+        Demand.shared.wanted = nil
+    }
+
     @Test func aJumpHostIsReadAsNameAddressAndPort() {
         func read(_ text: String) -> [String]? {
             var mac = Computer(); mac.username = "sam"; mac.jumpHost = text

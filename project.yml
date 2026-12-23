@@ -18,8 +18,13 @@ targets:
   Farside:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources: [App, Shared, Widgets/Shared]
+    entitlements:
+      path: App/Farside.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.richardsutcliffe.farside]
     dependencies:
+      - { target: FarsideWidgets }
       - { package: FarsideKit, product: RFB }
       - { package: FarsideKit, product: Tunnel }
       - { package: FarsideKit, product: FastLink }
@@ -53,6 +58,26 @@ targets:
         NSMicrophoneUsageDescription: Farside sends your voice to your Mac only while the Mic button is on.
         NSFaceIDUsageDescription: Farside can ask for Face ID before it shows or controls your Macs.
         ITSAppUsesNonExemptEncryption: false
+  FarsideWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets]
+    entitlements:
+      path: Widgets/FarsideWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.richardsutcliffe.farside]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Farside
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
   FarsideTests:
     type: bundle.unit-test
     platform: iOS
