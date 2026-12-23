@@ -25,5 +25,6 @@ jobs:
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate
           xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination 'generic/platform=visionOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination 'generic/platform=macOS,variant=Mac Catalyst' -jobs 3 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -quiet -project Farside.xcodeproj -scheme "Farside Helper" -destination 'generic/platform=macOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build

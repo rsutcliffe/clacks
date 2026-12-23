@@ -58,7 +58,7 @@ struct ExternalDisplayRequest: UIViewControllerRepresentable {
 
     final class Asker: UIViewController {
         // A Mac puts a window on any of its screens without being asked.
-        #if !targetEnvironment(macCatalyst)
+        #if !targetEnvironment(macCatalyst) && !os(visionOS)
         private var registration: AnyObject?
 
         override func viewDidAppear(_ animated: Bool) {

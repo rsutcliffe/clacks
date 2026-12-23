@@ -480,8 +480,12 @@ import UniformTypeIdentifiers
             let shownOn = screen.picture?.window ?? screen.window          // a monitor, when one has the picture
             let view = shownOn?.bounds.size ?? screen.bounds.size
             if view.width > 0, view.height > 0 { client.viewSize = (Int(view.width), Int(view.height)) }
+            #if os(visionOS)
+            client.framesPerSecond = 90                   // the headset's usual rate; there is no screen to ask
+            #else
             client.framesPerSecond = shownOn?.screen.maximumFramesPerSecond ?? 60
             client.showsHighRange = (shownOn?.screen.potentialEDRHeadroom ?? 1) > 1
+            #endif
             fast = client
             do {
                 try await client.connect(timeout: pin == nil ? 3 : 1.5)
