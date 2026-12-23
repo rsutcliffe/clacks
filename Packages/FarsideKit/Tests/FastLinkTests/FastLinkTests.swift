@@ -652,6 +652,26 @@ private final class Decoder: @unchecked Sendable {
         await #expect(throws: LinkError.self) { try await fooled.connect(timeout: 2) }
     }
 
+    @Test func theViewerHearsWhatIsOpenAndCanBringOneForward() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let server = FastServer(port: 47_976 + 20, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.apps = RunningApps(current: 7, all: [.init(id: 7, name: "Finder"), .init(id: 9, name: "Safari")])
+            return screen
+        }
+        server.start(keys: [key])
+        let heard = Box<[UInt32]>([])
+        let client = FastClient(host: "127.0.0.1", port: 47_996, key: key, deviceName: "iPad") { if case .apps(let a) = $0 { heard.set([a.current, UInt32(a.all.count)]) } }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect(timeout: 20)
+        for _ in 0..<500 where heard.now != [7, 2] { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(heard.now == [7, 2])
+        client.activate(app: 9)
+        for _ in 0..<500 where heard.now != [9, 2] { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(heard.now == [9, 2])
+    }
+
     @Test func theViewerSaysHowFastItDrawsOnlyToAHelperThatListens() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         for (helper, port) in [(true, UInt16(47_972)), (false, 47_973)] {

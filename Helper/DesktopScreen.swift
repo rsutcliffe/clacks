@@ -30,6 +30,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var pasteboardSeen = NSPasteboard.general.changeCount
     private var size = (0, 0)
     private var screens: [Displays.One] = []
+    private var open = RunningApps(current: 0, all: [])
     private var tuned = (rate: 60, fullColour: false, highRange: false)
 
     struct Options: Sendable { var fitsViewer = false, hidesScreen = false, highRange = false }
@@ -136,12 +137,13 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     @MainActor private func startWatching() {
         guard !stopped else { return }
         readScreens()
+        readApps()
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self else { return }
             MainActor.assumeIsolated {
                 self.tick += 1
                 self.readShape()
-                if self.tick.isMultiple(of: 10) { self.readPasteboard(); self.readScreens(); self.followResolution() }
+                if self.tick.isMultiple(of: 10) { self.readPasteboard(); self.readScreens(); self.readApps(); self.followResolution() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -242,6 +244,26 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         Task { @MainActor in
             size = (0, 0)
             followResolution()
+        }
+    }
+
+    // MARK: Apps
+
+    @MainActor private func readApps() {
+        let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        let found = running.compactMap { app in app.localizedName.map { RunningApps.One(id: UInt32(bitPattern: app.processIdentifier), name: $0) } }
+        let front = NSWorkspace.shared.frontmostApplication.map { UInt32(bitPattern: $0.processIdentifier) } ?? 0
+        lock.withLock { open = RunningApps(current: front, all: found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) }
+    }
+
+    func runningApps() -> RunningApps? { lock.withLock { open.all.isEmpty ? nil : open } }
+
+    /// Opening it again is what brings it forward: asking it to activate is refused to a helper in the background.
+    func activate(app id: UInt32) {
+        guard lock.withLock({ open.all.contains { $0.id == id } }) else { return }
+        Task { @MainActor in
+            guard let url = NSRunningApplication(processIdentifier: pid_t(bitPattern: id))?.bundleURL else { return }
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
     }
 

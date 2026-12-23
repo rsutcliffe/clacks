@@ -63,6 +63,8 @@ private struct ControlBar: View {
     @AppStorage("barPlace") private var place = 0.5
     @State private var drag: CGPoint?
     @State private var size = CGSize.zero
+    /// Tucked away to a small tab, only when the person says so.
+    @AppStorage("barTucked") private var isTucked = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Side: String { case top, leading, bottom, trailing }
@@ -100,15 +102,24 @@ private struct ControlBar: View {
 
     private func bar(_ isVertical: Bool, in area: CGSize) -> some View {
         let layout = isVertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        return ViewThatFits(in: isVertical ? .vertical : .horizontal) {
-            layout { grip(isVertical, area); nameItem; controls; closeItem }
-            layout { grip(isVertical, area); nameItem; ScrollView(isVertical ? .vertical : .horizontal) { layout { controls } }.scrollIndicators(.hidden); closeItem }
+        if isTucked {
+            return AnyView(Button { isTucked = false } label: {
+                Image(systemName: "slider.horizontal.3").font(.system(size: 18, weight: .medium)).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain).hoverEffect(.highlight)
+            .glassEffect(.regular.tint(.black.opacity(0.45)), in: .capsule)
+            .padding(8)
+            .accessibilityLabel("Show the control bar"))
+        }
+        return AnyView(ViewThatFits(in: isVertical ? .vertical : .horizontal) {
+            layout { grip(isVertical, area); nameItem; controls; tuckItem; closeItem }
+            layout { grip(isVertical, area); nameItem; ScrollView(isVertical ? .vertical : .horizontal) { layout { controls } }.scrollIndicators(.hidden); tuckItem; closeItem }
         }
         .padding(6)
         .fixedSize(horizontal: isVertical, vertical: !isVertical)
         .glassEffect(.regular.tint(.black.opacity(0.45)), in: .rect(cornerRadius: 26))
         .padding(8)
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge))
     }
 
     private func grip(_ isVertical: Bool, _ area: CGSize) -> some View {
@@ -135,6 +146,7 @@ private struct ControlBar: View {
         item(session.isZoomed ? "Fit" : "Zoom", session.isZoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass") {
             if session.isZoomed { session.screen.showAll() } else { session.screen.zoom(by: 2) }
         }
+        appsItem
         sizeItem
         item(session.route == .open ? "Type" : "Paste", "document.on.clipboard") { session.pasteToMac() }.disabled(session.isViewOnly)
             .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
@@ -191,6 +203,30 @@ private struct ControlBar: View {
             .accessibilityHint("Makes everything on the Mac larger or smaller while you are connected")
     }
     private func name(_ s: ScreenSize) -> String { "\(s.width) by \(s.height)".replacing(",", with: "") }
+
+    private var appsItem: some View {
+        Menu {
+            if let apps = session.apps {
+                Picker("Open on the Mac", selection: Binding(get: { apps.current }, set: { session.showApp($0) })) {
+                    ForEach(apps.all) { Text($0.name).tag($0.id) }
+                }.pickerStyle(.inline)
+            } else {
+                Text(session.route == .fast ? "Update the helper on this Mac to list its apps" : "The list of apps needs the Farside Helper")
+            }
+            Section("Mac shortcuts") {
+                Button("Spotlight", systemImage: "magnifyingglass") { session.screen.tapKey(0x2C, .command) }
+                Button("Mission Control", systemImage: "rectangle.3.group") { session.screen.tapKey(0x52, .control) }
+                Button("This app's windows", systemImage: "macwindow.on.rectangle") { session.screen.tapKey(0x51, .control) }
+                Button("Desktop to the left", systemImage: "arrow.left") { session.screen.tapKey(0x50, .control) }
+                Button("Desktop to the right", systemImage: "arrow.right") { session.screen.tapKey(0x4F, .control) }
+            }
+        } label: { face("Apps", "square.grid.2x2").contentShape(.rect) }
+            .menuOrder(.fixed)
+            .buttonStyle(.plain).hoverEffect(.highlight)
+            .disabled(session.isViewOnly)
+    }
+
+    private var tuckItem: some View { item("Hide bar", "arrow.down.right.and.arrow.up.left.circle") { isTucked = true } }
 
     /// Never scrolls out of sight.
     private var closeItem: some View { item("Close", "xmark", action: close) }

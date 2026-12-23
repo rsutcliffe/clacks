@@ -20,6 +20,7 @@ public enum FastEvent: Sendable {
     case wakeInfo(WakeInfo)
     case addresses([String])
     case displays(Displays)
+    case apps(RunningApps)
     /// The fingerprint to come back with over QUIC.
     case quic(Data)
 }
@@ -114,6 +115,9 @@ public final class FastClient: @unchecked Sendable {
 
     /// Only after `displays`.
     public func show(display: UInt32) { queue.async { var w = ByteWriter(); w.u32(display); self.send(.useDisplay, w.data) } }
+
+    /// Only after `apps`.
+    public func activate(app: UInt32) { queue.async { var w = ByteWriter(); w.u32(app); self.send(.useApp, w.data) } }
 
     /// Only after `soundReady`.
     public func useSound(_ on: Bool) { queue.async { self.send(.setSound, Data([on ? 1 : 0])) } }
@@ -274,6 +278,7 @@ public final class FastClient: @unchecked Sendable {
             case .quic:
                 guard payload.count == 32 else { throw LinkError.unexpected }
                 onEvent(.quic(Data(payload)))
+            case .apps: onEvent(.apps(try RunningApps.decode(payload)))
             case .displays: onEvent(.displays(try Displays.decode(payload)))
             case .addresses: onEvent(.addresses(try Reach.decode(payload)))
             case .wakeInfo: onEvent(.wakeInfo(try WakeInfo.decode(payload)))
