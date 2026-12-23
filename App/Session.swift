@@ -316,6 +316,7 @@ import UIKit
         video.onLost = { [weak client] in client?.requestKeyframe() }
         let view = screen.window?.bounds.size ?? screen.bounds.size
         if view.width > 0, view.height > 0 { client.viewSize = (Int(view.width), Int(view.height)) }
+        client.framesPerSecond = screen.window?.screen.maximumFramesPerSecond ?? 60
         fast = client
         try await client.connect()
         guard self.run == run else { throw CancellationError() }

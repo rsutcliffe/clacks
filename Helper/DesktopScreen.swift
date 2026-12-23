@@ -30,6 +30,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var soundCapture: MacSound?
     private var pasteboardSeen = NSPasteboard.general.changeCount
     private var size = (0, 0)
+    private var tuned = (rate: 60, fullColour: false)
 
     struct Options: Sendable { var fitsViewer = false, hidesScreen = false }
 
@@ -44,10 +45,12 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         let c = SCStreamConfiguration()
         c.width = Int(Double(width) * scale) / 2 * 2
         c.height = Int(Double(height) * scale) / 2 * 2
-        c.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-        c.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        let (rate, fullColour) = lock.withLock { tuned }
+        c.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))     // only changes are sent, so a still screen costs nothing
+        // For full colour the encoder is given every pixel's colour and does the converting.
+        c.pixelFormat = fullColour ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         c.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
-        c.colorSpaceName = CGColorSpace.sRGB
+        c.colorSpaceName = CGColorSpace.displayP3
         c.queueDepth = 5
         c.showsCursor = false                    // the iPad draws the pointer, so it never waits for a frame
         return c
@@ -100,6 +103,14 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             guard let id = await Stage.fit(FittedScreen.sizes(width: width, height: height), for: self), !lock.withLock({ stopped }) else { return }
             lock.withLock { shown = id }
             size = (0, 0)                     // a new screen, even at the same size
+            followResolution()
+        }
+    }
+
+    func tune(framesPerSecond: Int, fullColour: Bool) {
+        lock.withLock { tuned = (framesPerSecond, fullColour) }
+        Task { @MainActor in
+            size = (0, 0)                     // the same size, but captured differently
             followResolution()
         }
     }

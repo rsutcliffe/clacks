@@ -44,6 +44,8 @@ public final class FastClient: @unchecked Sendable {
     private var soundDecoder: SoundCodec.Decoder?
     /// The viewer's size in points, for a helper that can fit its screen to it. Set before connecting.
     public var viewSize: (width: Int, height: Int)?
+    /// How often the viewer's screen draws. Set before connecting.
+    public var framesPerSecond = 60
     private var waitingMove: InputEvent?
 
     public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
@@ -201,6 +203,11 @@ public final class FastClient: @unchecked Sendable {
                     var w = ByteWriter()
                     w.u16(UInt16(clamping: viewSize.width)); w.u16(UInt16(clamping: viewSize.height))
                     send(.viewSize, w.data)
+                }
+                if theirs.contains(.viewer) {
+                    var w = ByteWriter()
+                    w.u16(UInt16(clamping: framesPerSecond)); w.u8(FullColour.canDecode ? 1 : 0)
+                    send(.viewer, w.data)
                 }
             case .soundPacket:
                 if let data = soundDecoder?.decode(payload), !data.isEmpty { onEvent(.sound(data)) }

@@ -485,6 +485,58 @@ private final class Decoder: @unchecked Sendable {
         }
     }
 
+    /// Red and blue one pixel apart: with shared colour they would both come out purple.
+    @Test func fullColourKeepsNeighbouringPixelsApart() async throws {
+        #expect(FullColour.canDecode)
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 256, 144, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+        let picture = try #require(made)
+        CVPixelBufferLockBaseAddress(picture, [])
+        let base = try #require(CVPixelBufferGetBaseAddress(picture)).assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(picture)
+        for y in 0..<144 {
+            for x in 0..<256 { (base[y * row + x * 4], base[y * row + x * 4 + 2], base[y * row + x * 4 + 1], base[y * row + x * 4 + 3]) = x % 2 == 0 ? (255, 0, 0, 255) : (0, 255, 0, 255) }
+        }
+        CVPixelBufferUnlockBaseAddress(picture, [])
+
+        let encoder = try VideoEncoder(width: 256, height: 144, fps: 60, bitrate: 20_000_000, fullColour: true)
+        let encoded: EncodedFrame? = await withCheckedContinuation { done in encoder.encode(picture, at: CMTime(value: 1, timescale: 60)) { done.resume(returning: $0) } }
+        let frame = try #require(encoded), config = try #require(frame.config), format = try #require(FastClient.format(config))
+        var session: VTDecompressionSession?
+        VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,
+                                     imageBufferAttributes: [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA] as CFDictionary, decompressionSessionOut: &session)
+        nonisolated(unsafe) var out: CVPixelBuffer?
+        VTDecompressionSessionDecodeFrame(try #require(session), sampleBuffer: try #require(FastClient.sample(frame.data, format)), flags: [], infoFlagsOut: nil) { _, _, image, _, _ in out = image }
+        VTDecompressionSessionWaitForAsynchronousFrames(try #require(session))
+        let shown = try #require(out)
+        CVPixelBufferLockBaseAddress(shown, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(shown, .readOnly) }
+        let pixels = try #require(CVPixelBufferGetBaseAddress(shown)).assumingMemoryBound(to: UInt8.self)
+        let at = 72 * CVPixelBufferGetBytesPerRow(shown) + 128 * 4
+        let blue = Int(pixels[at]) - Int(pixels[at + 4]), red = Int(pixels[at + 6]) - Int(pixels[at + 2])
+        #expect(blue > 120 && red > 120, "blue \(blue) red \(red)")
+    }
+
+    @Test func theViewerSaysHowFastItDrawsOnlyToAHelperThatListens() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        for (helper, port) in [(true, UInt16(47_972)), (false, 47_973)] {
+            let said = Box<[Int]>([])
+            let server = FastServer(port: port, serviceName: nil) {
+                let screen = FakeScreen(desktop: desktop)
+                screen.onTune = { rate, colour in said.set([rate, colour ? 1 : 0]) }
+                return screen
+            }
+            server.speaksCapabilities = helper
+            server.start(keys: [key])
+            let client = FastClient(host: "127.0.0.1", port: port, key: key, deviceName: "iPad") { _ in }
+            client.framesPerSecond = 120
+            defer { server.stop(); client.close() }
+            try await Task.sleep(for: .milliseconds(300))
+            try await client.connect()
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(said.now == (helper ? [120, FullColour.canDecode ? 1 : 0] : []))
+        }
+    }
+
     @Test func aFittedScreenHasTheViewersShape() {
         let sizes = FittedScreen.sizes(width: 820, height: 1180)                    // held upright
         #expect(sizes.map(\.width) == [1180, 1474, 1770] || sizes.map(\.width) == [1180, 1475 / 2 * 2, 1770])

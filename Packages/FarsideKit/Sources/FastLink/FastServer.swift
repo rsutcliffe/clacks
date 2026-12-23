@@ -28,6 +28,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     func wakeInfo() -> WakeInfo?
     /// The viewer's size in points. A screen that can take its shape does.
     func fit(width: Int, height: Int)
+    /// How often the viewer can draw, and whether it can show colour for every pixel.
+    func tune(framesPerSecond: Int, fullColour: Bool)
 }
 
 extension SharedScreen {
@@ -36,6 +38,7 @@ extension SharedScreen {
     public func sound(_ send: (@Sendable (Data) -> Void)?) {}
     public func wakeInfo() -> WakeInfo? { nil }
     public func fit(width: Int, height: Int) {}
+    public func tune(framesPerSecond: Int, fullColour: Bool) {}
 }
 
 public struct FastServerStatus: Sendable, Equatable {
@@ -197,6 +200,7 @@ final class FastSession: @unchecked Sendable {
     private var pacer = FramePacer<Captured>()
     private var bitrate = BitrateController()
     private var encoder: VideoEncoder?
+    private var frameRate = 60, fullColour = false
     private var lastFrame: Captured?
     private var sequence: UInt32 = 0
     private var sentAt: [UInt32: (sent: DispatchTime, captured: CMTime)] = [:]
@@ -278,6 +282,14 @@ final class FastSession: @unchecked Sendable {
                 let width = Int(try r.u16()), height = Int(try r.u16())
                 guard (200...8_192).contains(width), (200...8_192).contains(height) else { throw LinkError.unexpected }
                 screen.fit(width: width, height: height)
+            case .viewer:
+                var r = ByteReader(payload)
+                let rate = Int(try r.u16()), colour = try r.u8() & 1 == 1
+                guard (24...240).contains(rate) else { throw LinkError.unexpected }
+                frameRate = min(rate, 120)
+                fullColour = colour
+                screen.tune(framesPerSecond: frameRate, fullColour: fullColour)
+                if let lastFrame { captured(lastFrame) }       // a still screen would keep the old picture
             case .setSound:
                 soundEncoder = theirs.contains(.compressedSound) ? SoundCodec.Encoder() : nil
                 gate = SilenceGate()
@@ -331,8 +343,8 @@ final class FastSession: @unchecked Sendable {
 
     private func encode(_ captured: Captured) {
         let width = CVPixelBufferGetWidth(captured.image), height = CVPixelBufferGetHeight(captured.image)
-        if encoder?.width != width || encoder?.height != height {
-            do { encoder = try VideoEncoder(width: width, height: height, fps: 60, bitrate: bitrate.current) } catch {
+        if encoder?.width != width || encoder?.height != height || encoder?.fps != frameRate || encoder?.fullColour != fullColour {
+            do { encoder = try VideoEncoder(width: width, height: height, fps: frameRate, bitrate: bitrate.current, fullColour: fullColour) } catch {
                 onProblem?(error.localizedDescription)
                 close()
                 return
