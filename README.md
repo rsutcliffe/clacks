@@ -22,6 +22,8 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Touch.** Tap to click, tap with two fingers to right-click, hold to drag, slide to scroll, pinch to zoom. Apple Pencil is a precise pointer.
 - **Screen size.** Make everything on the Mac larger, with the size that best suits your device suggested first. Farside remembers it, and the Mac goes back to its own size when you leave. Needs the secure tunnel or the helper. Farside checks that the picture really changed, and tells you when another full-screen app is covering the Mac's screen.
 - **Speed on show.** The control bar shows frames a second. When Standard stays slow, Farside turns on Less data and offers to install the helper.
+- **Sound** from the Mac, with a mute button, through the helper.
+- **Wakes a sleeping Mac.** The signal goes from your device and from your other Macs that are awake. It needs Wake for network access on, one earlier visit, and the same network. It cannot wake a Mac that is shut down or a laptop with its lid closed.
 - **Several Macs.** The control bar shows which Mac you are looking at. Tap its name to switch.
 - **Scrolling** glides after a flick and keeps up with your finger. Its speed is in Settings.
 - **Trackpad mode.** Slide anywhere to move the pointer. This is how iPhone starts.
@@ -39,7 +41,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 
 1. Connect to the Mac once over the secure tunnel.
 2. Open the Mac's details in Farside and tap **Install Helper**. It is copied over the tunnel, checked, opened and paired.
-3. On the Mac, choose **Allow**, then turn on **Screen Recording** and **Accessibility** for Farside Helper.
+3. On the Mac, choose **Allow**. Then click the Farside icon in the menu bar and allow **Screen Recording** and **Accessibility**.
 4. Connect again.
 
 Someone must be logged in at the Mac. The helper goes in `~/Applications` and opens at login. **Remove Helper** moves it to the Mac's Trash. If another app is filling the Mac's screen, quit it first, or you will not see the questions.
@@ -108,7 +110,7 @@ Wi-Fi adds its own delay to these.
 
 ## Not included
 
-Sound, file transfer, waking a sleeping Mac, using the iPad as an extra display, and external monitors. Farside is tested against Macs' protocol only, not Windows or Linux servers.
+File transfer, using the iPad as an extra display, and external monitors. Farside is tested against Macs' protocol only, not Windows or Linux servers.
 
 ## Licence
 

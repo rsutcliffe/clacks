@@ -195,7 +195,7 @@ private final class Decoder: @unchecked Sendable {
             case .pointer: pointers.change { $0 += 1 }
             case .pointerShape: shapes.change { $0 += 1 }
             case .size(let w, let h): #expect(w == 1600 && h == 1000)
-            case .sizes, .covered: break
+            default: break
             }
         }
         defer { server.stop(); client.close() }
@@ -311,6 +311,78 @@ private final class Decoder: @unchecked Sendable {
 }
 
 @Suite(.serialized) struct ScreenSizeTests {
+    @Test func soundArrivesOnlyWhileAskedForAndAPairedMacWakesOthers() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make()
+        let buffer = SoundBuffer(), bytes = Box(0), ready = Box(false), info = Box<WakeInfo?>(nil), woken = Box<[String]>([])
+        let wake = WakeInfo(addresses: ["02:00:00:00:00:01"], wakes: false)
+        let server = FastServer(port: 47_945, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.wake = wake
+            return screen
+        }
+        server.sendWake = { woken.set($0) }
+        server.start(keys: [key])
+        let client = FastClient(host: "127.0.0.1", port: 47_945, key: key, deviceName: "iPad") {
+            switch $0 {
+            case .soundReady: ready.set(true)
+            case .sound(let data): bytes.change { $0 += data.count }; buffer.add(data)
+            case .wakeInfo(let w): info.set(w)
+            default: break
+            }
+        }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect()
+        try await eventually("says it has sound and how to wake it") { ready.now && info.now == wake }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(bytes.now == 0)
+
+        client.useSound(true)
+        try await eventually("sound") { bytes.now > 48_000 }
+        var left = [Float](repeating: 0, count: 480), right = left
+        buffer.read(left: &left, right: &right, frames: 480)
+        #expect(left == right && left.max()! > 0.2 && left.min()! < -0.2)
+
+        client.useSound(false)
+        try await Task.sleep(for: .milliseconds(500))
+        let stopped = bytes.now
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(bytes.now == stopped)
+
+        #expect(await FastWake.send(wake.addresses, through: "127.0.0.1", port: 47_945, key: key))
+        #expect(woken.now == wake.addresses)
+        #expect(await !FastWake.send(wake.addresses, through: "127.0.0.1", port: 47_945, key: .make()))
+        #expect(ready.now)                                  // waking through this Mac did not end the visit
+    }
+
+    @Test func theSoundBufferWaitsForACushionAndNeverFallsFarBehind() {
+        let buffer = SoundBuffer()
+        var left = [Float](repeating: 1, count: 100), right = left
+        buffer.add(Data(repeating: 1, count: 400))
+        buffer.read(left: &left, right: &right, frames: 100)
+        #expect(left.allSatisfy { $0 == 0 } && buffer.queuedFrames == 100)          // still filling
+        for _ in 0..<100 { buffer.add(Data(repeating: 1, count: 1_920)) }
+        #expect(buffer.queuedFrames <= 12_000)
+    }
+
+    @Test func wakingDetailsAreReadFromAMac() {
+        let ifconfig = """
+        lo0: flags=8049<UP,LOOPBACK,RUNNING> mtu 16384
+        \tinet 127.0.0.1 netmask 0xff000000
+        en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+        \tether 02:00:00:00:00:0a
+        \tinet 10.1.2.3 netmask 0xffffff00 broadcast 10.1.2.255
+        en3: flags=8963<UP,BROADCAST,RUNNING> mtu 1500
+        \tether 02:00:00:00:00:0b
+        utun0: flags=8051<UP,RUNNING> mtu 1380
+        """
+        #expect(WakeInfo.parse(ifconfig: ifconfig, pmset: " sleep 1\n womp                 1\n") == WakeInfo(addresses: ["02:00:00:00:00:0a"], wakes: true))
+        #expect(WakeInfo.parse(ifconfig: "", pmset: "") == WakeInfo(addresses: [], wakes: nil))
+        let packet = WakeSignal.packet("02:00:00:00:00:0a")!
+        #expect(packet.count == 102 && packet.prefix(6) == Data(repeating: 0xFF, count: 6) && packet.suffix(6) == Data([2, 0, 0, 0, 0, 10]))
+        #expect(WakeSignal.packet("nonsense") == nil)
+    }
+
     @Test func aCoveredScreenIsNamed() async throws {
         let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make(), heard = Box("")
         let server = FastServer(port: 47_944, serviceName: nil) {

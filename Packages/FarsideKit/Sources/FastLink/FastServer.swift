@@ -22,10 +22,17 @@ public protocol SharedScreen: AnyObject, Sendable {
     func use(_ size: ScreenSize)
     /// The app filling the whole screen over everything else, so that its picture is all there is to see. Called every second.
     func coveredBy() -> String?
+    var hasSound: Bool { get }
+    /// Starts sending the Mac's sound to `send`, or stops when nil. `stop` also ends it.
+    func sound(_ send: (@Sendable (Data) -> Void)?)
+    func wakeInfo() -> WakeInfo?
 }
 
 extension SharedScreen {
     public func coveredBy() -> String? { nil }
+    public var hasSound: Bool { false }
+    public func sound(_ send: (@Sendable (Data) -> Void)?) {}
+    public func wakeInfo() -> WakeInfo? { nil }
 }
 
 public struct FastServerStatus: Sendable, Equatable {
@@ -50,6 +57,8 @@ public final class FastServer: @unchecked Sendable {
     private var pending: [NWConnection] = []
     public var onStatus: (@MainActor (FastServerStatus) -> Void)?
     public var onProblem: (@MainActor (String) -> Void)?
+    /// Wakes another Mac on this network for a paired device.
+    public var sendWake: @Sendable ([String]) -> Void = { WakeSignal.send($0, to: ["255.255.255.255"]) }
 
     public init(port: UInt16 = FastLinkInfo.port, serviceName: String?, makeScreen: @escaping @Sendable () -> any SharedScreen) {
         self.port = port; self.serviceName = serviceName; self.makeScreen = makeScreen
@@ -125,6 +134,12 @@ public final class FastServer: @unchecked Sendable {
                 connection.receiveFrames(limit: FastLinkInfo.maxClipboard + 64, onMessage: { [weak self] type, payload in
                     guard let self else { return }
                     if removePending(connection) {
+                        // Waking another Mac starts no visit, so whoever is viewing this one is left alone.
+                        if type == MessageType.wake.rawValue, !payload.isEmpty, payload.count <= 24, payload.count % 6 == 0 {
+                            sendWake(WakeSignal.addresses(payload))
+                            connection.send(content: frame(.woken), completion: .contentProcessed { _ in connection.cancel() })
+                            return
+                        }
                         guard type == MessageType.hello.rawValue, let hello = try? Hello.decode(payload), hello.version == FastLinkInfo.version
                         else { connection.cancel(); return }
                         begin(connection, hello)
@@ -139,7 +154,7 @@ public final class FastServer: @unchecked Sendable {
 
     private func begin(_ connection: NWConnection, _ hello: Hello) {
         current?.end()                                   // told, so two devices do not keep taking the Mac from each other
-        let session = FastSession(connection, name: hello.deviceName, knowsSizes: hello.knowsSizes, knowsCover: hello.knowsCover, screen: makeScreen(), queue: queue)
+        let session = FastSession(connection, name: hello.deviceName, knowsSizes: hello.knowsSizes, knowsCover: hello.knowsCover, knowsExtras: hello.knowsExtras, screen: makeScreen(), queue: queue)
         session.onStatus = { [weak self] status in Task { @MainActor in self?.onStatus?(status) } }
         session.onProblem = { [weak self] in self?.report($0) }
         current = session
@@ -163,6 +178,8 @@ final class FastSession: @unchecked Sendable {
     private var sentSizes: ScreenSizes?
     private let knowsCover: Bool
     private var sentCover = ""
+    private let knowsExtras: Bool
+    private var soundSends = 0
     private let screen: any SharedScreen
     private let queue: DispatchQueue
     var onStatus: ((FastServerStatus) -> Void)?
@@ -183,8 +200,8 @@ final class FastSession: @unchecked Sendable {
     private var roundTrips = LatencyStats(), ages = LatencyStats(), encodes = LatencyStats()
     private var bytesThisSecond = 0
 
-    init(_ connection: NWConnection, name: String, knowsSizes: Bool, knowsCover: Bool, screen: any SharedScreen, queue: DispatchQueue) {
-        self.connection = connection; self.name = name; self.knowsSizes = knowsSizes; self.knowsCover = knowsCover; self.screen = screen; self.queue = queue
+    init(_ connection: NWConnection, name: String, knowsSizes: Bool, knowsCover: Bool, knowsExtras: Bool, screen: any SharedScreen, queue: DispatchQueue) {
+        self.connection = connection; self.name = name; self.knowsSizes = knowsSizes; self.knowsCover = knowsCover; self.knowsExtras = knowsExtras; self.screen = screen; self.queue = queue
     }
 
     func start() {
@@ -216,6 +233,10 @@ final class FastSession: @unchecked Sendable {
         sendCover()                                       // before the sizes, so a remembered one is not applied under a cover
         sendSizes()
         if let shape = screen.pointerShape(fresh: true) { send(.pointerShape, shape.encode()) }
+        if knowsExtras {
+            if screen.hasSound { send(.soundReady, Data()) }
+            if let info = screen.wakeInfo() { send(.wakeInfo, info.encode()) }
+        }
     }
 
     func handle(_ type: UInt8, _ payload: Data) {
@@ -237,6 +258,9 @@ final class FastSession: @unchecked Sendable {
                 screen.use(try ScreenSize.read(&r))
                 sentSizes = nil                            // always answered, so the iPad knows when nothing changed
                 sendSizes()
+            case .setSound:
+                let forward: @Sendable (Data) -> Void = { [weak self] data in self?.queue.async { self?.sendSound(data) } }
+                screen.sound(payload.first == 1 ? forward : nil)
             default: throw LinkError.unexpected
             }
         } catch { close() }
@@ -333,6 +357,13 @@ final class FastSession: @unchecked Sendable {
         lastPointer = now
         pointerSends += 1
         connection.send(content: frame(.pointer, now.encode()), completion: .contentProcessed { [weak self] _ in self?.pointerSends -= 1 })
+    }
+
+    /// Dropped while the network is behind, so sound never piles up behind the picture.
+    private func sendSound(_ data: Data) {
+        guard !closed, !ending, soundSends < 12 else { return }
+        soundSends += 1
+        connection.send(content: frame(.sound, data), completion: .contentProcessed { [weak self] _ in self?.soundSends -= 1 })
     }
 
     private func sendCover() {

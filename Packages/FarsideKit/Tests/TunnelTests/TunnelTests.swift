@@ -151,6 +151,26 @@ private final class Pixels: @unchecked Sendable {
         }
     }
 
+    @Test func aWakeSignalIsSentFromTheMacOverSSH() async throws {
+        let socket = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
+        defer { close(socket) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, length); return getsockname(socket, $0, &length) } }
+        var limit = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        let port = UInt16(bigEndian: address.sin_port)
+        try await open { tunnel in
+            _ = try await tunnel.run(SSHTunnel.wakeCommand(["02:00:00:00:00:0a", "bad; rm"], to: "127.0.0.1", port: port))
+            var packet = [UInt8](repeating: 0, count: 200)
+            let count = recv(socket, &packet, packet.count, 0)
+            #expect(count > 0 && Data(packet.prefix(max(count, 0))) == WakeSignal.packet("02:00:00:00:00:0a"))
+            #expect(try await !tunnel.wakeInfo().addresses.isEmpty)
+        }
+    }
+
     /// A small signed app zipped the way the real helper is, installed into temporary folders. Nothing is opened.
     @Test func theHelperIsInstalledReplacedAndRemoved() async throws {
         let work = URL.temporaryDirectory.appending(path: "farside-install-\(UUID().uuidString)")

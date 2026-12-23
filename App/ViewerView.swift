@@ -135,6 +135,13 @@ private struct ControlBar: View {
         item(session.route == .open ? "Type" : "Paste", "document.on.clipboard") { session.pasteToMac() }.disabled(session.isViewOnly)
             .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
         if session.route != .open { item("Copy", "document.on.document") { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
+        if session.route == .fast && session.canSound {
+            item(session.usesSound ? "Sound" : "Muted", session.usesSound ? "speaker.wave.2" : "speaker.slash") { session.usesSound.toggle() }
+                .accessibilityHint("Plays the Mac's sound on this device")
+        } else if session.route != nil {
+            item(session.route == .fast ? "Update\nhelper" : "Needs\nhelper", "speaker.slash") {}.disabled(true)
+                .accessibilityLabel(session.route == .fast ? "Sound, update the helper on this Mac to use it" : "Sound, needs the Farside Helper")
+        }
         if session.route != .fast {
             item("Less data", "gauge.with.dots.needle.33percent", on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
         }
