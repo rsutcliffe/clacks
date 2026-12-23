@@ -161,7 +161,7 @@ import UIKit
         player?.stop(); player = nil; soundBuffer = nil; canSound = false
         route = nil
         hasPicture = false
-        UIApplication.shared.isIdleTimerDisabled = false
+        Self.keepAwake(self, false)
     }
 
     private func stayConnected() async {
@@ -198,7 +198,7 @@ import UIKit
                     wakingUntil = until
                     if Date.now < until {
                         phase = .connecting("Waking \(computer.name)")
-                        if Date.now.timeIntervalSince(askedAt) > 10 { askedAt = .now; wake(addresses) }
+                        if Date.now.timeIntervalSince(askedAt) > 10 { askedAt = .now; Self.wake(computer, among: store.computers) }
                         try? await Task.sleep(for: .seconds(2))
                         continue
                     }
@@ -263,13 +263,21 @@ import UIKit
         }
     }
 
+    /// The screen stays on while any window is showing a Mac.
+    private static var showing: Set<ObjectIdentifier> = []
+    private static func keepAwake(_ session: Session, _ on: Bool) {
+        if on { showing.insert(ObjectIdentifier(session)) } else { showing.remove(ObjectIdentifier(session)) }
+        UIApplication.shared.isIdleTimerDisabled = !showing.isEmpty
+    }
+
     // MARK: Waking
 
     /// The signal goes straight to the Mac, and from every other saved Mac that is awake to pass it on.
-    private func wake(_ addresses: [String]) {
+    static func wake(_ computer: Computer, among computers: [Computer]) {
+        guard let addresses = computer.hardwareAddresses, !addresses.isEmpty else { return }
         let host = computer.host
         Task.detached { WakeSignal.send(addresses, to: [host]) }
-        for other in store.computers where other.id != computer.id { Task { await Self.ask(other, toWake: addresses) } }
+        for other in computers where other.id != computer.id { Task { await ask(other, toWake: addresses) } }
     }
 
     private static func ask(_ other: Computer, toWake addresses: [String]) async {
@@ -327,7 +335,7 @@ import UIKit
         screen.isViewOnly = isViewOnly
         everLive = true
         phase = .live
-        UIApplication.shared.isIdleTimerDisabled = true
+        Self.keepAwake(self, true)
         screen.becomeFirstResponder()
         wakingUntil = nil
         if route != .fast, computer.isPaired, let why = whyNotFast {

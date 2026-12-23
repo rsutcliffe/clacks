@@ -21,7 +21,11 @@ struct ComputersView: View {
                     if store.computers.isEmpty { welcome } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 420), spacing: 24)], spacing: 28) {
                             ForEach(store.computers) { computer in
-                                Card(computer: computer, picture: store.lastScreen(computer.id), connect: { connect(computer) }, edit: { editing = computer })
+                                Card(computer: computer, picture: store.lastScreen(computer.id), status: Discovery.status(of: computer, in: discovery.found),
+                                     connect: { connect(computer) }, edit: { editing = computer }) {
+                                    Session.wake(computer, among: store.computers)
+                                    toast = .success("Asked \(computer.name) to wake")
+                                }
                             }
                         }
                     }
@@ -104,9 +108,13 @@ struct ComputersView: View {
 private struct Card: View {
     let computer: Computer
     let picture: UIImage?
+    let status: Discovery.Status?
     let connect: () -> Void
     let edit: () -> Void
+    let wake: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.supportsMultipleWindows) private var hasWindows
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -125,13 +133,21 @@ private struct Card: View {
             .buttonStyle(.plain)
             .hoverEffect(.lift)
             .accessibilityLabel("Connect to \(computer.name)")
+            .contextMenu { if hasWindows { Button("Open in New Window", systemImage: "macwindow.badge.plus") { openWindow(value: computer.id) } } }
             RowOrStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(computer.name).font(.headline).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
                     Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+                    if let status {
+                        Label(status.rawValue, systemImage: status == .unseen ? "moon.zzz" : status == .helperReady ? "bolt.fill" : "circle.fill")
+                            .font(.subheadline).foregroundStyle(status == .unseen ? AnyShapeStyle(.secondary) : AnyShapeStyle(.green))
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                if status == .unseen, computer.hardwareAddresses?.isEmpty == false {
+                    Button("Wake", action: wake).buttonStyle(.bordered).accessibilityLabel("Wake \(computer.name)")
+                }
                 Button("Details", action: edit).buttonStyle(.bordered).accessibilityLabel("Details for \(computer.name)")
             }
         }

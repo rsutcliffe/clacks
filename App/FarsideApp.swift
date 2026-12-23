@@ -2,14 +2,20 @@ import LocalAuthentication
 import SwiftUI
 
 @main struct FarsideApp: App {
+    /// One list of Macs for every window, so that none saves over another's changes.
+    @State private var store = ComputerStore()
+
     var body: some Scene {
-        WindowGroup { Root() }
+        WindowGroup(for: UUID.self) { $mac in Root(store: store, mac: mac) }
             .commandsRemoved()                 // Command-W, Command-N and the rest belong to the Mac
     }
 }
 
 struct Root: View {
-    @State private var store = ComputerStore()
+    let store: ComputerStore
+    /// The Mac this window was opened for, if it was opened for one.
+    var mac: UUID?
+    @State private var hasOpened = false
     @State private var discovery = Discovery()
     @State private var session: Session?
     @State private var isUnlocked = false
@@ -35,6 +41,8 @@ struct Root: View {
             case .active:
                 discovery.start()
                 if isLocked { unlock() } else { session?.returnToScreen() }
+                if !hasOpened, let computer = store.computers.first(where: { $0.id == mac }) { open(computer) }
+                hasOpened = true
             case .background:
                 discovery.stop()
                 session?.leaveScreen()
