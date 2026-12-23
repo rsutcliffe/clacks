@@ -573,6 +573,26 @@ private final class Decoder: @unchecked Sendable {
         #expect(found.allSatisfy(Reach.isAddress))
     }
 
+    @Test func theViewerHearsOfTheMacsScreensAndCanSwitch() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let server = FastServer(port: 47_977, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.screens = Displays(current: 1, all: [.init(id: 1, name: "Built-in"), .init(id: 44, name: "Studio Display")])
+            return screen
+        }
+        server.start(keys: [key])
+        let heard = Box<[UInt32]>([])
+        let client = FastClient(host: "127.0.0.1", port: 47_977, key: key, deviceName: "iPad") { if case .displays(let d) = $0 { heard.set([d.current, UInt32(d.all.count)]) } }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect()
+        for _ in 0..<500 where heard.now != [1, 2] { try await Task.sleep(for: .milliseconds(20)) }      // a busy computer is slow to answer
+        #expect(heard.now == [1, 2])
+        client.show(display: 44)
+        for _ in 0..<500 where heard.now != [44, 2] { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(heard.now == [44, 2])
+    }
+
     @Test func theViewerSaysHowFastItDrawsOnlyToAHelperThatListens() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         for (helper, port) in [(true, UInt16(47_972)), (false, 47_973)] {
