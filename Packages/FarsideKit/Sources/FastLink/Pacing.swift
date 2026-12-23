@@ -4,12 +4,20 @@ import Foundation
 /// A frame counts until the iPad confirms it. Counting only until it left the socket, as TBDisplay does over a
 /// Thunderbolt cable, would let the network's own buffers fill up on Wi-Fi without anyone noticing.
 struct FramePacer<Frame> {
-    let limit: Int
+    /// Set from the link's own round trip: see `window`.
+    var limit: Int
     private(set) var inFlight = 0
     private(set) var replaced = 0
     private var waiting: Frame?
 
     init(limit: Int = 2) { self.limit = limit }
+
+    /// A distant Mac needs more frames on their way to keep the same rate: enough to cover one round trip, and one more.
+    /// The shortest round trip seen is used, which queues do not lengthen.
+    static func window(roundTripMs: Double, framesPerSecond: Int) -> Int {
+        guard roundTripMs.isFinite, roundTripMs > 0 else { return 2 }
+        return min(8, max(2, Int((roundTripMs * Double(framesPerSecond) / 1000).rounded(.up)) + 1))
+    }
 
     /// Returns the frame if it may go now.
     mutating func offer(_ frame: Frame) -> Frame? {
@@ -39,7 +47,7 @@ struct BitrateController {
     let cap: Int
     private(set) var current: Int
     private var cleanSeconds = 0
-    private var bestRoundTrip = Double.infinity
+    private(set) var bestRoundTrip = Double.infinity
 
     init(start: Int = 25_000_000, cap: Int = 80_000_000) { current = start; self.cap = cap }
 

@@ -88,6 +88,19 @@ struct PacingTests {
         #expect(pacer.inFlight == 1)
     }
 
+    @Test func aDistantMacHasMoreFramesOnTheWay() {
+        #expect(FramePacer<Int>.window(roundTripMs: .infinity, framesPerSecond: 60) == 2)       // nothing measured yet
+        #expect(FramePacer<Int>.window(roundTripMs: 8, framesPerSecond: 60) == 2)
+        #expect(FramePacer<Int>.window(roundTripMs: 80, framesPerSecond: 60) == 6)
+        #expect(FramePacer<Int>.window(roundTripMs: 400, framesPerSecond: 120) == 8)
+        var pacer = FramePacer<Int>()
+        pacer.limit = 3
+        #expect([1, 2, 3, 4].compactMap { pacer.offer($0) } == [1, 2, 3])
+        pacer.limit = 2                                     // narrowed: nothing more goes until it has drained
+        #expect(pacer.finished() == nil)
+        #expect(pacer.finished() == 4)
+    }
+
     @Test func bitrateFallsFastAndClimbsSlowly() {
         var rate = BitrateController(start: 20_000_000, cap: 24_000_000)
         #expect(rate.update(averageMs: 8, fastestMs: 5, frames: 60, sentBitsPerSecond: 1_000_000) == nil)      // quiet
