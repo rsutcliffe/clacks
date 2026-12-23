@@ -72,6 +72,8 @@ import UIKit
 
     /// How long a sleeping Mac is given to answer.
     @ObservationIgnored var wakeSeconds = 45.0
+    /// Where a Mac's helper listens. Tests move it, so a helper running on the same computer is not in the way.
+    static var helperPort = FastLinkInfo.port
 
     init(_ computer: Computer, store: ComputerStore) {
         self.computer = computer
@@ -243,7 +245,7 @@ import UIKit
 
     private static func ask(_ other: Computer, toWake addresses: [String]) async {
         if other.isPaired, other.helperWakes == true, let key = try? Secrets.pairedKey(other.id),
-           await FastWake.send(addresses, through: other.host, key: key) { return }
+           await FastWake.send(addresses, through: other.host, port: Self.helperPort, key: key) { return }
         // Only a Mac whose identity is already known.
         guard other.usesTunnel, other.identity != nil, !other.username.isEmpty,
               let tunnel = try? await HelperSetup.tunnel(to: other, password: try? Secrets.password(other.id)) else { return }
@@ -307,7 +309,7 @@ import UIKit
         self.video = video
         let sound = SoundBuffer()
         soundBuffer = sound
-        let client = FastClient(host: computer.host, key: key, deviceName: UIDevice.current.name) { [weak self] event in
+        let client = FastClient(host: computer.host, port: Self.helperPort, key: key, deviceName: UIDevice.current.name) { [weak self] event in
             if case .frame(let sample) = event { video.show(sample); return }        // straight to the decoder, never through the main thread
             if case .sound(let data) = event { sound.add(data); return }
             DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
