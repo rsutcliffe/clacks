@@ -50,12 +50,14 @@ final class PictureView: UIView {
 
     override class var layerClass: AnyClass { CAMetalLayer.self }
     private var metal: CAMetalLayer { layer as! CAMetalLayer }
-    private let device: any MTLDevice, queue: any MTLCommandQueue, pipeline: any MTLRenderPipelineState
+    private let device: any MTLDevice, queue: any MTLCommandQueue, pipeline: any MTLRenderPipelineState, highRangePipeline: any MTLRenderPipelineState
     private var copied: (any MTLTexture)?
     private weak var textureOwner: Framebuffer?
     private var link: CADisplayLink?
     private var videoTextures: CVMetalTextureCache?
-    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!, displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    private var shownSpace: CGColorSpace?
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!, displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!,
+                       highRange = CGColorSpace(name: CGColorSpace.itur_2100_PQ)!
     /// Video frames put on the screen, for tests.
     private(set) var videoDraws = 0
 
@@ -86,11 +88,13 @@ final class PictureView: UIView {
         descriptor.fragmentFunction = library.makeFunction(name: "colour")
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
-        return PictureView(device, queue, pipeline)
+        descriptor.colorAttachments[0].pixelFormat = .bgr10a2Unorm
+        guard let highRangePipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
+        return PictureView(device, queue, pipeline, highRangePipeline)
     }
 
-    private init(_ device: any MTLDevice, _ queue: any MTLCommandQueue, _ pipeline: any MTLRenderPipelineState) {
-        self.device = device; self.queue = queue; self.pipeline = pipeline
+    private init(_ device: any MTLDevice, _ queue: any MTLCommandQueue, _ pipeline: any MTLRenderPipelineState, _ highRangePipeline: any MTLRenderPipelineState) {
+        self.device = device; self.queue = queue; self.pipeline = pipeline; self.highRangePipeline = highRangePipeline
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         metal.device = device
@@ -135,20 +139,29 @@ final class PictureView: UIView {
     private func draw(_ frame: CVPixelBuffer) {
         guard let videoTextures else { return }
         var made: CVMetalTexture?
-        CVMetalTextureCacheCreateTextureFromImage(nil, videoTextures, frame, nil, .bgra8Unorm, CVPixelBufferGetWidth(frame), CVPixelBufferGetHeight(frame), 0, &made)
+        let isHigh = CVPixelBufferGetPixelFormatType(frame) == kCVPixelFormatType_ARGB2101010LEPacked
+        CVMetalTextureCacheCreateTextureFromImage(nil, videoTextures, frame, nil, isHigh ? .bgr10a2Unorm : .bgra8Unorm, CVPixelBufferGetWidth(frame), CVPixelBufferGetHeight(frame), 0, &made)
         guard let made, let texture = CVMetalTextureGetTexture(made) else { return }
         // The helper sends the Mac's wider colours, and says so in the video.
         let primaries = CVBufferCopyAttachment(frame, kCVImageBufferColorPrimariesKey, nil) as? String
-        let space = primaries == kCVImageBufferColorPrimaries_P3_D65 as String ? Self.displayP3 : Self.sRGB
-        if metal.colorspace !== space { metal.colorspace = space }
+        show(isHigh ? Self.highRange : primaries == kCVImageBufferColorPrimaries_P3_D65 as String ? Self.displayP3 : Self.sRGB)
         copied = nil                                    // Screen Sharing starts afresh if it takes over
         textureOwner = nil
         // The frame's memory must not be reused until it has been drawn.
         if render(texture, keeping: made) { videoDraws += 1 }
     }
 
+    private func show(_ space: CGColorSpace) {
+        guard shownSpace !== space else { return }
+        shownSpace = space
+        let high = space === Self.highRange
+        metal.pixelFormat = high ? .bgr10a2Unorm : .bgra8Unorm
+        metal.wantsExtendedDynamicRangeContent = high
+        metal.colorspace = space
+    }
+
     private func draw(_ buffer: Framebuffer, _ changed: [PixelRect]) {
-        if metal.colorspace !== Self.sRGB { metal.colorspace = Self.sRGB }
+        show(Self.sRGB)
         var areas = changed
         if textureOwner !== buffer {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: buffer.width, height: buffer.height, mipmapped: false)
@@ -177,7 +190,7 @@ final class PictureView: UIView {
         let r = viewport.rect
         var corners = SIMD4<Float>(Float(r.minX / bounds.width * 2 - 1), Float(1 - r.minY / bounds.height * 2),
                                    Float(r.width / bounds.width * 2), Float(-r.height / bounds.height * 2))
-        encoder.setRenderPipelineState(pipeline)
+        encoder.setRenderPipelineState(metal.pixelFormat == .bgr10a2Unorm ? highRangePipeline : pipeline)
         encoder.setVertexBytes(&corners, length: 16, index: 0)
         encoder.setFragmentTexture(texture, index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)

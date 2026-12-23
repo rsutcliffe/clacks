@@ -66,8 +66,8 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     public var wake: WakeInfo?
     public var wakeTakes = 0.0
     public var onFit: (@Sendable (Int, Int) -> Void)?
-    public var onTune: (@Sendable (Int, Bool) -> Void)?
-    public func tune(framesPerSecond: Int, fullColour: Bool) { onTune?(framesPerSecond, fullColour) }
+    public var onTune: (@Sendable (Int, Bool, Bool) -> Void)?
+    public func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool) { onTune?(framesPerSecond, fullColour, highRange) }
     public func fit(width: Int, height: Int) { onFit?(width, height) }
     public func wakeInfo() -> WakeInfo? { Thread.sleep(forTimeInterval: wakeTakes); return wake }
 

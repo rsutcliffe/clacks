@@ -516,24 +516,44 @@ private final class Decoder: @unchecked Sendable {
         #expect(blue > 120 && red > 120, "blue \(blue) red \(red)")
     }
 
+    @Test(arguments: [false, true]) func highRangeVideoArrivesWithTenBitsAndItsCurve(fullColour: Bool) async throws {
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 256, 144, kCVPixelFormatType_ARGB2101010LEPacked, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+        let encoder = try VideoEncoder(width: 256, height: 144, fps: 60, bitrate: 20_000_000, fullColour: fullColour, highRange: true)
+        let picture = try #require(made)
+        let encoded: EncodedFrame? = await withCheckedContinuation { done in encoder.encode(picture, at: CMTime(value: 1, timescale: 60)) { done.resume(returning: $0) } }
+        let frame = try #require(encoded), config = try #require(frame.config), format = try #require(FastClient.format(config))
+        let sample = VideoSample(buffer: try #require(FastClient.sample(frame.data, format)), isKeyframe: true)
+        struct Picture: @unchecked Sendable { let buffer: CVPixelBuffer? }
+        let arrived = AsyncStream.makeStream(of: Picture.self)
+        let decoder = VideoDecoder(onPicture: { arrived.continuation.yield(Picture(buffer: $0)) }, onLost: { arrived.continuation.yield(Picture(buffer: nil)) })
+        decoder.decode(sample)
+        var shown: CVPixelBuffer?
+        for await picture in arrived.stream { shown = picture.buffer; break }
+        let out = try #require(shown)
+        #expect(CVPixelBufferGetPixelFormatType(out) == kCVPixelFormatType_ARGB2101010LEPacked)
+        #expect(CVBufferCopyAttachment(out, kCVImageBufferTransferFunctionKey, nil) as? String == kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String)
+    }
+
     @Test func theViewerSaysHowFastItDrawsOnlyToAHelperThatListens() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         for (helper, port) in [(true, UInt16(47_972)), (false, 47_973)] {
             let said = Box<[Int]>([])
             let server = FastServer(port: port, serviceName: nil) {
                 let screen = FakeScreen(desktop: desktop)
-                screen.onTune = { rate, colour in said.set([rate, colour ? 1 : 0]) }
+                screen.onTune = { rate, colour, range in said.set([rate, colour ? 1 : 0, range ? 1 : 0]) }
                 return screen
             }
             server.speaksCapabilities = helper
             server.start(keys: [key])
             let client = FastClient(host: "127.0.0.1", port: port, key: key, deviceName: "iPad") { _ in }
             client.framesPerSecond = 120
+            client.showsHighRange = true
             defer { server.stop(); client.close() }
             try await Task.sleep(for: .milliseconds(300))
             try await client.connect()
             try await Task.sleep(for: .milliseconds(500))
-            #expect(said.now == (helper ? [120, FullColour.canDecode ? 1 : 0] : []))
+            #expect(said.now == (helper ? [120, FullColour.canDecode ? 1 : 0, 1] : []))
         }
     }
 

@@ -30,9 +30,9 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var soundCapture: MacSound?
     private var pasteboardSeen = NSPasteboard.general.changeCount
     private var size = (0, 0)
-    private var tuned = (rate: 60, fullColour: false)
+    private var tuned = (rate: 60, fullColour: false, highRange: false)
 
-    struct Options: Sendable { var fitsViewer = false, hidesScreen = false }
+    struct Options: Sendable { var fitsViewer = false, hidesScreen = false, highRange = false }
 
     init(display: CGDirectDisplayID, options: Options = Options()) { shown = display; real = display; self.options = options }
 
@@ -45,12 +45,17 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         let c = SCStreamConfiguration()
         c.width = Int(Double(width) * scale) / 2 * 2
         c.height = Int(Double(height) * scale) / 2 * 2
-        let (rate, fullColour) = lock.withLock { tuned }
+        let (rate, fullColour, highRange) = lock.withLock { tuned }
         c.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))     // only changes are sent, so a still screen costs nothing
         // For full colour the encoder is given every pixel's colour and does the converting.
         c.pixelFormat = fullColour ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         c.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         c.colorSpaceName = CGColorSpace.displayP3
+        if highRange, #available(macOS 15, *) {
+            c.captureDynamicRange = .hdrCanonicalDisplay
+            c.pixelFormat = kCVPixelFormatType_ARGB2101010LEPacked
+            c.colorSpaceName = CGColorSpace.itur_2100_PQ
+        }
         c.queueDepth = 5
         c.showsCursor = false                    // the iPad draws the pointer, so it never waits for a frame
         return c
@@ -107,8 +112,9 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         }
     }
 
-    func tune(framesPerSecond: Int, fullColour: Bool) {
-        lock.withLock { tuned = (framesPerSecond, fullColour) }
+    func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool) {
+        // Only where the person at the Mac chose it, and the iPad's screen can show it.
+        lock.withLock { tuned = (framesPerSecond, fullColour, highRange && options.highRange) }
         Task { @MainActor in
             size = (0, 0)                     // the same size, but captured differently
             followResolution()

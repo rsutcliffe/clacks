@@ -29,7 +29,7 @@ public protocol SharedScreen: AnyObject, Sendable {
     /// The viewer's size in points. A screen that can take its shape does.
     func fit(width: Int, height: Int)
     /// How often the viewer can draw, and whether it can show colour for every pixel.
-    func tune(framesPerSecond: Int, fullColour: Bool)
+    func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool)
 }
 
 extension SharedScreen {
@@ -38,7 +38,7 @@ extension SharedScreen {
     public func sound(_ send: (@Sendable (Data) -> Void)?) {}
     public func wakeInfo() -> WakeInfo? { nil }
     public func fit(width: Int, height: Int) {}
-    public func tune(framesPerSecond: Int, fullColour: Bool) {}
+    public func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool) {}
 }
 
 public struct FastServerStatus: Sendable, Equatable {
@@ -284,11 +284,11 @@ final class FastSession: @unchecked Sendable {
                 screen.fit(width: width, height: height)
             case .viewer:
                 var r = ByteReader(payload)
-                let rate = Int(try r.u16()), colour = try r.u8() & 1 == 1
+                let rate = Int(try r.u16()), flags = try r.u8()
                 guard (24...240).contains(rate) else { throw LinkError.unexpected }
                 frameRate = min(rate, 120)
-                fullColour = colour
-                screen.tune(framesPerSecond: frameRate, fullColour: fullColour)
+                fullColour = flags & 1 != 0
+                screen.tune(framesPerSecond: frameRate, fullColour: fullColour, highRange: flags & 2 != 0)
                 if let lastFrame { captured(lastFrame) }       // a still screen would keep the old picture
             case .setSound:
                 soundEncoder = theirs.contains(.compressedSound) ? SoundCodec.Encoder() : nil
@@ -343,8 +343,11 @@ final class FastSession: @unchecked Sendable {
 
     private func encode(_ captured: Captured) {
         let width = CVPixelBufferGetWidth(captured.image), height = CVPixelBufferGetHeight(captured.image)
-        if encoder?.width != width || encoder?.height != height || encoder?.fps != frameRate || encoder?.fullColour != fullColour {
-            do { encoder = try VideoEncoder(width: width, height: height, fps: frameRate, bitrate: bitrate.current, fullColour: fullColour) } catch {
+        // By the frame itself, so a frame captured before a change is still encoded as what it is.
+        let highRange = CVPixelBufferGetPixelFormatType(captured.image) == kCVPixelFormatType_ARGB2101010LEPacked
+        if encoder?.width != width || encoder?.height != height || encoder?.fps != frameRate || encoder?.fullColour != fullColour
+            || encoder?.highRange != highRange {
+            do { encoder = try VideoEncoder(width: width, height: height, fps: frameRate, bitrate: bitrate.current, fullColour: fullColour, highRange: highRange) } catch {
                 onProblem?(error.localizedDescription)
                 close()
                 return
