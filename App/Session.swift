@@ -1,6 +1,7 @@
 import AVFoundation
 import AVFAudio
 import FastLink
+import GameController
 import Network
 import Observation
 import RFB
@@ -34,6 +35,9 @@ import UniformTypeIdentifiers
     private(set) var canSound = false
     /// The helper takes a pencil and mouse movements.
     private(set) var takesPrecise = false
+    /// A game controller is being sent as keys and mouse. Off at the start of every visit.
+    private(set) var padIsOn = false
+    @ObservationIgnored private var pad: PadControl?
     /// Nil until the helper says. False where the Mac has nowhere to play a microphone.
     private(set) var canSpeak: Bool?
     /// Off at the start of every visit.
@@ -181,6 +185,7 @@ import UniformTypeIdentifiers
         takesClips = false
         takesFiles = false
         takesPrecise = false
+        stopPad()
         sending?.cancel()
         sending = nil
         windowApp = 0
@@ -391,6 +396,22 @@ import UniformTypeIdentifiers
         mic = nil
         isSpeaking = false
         fast?.speak(nil)
+    }
+
+    func togglePad() {
+        if padIsOn { return stopPad() }
+        guard GCController.current?.extendedGamepad != nil else { toast = .failure("Connect a game controller to this device first."); return }
+        let pad = PadControl(screen: screen)
+        pad.start()
+        self.pad = pad
+        padIsOn = true
+        toast = .success(PadControl.summary)
+    }
+
+    private func stopPad() {
+        pad?.stop()
+        pad = nil
+        padIsOn = false
     }
 
     private func becameLive(_ route: Route, _ remote: any Remote) {

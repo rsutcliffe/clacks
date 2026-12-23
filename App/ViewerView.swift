@@ -229,6 +229,7 @@ private struct ControlBar: View {
                     if GameMouse.isPlugged { GameMouse.show(over: session.screen) } else { session.toast = .failure("Connect a mouse or trackpad to this device first.") }
                 }
             }
+            Toggle("Game controller as keys and mouse", systemImage: "gamecontroller", isOn: Binding(get: { session.padIsOn }, set: { _ in session.togglePad() }))
             Section("Mac shortcuts") {
                 Button("Spotlight", systemImage: "magnifyingglass") { session.screen.tapKey(0x2C, .command) }
                 Button("Mission Control", systemImage: "rectangle.3.group") { session.screen.tapKey(0x52, .control) }

@@ -155,6 +155,23 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { !(touch.type == .pencil && takesPen) }
 
+    // MARK: Game controller
+
+    func padKey(_ hid: Int, _ character: String, down: Bool) {
+        guard !isViewOnly else { return }
+        remote?.key(KeyPress(hid: hid, characters: character, plain: character), down: down, isRepeat: false)
+    }
+
+    /// Movements where the helper takes them; otherwise the pointer is pushed along, as by a finger on a trackpad.
+    func padMove(dx: CGFloat, dy: CGFloat) {
+        guard !isViewOnly else { return }
+        if remote?.takesPrecise == true { remote?.nudge(dx: dx, dy: dy); onActivity() } else { nudge(by: CGPoint(x: dx, y: dy), speed: 0) }
+    }
+
+    func padButton(_ button: PointerButton, down: Bool) {
+        if remote?.takesPrecise == true { pressMac(button, down: down) } else { press(button, down) }
+    }
+
     // MARK: Locked mouse
 
     func nudgeMac(dx: CGFloat, dy: CGFloat) { if !isViewOnly { remote?.nudge(dx: dx, dy: dy) } }
