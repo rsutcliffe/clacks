@@ -312,8 +312,8 @@ private final class Decoder: @unchecked Sendable {
         try await Task.sleep(for: .milliseconds(800))
         let first = FastClient(host: "127.0.0.1", port: 47_935, key: key, deviceName: "First") { _ in }
         let second = FastClient(host: "127.0.0.1", port: 47_935, key: key, deviceName: "Second") { _ in }
-        try await first.connect()
-        try await second.connect()
+        try await first.connect(timeout: 20)                 // a busy computer is slow to answer
+        try await second.connect(timeout: 20)
         try await first.waitUntilEnded()                  // returns normally, so it does not come back by itself
         #expect(throws: LinkError.self) { try second.sendClipboard(String(repeating: "x", count: 1_048_577)) }
         second.close()

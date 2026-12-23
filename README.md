@@ -26,6 +26,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Wakes a sleeping Mac.** The signal goes from your device and from your other Macs that are awake. It needs Wake for network access on, one earlier visit, and the same network. It cannot wake a Mac that is shut down or a laptop with its lid closed.
 - **A screen shaped like your iPad** (helper option, off to start): no black bars, and it works on a Mac with no monitor. A second option blacks out the Mac's own screen while you view it. The first uses a part of macOS that Apple does not publish, so a macOS update could break it.
 - **Sharp text and smooth movement.** With the helper, every pixel keeps its own colour, the Mac's wider colours (and, as a helper option, high dynamic range) come through, and an iPad with a 120 Hz screen gets up to 120 frames a second.
+- **Fast as soon as it can be.** At a Mac's login window the helper is not running yet, so Farside connects through Screen Sharing and moves to the helper once you have logged in.
 - **Steady on a poor network.** Where it can, the helper link uses QUIC, so a lost piece of picture does not hold up the pointer or the sound. Where QUIC is blocked it connects as before.
 - **Home and away.** A Mac with the helper tells the iPad its other addresses, a Tailscale one included, and Farside uses whichever answers. There is nothing to set up.
 - **More than one screen.** With the helper, a button in the side bar (or ⌘⌥ and a number) shows each of the Mac's screens in turn.

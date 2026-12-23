@@ -68,6 +68,11 @@ import UIKit
     @ObservationIgnored private var macClipboard: String?
     @ObservationIgnored private var run = 0            // events from an earlier connection are ignored
     @ObservationIgnored private var meter: Task<Void, Never>?
+    /// Watches for the helper while on Screen Sharing, as at a Mac's login window, where the helper is not yet running.
+    @ObservationIgnored private var upgrader: Task<Void, Never>?
+    /// Moving to the helper now, or already tried this visit: once only, so a helper that cannot show the screen is not retried for ever.
+    @ObservationIgnored private var isSwitching = false
+    @ObservationIgnored private var hasSwitched = false
     @ObservationIgnored private var video: VideoFeed?
     /// The Mac's screens, when its helper says there is more than one.
     private(set) var displays: Displays?
@@ -96,6 +101,7 @@ import UIKit
     func start() {
         work?.cancel()
         tearDown()
+        isSwitching = false; hasSwitched = false
         work = Task { [weak self] in await self?.stayConnected() }
     }
 
@@ -144,6 +150,7 @@ import UIKit
     private func tearDown() {
         run += 1
         meter?.cancel(); meter = nil; video = nil; framesPerSecond = nil
+        upgrader?.cancel(); upgrader = nil
         screen.releaseEverything()
         screen.remote = nil
         sizer?.close(); fast?.close(); standard?.close(); tunnel?.close()
@@ -161,11 +168,13 @@ import UIKit
         var attempts = 0, askedAt = Date.distantPast
         wakingUntil = nil
         while !Task.isCancelled {
-            phase = everLive ? .reconnecting : .connecting(wakingUntil == nil ? "Connecting to \(computer.name)" : "Waking \(computer.name)")
+            if !isSwitching { phase = everLive ? .reconnecting : .connecting(wakingUntil == nil ? "Connecting to \(computer.name)" : "Waking \(computer.name)") }
+            isSwitching = false
             let wasLive = Date.now
             do {
                 try await connect()
                 if Task.isCancelled { return }
+                if isSwitching { leaveForTheHelper(); continue }
                 tearDown()
                 phase = .ended
                 return
@@ -173,6 +182,7 @@ import UIKit
                 let gotThrough = phase == .live
                 if gotThrough { keepLastScreen() }
                 if Task.isCancelled { return }
+                if isSwitching { leaveForTheHelper(); continue }
                 tearDown()
                 switch error {
                 case TunnelError.newHost(let identity): phase = .trust(identity, changed: false); return
@@ -328,6 +338,28 @@ import UIKit
         var next = computer
         next.lastUsed = .now
         save(next)
+        if route != .fast, computer.isPaired, !hasSwitched, let key = try? Secrets.pairedKey(computer.id) { upgrader = Task { [weak self] in await self?.awaitHelper(key) } }
+        if route == .fast, hasSwitched { toast = .success("Now using the Fast connection") }
+    }
+
+    /// Asks only whether the helper is there, which starts no visit, then moves over.
+    private func awaitHelper(_ key: PairedKey) async {
+        while (try? await Task.sleep(for: .seconds(5))) != nil {
+            let host = await reachableHost(port: Self.helperPort)
+            guard await FastClient.answers(host: host, port: Self.helperPort, key: key), !Task.isCancelled, phase == .live else { continue }
+            isSwitching = true
+            hasSwitched = true
+            screen.releaseEverything()                       // while there is still a connection to say so on
+            standard?.close()
+            return
+        }
+    }
+
+    /// The last picture stays up until the helper's own arrives.
+    private func leaveForTheHelper() {
+        let had = hasPicture
+        tearDown()
+        hasPicture = had
     }
 
     private func connectFast(_ key: PairedKey) async throws {
