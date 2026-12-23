@@ -33,6 +33,11 @@ private struct Panel: View {
             if model.displays.count > 1 {
                 Picker("Share", selection: $model.display) { ForEach(model.displays, id: \.id) { Text($0.name).tag($0.id) } }
             }
+            VStack(alignment: .leading) {
+                Toggle("Match the iPad's screen shape", isOn: $model.fitsViewer)
+                Toggle("Black out this screen while viewed", isOn: $model.hidesScreen)
+                if model.hidesScreen { Text("The keyboard and mouse here still work.").font(.caption).foregroundStyle(.secondary) }
+            }
             HStack {
                 Toggle("Open at login", isOn: $model.opensAtLogin)
                 Spacer()

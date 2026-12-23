@@ -61,6 +61,16 @@ extension ScreenSize {
     }
 }
 
+/// Sizes for a screen made to the iPad's shape: its own size first, then two with smaller text.
+public enum FittedScreen {
+    public static func sizes(width: Int, height: Int) -> [(width: Int, height: Int)] {
+        let wide = max(width, height), tall = min(width, height)
+        guard wide > 0, tall > 0 else { return [] }
+        let base = min(max(Double(wide), 1024), 2048 / 1.5)         // the largest still fits the longest picture sent
+        return [1, 1.25, 1.5].map { (Int(base * $0) / 2 * 2, Int(base * $0 * Double(tall) / Double(wide)) / 2 * 2) }
+    }
+}
+
 public enum FastPicture {
     /// The helper never sends a picture with a longer edge than this.
     public static let longestEdge = 4096

@@ -38,6 +38,7 @@ enum MessageType: UInt8 {
     case wake, woken                          // `wake` may come first instead of `hello`
     case capabilities                         // both ways, only once each side knows the other speaks them
     case soundPacket                          // compressed sound, only to a client that can take it
+    case viewSize                             // to a helper that can fit its screen to the viewer
 }
 
 struct ByteWriter {
@@ -178,7 +179,8 @@ public struct PointerShape: Equatable, Sendable {
 struct Capabilities: OptionSet, Equatable {
     var rawValue: UInt32
     static let compressedSound = Capabilities(rawValue: 1 << 0)
-    static let mine: Capabilities = [.compressedSound]
+    static let viewSize = Capabilities(rawValue: 1 << 1)
+    static let mine: Capabilities = [.compressedSound, .viewSize]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }

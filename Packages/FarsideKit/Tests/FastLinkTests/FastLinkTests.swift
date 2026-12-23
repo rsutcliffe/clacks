@@ -464,6 +464,36 @@ private final class Decoder: @unchecked Sendable {
         #expect(first != PointerDrawing(try image(0.2), hotX: 2, hotY: 1))
     }
 
+    @Test func theViewerSaysItsSizeOnlyToAHelperThatListens() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        for (helper, port) in [(true, UInt16(47_970)), (false, 47_971)] {
+            let said = Box<[Int]>([])
+            let server = FastServer(port: port, serviceName: nil) {
+                let screen = FakeScreen(desktop: desktop)
+                screen.onFit = { said.set([$0, $1]) }
+                return screen
+            }
+            server.speaksCapabilities = helper
+            server.start(keys: [key])
+            let client = FastClient(host: "127.0.0.1", port: port, key: key, deviceName: "iPad") { _ in }
+            client.viewSize = (1180, 820)
+            defer { server.stop(); client.close() }
+            try await Task.sleep(for: .milliseconds(300))
+            try await client.connect()
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(said.now == (helper ? [1180, 820] : []))
+        }
+    }
+
+    @Test func aFittedScreenHasTheViewersShape() {
+        let sizes = FittedScreen.sizes(width: 820, height: 1180)                    // held upright
+        #expect(sizes.map(\.width) == [1180, 1474, 1770] || sizes.map(\.width) == [1180, 1475 / 2 * 2, 1770])
+        #expect(sizes.allSatisfy { abs(Double($0.width) / Double($0.height) - 1180.0 / 820) < 0.005 && $0.width % 2 == 0 && $0.height % 2 == 0 })
+        #expect(FittedScreen.sizes(width: 3000, height: 2000).allSatisfy { $0.width * 2 <= 4096 })
+        #expect(FittedScreen.sizes(width: 852, height: 393)[0].width == 1024)      // an iPhone still gets a usable screen
+        #expect(FittedScreen.sizes(width: 0, height: 0).isEmpty)
+    }
+
     @Test func wakingDetailsAreReadFromAMac() {
         let ifconfig = """
         lo0: flags=8049<UP,LOOPBACK,RUNNING> mtu 16384

@@ -24,6 +24,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Speed on show.** The control bar shows frames a second. When Standard stays slow, Farside turns on Less data and offers to install the helper.
 - **Sound** from the Mac, with a mute button, through the helper.
 - **Wakes a sleeping Mac.** The signal goes from your device and from your other Macs that are awake. It needs Wake for network access on, one earlier visit, and the same network. It cannot wake a Mac that is shut down or a laptop with its lid closed.
+- **A screen shaped like your iPad** (helper option, off to start): no black bars, and it works on a Mac with no monitor. A second option blacks out the Mac's own screen while you view it. The first uses a part of macOS that Apple does not publish, so a macOS update could break it.
 - **Several Macs.** The control bar shows which Mac you are looking at. Tap its name to switch.
 - **Scrolling** glides after a flick and keeps up with your finger. Its speed is in Settings.
 - **Trackpad mode.** Slide anywhere to move the pointer. This is how iPhone starts.

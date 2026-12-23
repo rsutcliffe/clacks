@@ -43,7 +43,10 @@ struct PairedDevice: Codable, Identifiable, Equatable {
         let chosen = Chosen(saved)
         self.chosen = chosen
         display = chosen.usable
-        server = FastServer(serviceName: Host.current().localizedName ?? "Mac") { DesktopScreen(display: chosen.usable) }
+        server = FastServer(serviceName: Host.current().localizedName ?? "Mac") {
+            DesktopScreen(display: chosen.usable, options: .init(fitsViewer: UserDefaults.standard.bool(forKey: "fitsViewer"),
+                                                                 hidesScreen: UserDefaults.standard.bool(forKey: "hidesScreen")))
+        }
         server.onStatus = { [weak self] in self?.status = $0; if $0.framesPerSecond > 0 { self?.problem = nil } }
         server.onProblem = { [weak self] in self?.problem = $0 }
         try? load()
@@ -69,6 +72,10 @@ struct PairedDevice: Codable, Identifiable, Equatable {
         if !canSee { askToSee() }
         if !canControl { askToControl() }
     }
+
+    /// Both take effect at the next visit.
+    var fitsViewer = UserDefaults.standard.bool(forKey: "fitsViewer") { didSet { UserDefaults.standard.set(fitsViewer, forKey: "fitsViewer") } }
+    var hidesScreen = UserDefaults.standard.bool(forKey: "hidesScreen") { didSet { UserDefaults.standard.set(hidesScreen, forKey: "hidesScreen") } }
 
     var isReady: Bool { canSee && canControl }
     var isConnected: Bool { status.deviceName != nil }
