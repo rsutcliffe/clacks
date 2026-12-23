@@ -135,9 +135,7 @@ final class QuicLink: Link, @unchecked Sendable {
         default: control
         }
         guard let stream else { return }
-        // The goodbye is given a moment to leave before anyone closes the connection behind it.
-        let after = type == .ended ? done.map { done in { @Sendable [queue] in queue.asyncAfter(deadline: .now() + 0.2, execute: done) } } : done
-        stream.send(data, done: after)
+        stream.send(data, done: done)
     }
 
     func cancel() {

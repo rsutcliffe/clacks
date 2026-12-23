@@ -76,6 +76,22 @@ public enum FastPicture {
     public static let longestEdge = 4096
 }
 
+/// Where a box being typed in is on the screen shown, each number from 0 to a million. Nothing when there is none.
+enum FieldArea {
+    static func encode(_ area: CGRect?) -> Data {
+        guard let area else { return Data() }
+        var w = ByteWriter()
+        for value in [area.minX, area.minY, area.width, area.height] { w.u32(UInt32(min(max(value, 0), 1) * 1_000_000)) }
+        return w.data
+    }
+    static func decode(_ data: Data) throws -> CGRect? {
+        guard !data.isEmpty else { return nil }
+        var r = ByteReader(data)
+        let v = try (0..<4).map { _ in Double(min(try r.u32(), 1_000_000)) / 1_000_000 }
+        return CGRect(x: v[0], y: v[1], width: v[2], height: v[3])
+    }
+}
+
 /// The apps open on the Mac, and the one in front, in the same shape as its screens: a number and a name each.
 public typealias RunningApps = Displays
 

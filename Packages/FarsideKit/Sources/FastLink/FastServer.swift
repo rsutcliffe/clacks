@@ -36,6 +36,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     func runningApps() -> RunningApps?
     /// Brings one of them to the front. One that is not there changes nothing.
     func activate(app: UInt32)
+    /// The box being typed in, in the screen shown, 0 to 1 from the top left. Nil for none. Called often, so it must be quick.
+    func typingArea() -> CGRect?
     /// The viewer's size in points. A screen that can take its shape does.
     func fit(width: Int, height: Int)
     /// How often the viewer can draw, and whether it can show colour for every pixel.
@@ -52,6 +54,7 @@ extension SharedScreen {
     public func show(display: UInt32) {}
     public func runningApps() -> RunningApps? { nil }
     public func activate(app: UInt32) {}
+    public func typingArea() -> CGRect? { nil }
     public func fit(width: Int, height: Int) {}
     public func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool) {}
 }
@@ -272,6 +275,7 @@ final class FastSession: @unchecked Sendable {
     private var sentSizes: ScreenSizes?
     private var sentDisplays: Displays?
     private var sentApps: RunningApps?
+    private var sentArea = Data()
     private let knowsCover: Bool
     private var sentCover = ""
     private let knowsExtras: Bool
@@ -331,6 +335,7 @@ final class FastSession: @unchecked Sendable {
         every(0.05) { if let shape = $0.screen.pointerShape(fresh: false) { $0.send(.pointerShape, shape.encode()) } }
         every(0.5) { if let text = $0.screen.newClipboardText(), text.utf8.count <= FastLinkInfo.maxClipboard { $0.send(.clipboard, Data(text.utf8)) } }
         every(1) { $0.everySecond() }
+        every(0.3) { $0.sendArea() }
         sendCover()                                       // before the sizes, so a remembered one is not applied under a cover
         sendSizes()
         if let shape = screen.pointerShape(fresh: true) { send(.pointerShape, shape.encode()) }
@@ -414,7 +419,8 @@ final class FastSession: @unchecked Sendable {
         ending = true
         stopTimers()
         screen.releaseAll()
-        link.send(frame(.ended)) { self.queue.async { self.close() } }
+        // Closed a moment later: closing at once can throw the goodbye away if the iPad is still sending.
+        link.send(frame(.ended)) { self.queue.asyncAfter(deadline: .now() + 0.2) { self.close() } }
         queue.asyncAfter(deadline: .now() + 0.5) { self.close() }        // a dead network never takes the message
     }
 
@@ -532,6 +538,14 @@ final class FastSession: @unchecked Sendable {
         guard theirs.contains(.apps), let apps = screen.runningApps(), apps != sentApps else { return }
         sentApps = apps
         send(.apps, apps.encode())
+    }
+
+    private func sendArea() {
+        guard theirs.contains(.focus) else { return }
+        let area = FieldArea.encode(screen.typingArea())
+        guard area != sentArea else { return }
+        sentArea = area
+        send(.focus, area)
     }
 
     private func sendSizes() {

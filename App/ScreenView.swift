@@ -119,6 +119,11 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     }
 
     func showAll() { viewport.showAll() }
+    /// For the box being typed in, when the person has asked for that.
+    func follow(_ area: CGRect) {
+        guard UserDefaults.standard.bool(forKey: "followTyping") else { return }
+        viewport.follow(area)
+    }
     func zoom(by factor: CGFloat) { viewport.zoom(by: factor, around: viewport.isZoomed ? CGPoint(x: bounds.midX, y: bounds.midY) : viewport.point(for: pointer)) }
 
     func releaseEverything() {
