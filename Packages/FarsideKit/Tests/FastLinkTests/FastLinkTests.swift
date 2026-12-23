@@ -606,6 +606,52 @@ private final class Decoder: @unchecked Sendable {
         #expect(heard.now == [44, 2])
     }
 
+    @Test func aSecondWayInIsOfferedAndCarriesPictureSoundAndInput() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let server = FastServer(port: 47_978, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.identity = try #require(QuicIdentity.make())
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+
+        // The fingerprint arrives over the first way in.
+        let pin = Box<Data?>(nil)
+        let first = FastClient(host: "127.0.0.1", port: 47_978, key: key, deviceName: "iPad") { if case .quic(let d) = $0 { pin.set(d) } }
+        try await first.connect()
+        for _ in 0..<500 where pin.now == nil { try await Task.sleep(for: .milliseconds(20)) }
+        first.close()
+        let fingerprint = try #require(pin.now)
+
+        let frames = Box(0), sounds = Box(0), ready = Box(false)
+        let client = FastClient(host: "127.0.0.1", port: 47_978, key: key, quic: fingerprint, deviceName: "iPad") {
+            switch $0 {
+            case .frame: frames.change { $0 += 1 }
+            case .sound: sounds.change { $0 += 1 }
+            case .soundReady: ready.set(true)
+            default: break
+            }
+        }
+        defer { client.close() }
+        try await client.connect()
+        for _ in 0..<500 where !ready.now || frames.now == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(frames.now > 0)
+        client.useSound(true)
+        client.send(.button(.left, down: true, clicks: 1, at: ScreenPoint(x: 500_000, y: 500_000)))
+        for _ in 0..<500 where sounds.now == 0 || !desktop.events.contains(where: { $0.hasPrefix("left down") }) { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(sounds.now > 0)
+        #expect(desktop.events.contains { $0.hasPrefix("left down") })
+
+        // Ending it at the Mac is still heard as that, not as a dropped link.
+        server.disconnect()
+        try await client.waitUntilEnded()
+
+        // Neither a key that was never paired nor another certificate gets in.
+        let stranger = FastClient(host: "127.0.0.1", port: 47_978, key: .make(), quic: fingerprint, deviceName: "Stranger") { _ in }
+        await #expect(throws: LinkError.self) { try await stranger.connect(timeout: 2) }
+        let fooled = FastClient(host: "127.0.0.1", port: 47_978, key: key, quic: Data(repeating: 1, count: 32), deviceName: "iPad") { _ in }
+        await #expect(throws: LinkError.self) { try await fooled.connect(timeout: 2) }
+    }
+
     @Test func theViewerSaysHowFastItDrawsOnlyToAHelperThatListens() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         for (helper, port) in [(true, UInt16(47_972)), (false, 47_973)] {

@@ -20,6 +20,8 @@ public enum FastEvent: Sendable {
     case wakeInfo(WakeInfo)
     case addresses([String])
     case displays(Displays)
+    /// The fingerprint to come back with over QUIC.
+    case quic(Data)
 }
 
 public struct VideoSample: @unchecked Sendable {
@@ -29,7 +31,11 @@ public struct VideoSample: @unchecked Sendable {
 
 /// The iPad's end of the fast link.
 public final class FastClient: @unchecked Sendable {
-    private let connection: NWConnection
+    private var link: (any Link)?
+    private var connection: NWConnection?
+    private let host: String, port: UInt16, key: PairedKey
+    /// Set when this client comes in over QUIC.
+    private let pin: Data?
     private let deviceName: String
     private let queue = DispatchQueue(label: "farside.client", qos: .userInteractive)
     private let onEvent: @Sendable (FastEvent) -> Void
@@ -52,8 +58,9 @@ public final class FastClient: @unchecked Sendable {
     public var showsHighRange = false
     private var waitingMove: InputEvent?
 
-    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
-        connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: linkParameters(keys: [key]))
+    /// With `quic`, the fingerprint the helper gave on an earlier visit, it connects that way instead.
+    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, quic: Data? = nil, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
+        self.host = host; self.port = port; self.key = key; pin = quic
         self.deviceName = deviceName
         self.onEvent = onEvent
     }
@@ -123,31 +130,21 @@ public final class FastClient: @unchecked Sendable {
 
     private func sendMove(_ event: InputEvent) {
         movesInFlight += 1
-        connection.send(content: frame(.input, event.encode()), completion: .contentProcessed { [weak self] _ in
-            guard let self else { return }
-            movesInFlight -= 1
-            if let next = waitingMove { waitingMove = nil; sendMove(next) }
-        })
+        link?.send(frame(.input, event.encode())) { [weak self] in
+            self?.queue.async {
+                guard let self else { return }
+                self.movesInFlight -= 1
+                if let next = self.waitingMove { self.waitingMove = nil; self.sendMove(next) }
+            }
+        }
     }
 
-    private func send(_ type: MessageType, _ payload: Data) { connection.send(content: frame(type, payload), completion: .idempotent) }
+    private func send(_ type: MessageType, _ payload: Data) { link?.send(frame(type, payload), done: nil) }
 
     // MARK: Receiving, on the queue
 
     private func begin() {
-        connection.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
-                guard connection.isProperlyEncrypted else { finish(.failure(LinkError.refused("The connection was not encrypted as expected."))); return }
-                send(.hello, Hello(version: FastLinkInfo.version, deviceName: deviceName, knowsCapabilities: speaksCapabilities).encode())
-            case .failed, .waiting: finish(.failure(LinkError.unreachable("The Mac helper is not reachable, or no longer accepts this device.")))
-            default: break
-            }
-        }
-        connection.start(queue: queue)
-        connection.receiveFrames(limit: FastLinkInfo.maxMessage, onMessage: { [weak self] in self?.handle($0, $1) },
-                                 onEnd: { [weak self] in self?.finish(.failure(LinkError.closed)) })
+        if let pin { beginQuic(pin) } else { beginTCP() }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1)
         timer.setEventHandler { [weak self] in      // the Mac speaks every second, so silence means the link is gone
@@ -158,11 +155,67 @@ public final class FastClient: @unchecked Sendable {
         watchdog = timer
     }
 
+    private var unreachable: LinkError { .unreachable("The Mac helper is not reachable, or no longer accepts this device.") }
+    private var greeting: Data { Hello(version: FastLinkInfo.version, deviceName: deviceName, knowsCapabilities: speaksCapabilities).encode() }
+
+    private func listen(to stream: NWConnection) {
+        stream.receiveFrames(limit: FastLinkInfo.maxMessage, onMessage: { [weak self] in self?.handle($0, $1) },
+                             onEnd: { [weak self] in self?.finish(.failure(LinkError.closed)) })
+    }
+
+    private func beginTCP() {
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: linkParameters(keys: [key]))
+        self.connection = connection
+        link = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            guard let self, let connection = self.connection else { return }
+            switch state {
+            case .ready:
+                guard connection.isProperlyEncrypted else { finish(.failure(LinkError.refused("The connection was not encrypted as expected."))); return }
+                send(.hello, greeting)
+            case .failed, .waiting: finish(.failure(unreachable))
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        listen(to: connection)
+    }
+
+    private func beginQuic(_ pin: Data) {
+        let group = NWConnectionGroup(with: NWMultiplexGroup(to: .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!)),
+                                      using: Quic.calling(pin, queue: queue))
+        let quic = QuicLink(group, queue: queue)
+        link = quic
+        group.newConnectionHandler = { $0.cancel() }                 // the helper opens none
+        group.stateUpdateHandler = { [weak self, weak quic] state in
+            guard let self, let quic else { return }
+            switch state {
+            case .ready where quic.control == nil:
+                var streams: [NWConnection] = []
+                for _ in 0..<3 {
+                    guard let stream = NWConnection(from: quic.group) else { finish(.failure(unreachable)); return }
+                    stream.start(queue: queue)
+                    listen(to: stream)
+                    quic.hold(stream)
+                    streams.append(stream)
+                }
+                quic.control = streams[0]
+                streams[1].send(frame(.channel, Data([Quic.video])), done: nil)
+                streams[2].send(frame(.channel, Data([Quic.sound])), done: nil)
+                send(.proof, Quic.proof(key, fingerprint: pin))
+                send(.hello, greeting)
+            case .failed: finish(.failure(unreachable))
+            default: break                                           // waiting passes by itself here; the time limit covers the rest
+            }
+        }
+        group.start(queue: queue)
+    }
+
     private func finish(_ outcome: Result<Void, any Error>) {
         guard result == nil else { return }
         result = outcome
         watchdog?.cancel()
-        connection.cancel()
+        link?.cancel()
         ready?.resume(with: outcome.flatMap { .failure(LinkError.closed) })
         ready = nil
         ending?.resume(with: outcome)
@@ -218,6 +271,9 @@ public final class FastClient: @unchecked Sendable {
                 }
             case .soundPacket:
                 if let data = soundDecoder?.decode(payload), !data.isEmpty { onEvent(.sound(data)) }
+            case .quic:
+                guard payload.count == 32 else { throw LinkError.unexpected }
+                onEvent(.quic(Data(payload)))
             case .displays: onEvent(.displays(try Displays.decode(payload)))
             case .addresses: onEvent(.addresses(try Reach.decode(payload)))
             case .wakeInfo: onEvent(.wakeInfo(try WakeInfo.decode(payload)))
