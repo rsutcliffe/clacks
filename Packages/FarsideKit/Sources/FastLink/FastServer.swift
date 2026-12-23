@@ -464,6 +464,7 @@ final class FastSession: @unchecked Sendable {
         onStatus?(status)
         if let next = bitrate.update(averageMs: roundTrips.average, fastestMs: roundTrips.fastest, frames: roundTrips.count,
                                      sentBitsPerSecond: Double(bytesThisSecond) * 8) { encoder?.setBitrate(next) }
+        pacer.limit = FramePacer<Captured>.window(roundTripMs: bitrate.bestRoundTrip, framesPerSecond: frameRate)
         roundTrips.reset(); ages.reset(); encodes.reset()
         bytesThisSecond = 0
     }
