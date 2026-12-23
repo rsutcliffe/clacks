@@ -5,6 +5,9 @@ struct Toast: Equatable, Identifiable {
     let id = UUID()
     let text: String
     let isProblem: Bool
+    var action: Action?
+    struct Action { let title: String; let run: @MainActor () -> Void }
+    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
     static func success(_ text: String) -> Toast { Toast(text: text, isProblem: false) }
     static func failure(_ text: String) -> Toast { Toast(text: text, isProblem: true) }
 }
@@ -23,6 +26,11 @@ private struct ToastModifier: ViewModifier {
                 HStack(spacing: 12) {
                     Image(systemName: toast.isProblem ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                     Text(toast.text).font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    if let action = toast.action {
+                        Button(action.title) { self.toast = nil; action.run() }
+                            .font(.callout.weight(.bold)).padding(.horizontal, 10).frame(minHeight: 32)
+                            .background(.white.opacity(0.2), in: .rect(cornerRadius: 9)).buttonStyle(.plain)
+                    }
                     if toast.isProblem {
                         Button { self.toast = nil } label: { Image(systemName: "xmark").frame(width: 32, height: 32).contentShape(.rect) }
                             .accessibilityLabel("Close")
@@ -36,7 +44,7 @@ private struct ToastModifier: ViewModifier {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 .task(id: toast.id) {
                     AccessibilityNotification.Announcement(toast.text).post()
-                    guard !toast.isProblem, (try? await Task.sleep(for: .seconds(5))) != nil else { return }
+                    guard !toast.isProblem, (try? await Task.sleep(for: .seconds(toast.action == nil ? 5 : 12))) != nil else { return }
                     self.toast = nil
                 }
             }

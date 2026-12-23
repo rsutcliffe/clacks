@@ -60,3 +60,8 @@ extension ScreenSize {
         return size
     }
 }
+
+public enum FastPicture {
+    /// The helper never sends a picture with a longer edge than this.
+    public static let longestEdge = 4096
+}

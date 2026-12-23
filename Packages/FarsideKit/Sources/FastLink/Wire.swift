@@ -33,6 +33,7 @@ enum MessageType: UInt8 {
     case pairCommit, pairResponse, pairReveal, pairSealed, pairReject
     case ended, pointer, pointerShape, clipboard
     case screenSizes, useScreenSize          // only between two sides that both know them
+    case covered                              // only to a client that says it knows it
 }
 
 struct ByteWriter {
@@ -173,18 +174,22 @@ struct Hello: Equatable {
     var deviceName: String
     /// Said with a control character after the name, which older helpers already take out.
     var knowsSizes = true
-    private static let sizesMark: UInt8 = 2
+    var knowsCover = true
+    // Older helpers look only at the last byte for sizes, so later marks go before it.
+    private static let sizesMark: UInt8 = 2, coverMark: UInt8 = 3
 
     func encode() -> Data {
         var w = ByteWriter()
-        w.u32(version); w.bytes(Data(deviceName.utf8.prefix(127)))
+        w.u32(version); w.bytes(Data(deviceName.utf8.prefix(126)))
+        if knowsCover { w.u8(Self.coverMark) }
         if knowsSizes { w.u8(Self.sizesMark) }
         return w.data
     }
     static func decode(_ data: Data) throws -> Hello {
         var r = ByteReader(data)
         let version = try r.u32()
-        return Hello(version: version, deviceName: try cleanName(r.remaining), knowsSizes: r.remaining.last == sizesMark)
+        return Hello(version: version, deviceName: try cleanName(r.remaining), knowsSizes: r.remaining.last == sizesMark,
+                     knowsCover: r.remaining.reversed().prefix { $0 < 32 }.contains(coverMark))
     }
 }
 

@@ -47,7 +47,7 @@ struct ComputersView: View {
             Text("Use your Mac from here").font(.title.weight(.bold))
             Text("On the Mac, open System Settings, General, Sharing. Turn on Screen Sharing and Remote Login. Then add the Mac here.")
                 .font(.title3).foregroundStyle(.secondary).frame(maxWidth: 620, alignment: .leading)
-            Text("For a faster, smoother picture, also install Farside Helper on the Mac and pair it.")
+            Text("For a faster, smoother picture, tap Install Helper in the Mac's details once you have connected.")
                 .font(.title3).foregroundStyle(.secondary).frame(maxWidth: 620, alignment: .leading)
             Button("Add a Mac") { editing = Computer() }.prominent().controlSize(.large)
         }

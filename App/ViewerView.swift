@@ -36,6 +36,9 @@ struct ViewerView: View {
             } else { StatusCard(session: session, macs: macs, open: open, close: close) }
         }
         .toast($session.toast)
+        .confirmationDialog("Install Farside Helper on \(session.computer.name)?", isPresented: $session.asksToInstallHelper, titleVisibility: .visible) {
+            Button("Install") { session.installHelper() }
+        } message: { Text(HelperSetup.whatHappens) }
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
@@ -137,10 +140,11 @@ private struct ControlBar: View {
         }
         if let route = session.route {
             // An explicit break: the bar is measured before the text wraps, and would come out too short.
-            face(route.name.replacing(" ", with: "\n"), route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
+            face([route.name.replacing(" ", with: "\n"), session.framesPerSecond.map { "\($0) fps" }].compactMap { $0 }.joined(separator: "\n"), route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
                 .foregroundStyle(route == .open ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.75)))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(route == .fast ? "Connected through the Mac helper, encrypted" : route == .secure ? "Connected through Screen Sharing, encrypted" : "Connected through Screen Sharing, not encrypted")
+                .accessibilityValue(session.framesPerSecond.map { "\($0) frames a second" } ?? "")
         }
     }
 
@@ -156,7 +160,9 @@ private struct ControlBar: View {
 
     private var sizeItem: some View {
         Menu {
-            if let sizes = session.sizes {
+            if let cover = session.coveredBy {
+                Text("\(cover) is filling this Mac's screen. Quit it on the Mac to change the size.")
+            } else if let sizes = session.sizes {
                 let best = session.bestSize, rest = sizes.choices.filter { $0 != best && $0 != sizes.own }
                 Picker("Screen size", selection: Binding(get: { sizes.now }, set: { session.choose($0) })) {
                     if let best, best != sizes.own { Text("Best for this \(UIDevice.current.model), \(name(best))").tag(best) }
@@ -194,7 +200,7 @@ private struct ControlBar: View {
     private func face(_ title: String, _ symbol: String) -> some View {
         VStack(spacing: 3) {
             Image(systemName: symbol).font(.system(size: 18, weight: .medium)).frame(height: 22)
-            Text(title).font(.caption2.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
+            Text(title).font(.caption2.weight(.medium)).lineLimit(3).multilineTextAlignment(.center)
         }
         .frame(minWidth: 54, minHeight: 52)
         .fixedSize(horizontal: false, vertical: true)

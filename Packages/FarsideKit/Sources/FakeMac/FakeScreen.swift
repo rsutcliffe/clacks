@@ -14,6 +14,11 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     private var shapeSent = false
     private var clipboardSeen: String
     private let own: ScreenSize
+    /// Pretends another app is filling the screen.
+    public var cover: String?
+    /// Says it changed size while the picture stays as it was.
+    public var keepsPicture = false
+    private var claimed: ScreenSize?
 
     public init(desktop: FakeDesktop) {
         self.desktop = desktop
@@ -22,11 +27,16 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     }
 
     public func sizes() -> ScreenSizes? {
-        ScreenSizes(own: own, now: ScreenSize(width: desktop.width / 2, height: desktop.height / 2, pixelWidth: desktop.width / 2 * 2),
+        ScreenSizes(own: own, now: claimed ?? ScreenSize(width: desktop.width / 2, height: desktop.height / 2, pixelWidth: desktop.width / 2 * 2),
                     all: desktop.sizes.map { ScreenSize(width: $0.0, height: $0.1, pixelWidth: $0.0 * 2) })
     }
 
-    public func use(_ size: ScreenSize) { if desktop.sizes.contains(where: { $0 == (size.width, size.height) }) { desktop.useSize((size.width, size.height)) } }
+    public func use(_ size: ScreenSize) {
+        guard desktop.sizes.contains(where: { $0 == (size.width, size.height) }) else { return }
+        if keepsPicture { claimed = size } else { desktop.useSize((size.width, size.height)) }
+    }
+
+    public func coveredBy() -> String? { cover }
 
     public func start(onFrame: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void, onEnd: @escaping @Sendable () -> Void) async throws {
         queue.sync {

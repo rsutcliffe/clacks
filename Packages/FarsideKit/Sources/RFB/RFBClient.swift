@@ -30,6 +30,18 @@ public final class RFBClient: @unchecked Sendable {
     private let lock = NSLock()
     private var wantedDepth: ColourDepth
     private var screen: Framebuffer?
+    private var updates = 0, busy: UInt64 = 0, busySince: UInt64?
+
+    /// Since the last call: pictures finished, and seconds spent receiving and decoding them. A still screen costs neither,
+    /// so time spent here is what tells a slow link from a quiet one.
+    public func takeLoad() -> (updates: Int, busy: Double) {
+        lock.withLock {
+            let now = DispatchTime.now().uptimeNanoseconds
+            if let since = busySince { busy += now - since; busySince = now }        // one still arriving counts too
+            defer { updates = 0; busy = 0 }
+            return (updates, Double(busy) / 1e9)
+        }
+    }
 
     public init(transport: any ByteTransport, credentials: Credentials, depth: ColourDepth = .full,
                 onEvent: @escaping @Sendable (RFBEvent) -> Void) {
@@ -176,6 +188,14 @@ public final class RFBClient: @unchecked Sendable {
         let count = Int(try await reader.u16())
         var changed: [PixelRect] = []
         var full = false
+        lock.withLock { busySince = DispatchTime.now().uptimeNanoseconds }
+        defer {
+            lock.withLock {
+                if let since = busySince { busy += DispatchTime.now().uptimeNanoseconds - since }
+                busySince = nil
+                if !changed.isEmpty { updates += 1 }
+            }
+        }
         for _ in 0..<count {
             let r = PixelRect(x: Int(try await reader.u16()), y: Int(try await reader.u16()),
                               width: Int(try await reader.u16()), height: Int(try await reader.u16()))

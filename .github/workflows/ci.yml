@@ -1,0 +1,26 @@
+name: CI
+on:
+  pull_request:
+    paths-ignore: ['docs/**', '**/*.md', 'LICENSE']
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md', 'LICENSE']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the shared code
+        run: swift test --package-path Packages/FarsideKit --jobs 3
+      - name: Build the app and the helper
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+          xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination 'generic/platform=iOS Simulator' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -quiet -project Farside.xcodeproj -scheme "Farside Helper" -destination 'generic/platform=macOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
