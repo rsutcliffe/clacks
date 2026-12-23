@@ -1,0 +1,168 @@
+import AppKit
+import CoreMedia
+import FastLink
+import ScreenCaptureKit
+
+/// The real desktop: captured with ScreenCaptureKit, controlled with CGEvent.
+final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    /// Larger displays are scaled down to this. The video encoder and an iPad both handle it with room to spare.
+    private static let longestEdge = 5120
+
+    private let display: CGDirectDisplayID
+    private let frames = DispatchQueue(label: "farside.capture", qos: .userInteractive)
+    private let input = InputInjector()
+    private let lock = NSLock()
+    private var stream: SCStream?
+    private var stopped = false
+    private var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
+    private var onEnd: (@Sendable () -> Void)?
+    private var activity: (any NSObjectProtocol)?
+
+    // Read on the main thread, where AppKit wants it, and handed over under the lock.
+    private var timer: Timer?
+    @MainActor private var tick = 0
+    private var shape: PointerShape?, shapeIsNew = false
+    private var copied: String?
+    private var pasteboardSeen = NSPasteboard.general.changeCount
+    private var size = (0, 0)
+
+    init(display: CGDirectDisplayID) { self.display = display }
+
+    // MARK: Picture
+
+    private func configuration() -> SCStreamConfiguration {
+        let mode = CGDisplayCopyDisplayMode(display)
+        let width = mode?.pixelWidth ?? 1920, height = mode?.pixelHeight ?? 1080
+        let scale = min(1, Double(Self.longestEdge) / Double(max(width, height)))
+        let c = SCStreamConfiguration()
+        c.width = Int(Double(width) * scale) / 2 * 2
+        c.height = Int(Double(height) * scale) / 2 * 2
+        c.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        c.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        c.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
+        c.colorSpaceName = CGColorSpace.sRGB
+        c.queueDepth = 5
+        c.showsCursor = false                    // the iPad draws the pointer, so it never waits for a frame
+        return c
+    }
+
+    func start(onFrame: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void, onEnd: @escaping @Sendable () -> Void) async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let shared = content.displays.first(where: { $0.displayID == display }) else {
+            throw LinkError.refused("The chosen display is not connected.")
+        }
+        let c = configuration()
+        let stream = SCStream(filter: SCContentFilter(display: shared, excludingWindows: []), configuration: c, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)
+        let gone = lock.withLock {
+            self.onFrame = onFrame
+            self.onEnd = onEnd
+            self.stream = stream
+            size = (c.width, c.height)
+            return stopped
+        }
+        guard !gone else { return }
+        try await stream.startCapture()
+        if lock.withLock({ stopped }) { try? await stream.stopCapture(); return }
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "An iPad is viewing this Mac")
+        await MainActor.run { startWatching() }
+    }
+
+    func stop() {
+        let (stream, activity) = lock.withLock {
+            stopped = true
+            defer { self.stream = nil; self.activity = nil }
+            return (self.stream, self.activity)
+        }
+        stream?.stopCapture { _ in }
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        DispatchQueue.main.async { self.timer?.invalidate(); self.timer = nil }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, let image = sample.imageBuffer,
+              let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
+              info[.status] as? Int == SCFrameStatus.complete.rawValue else { return }       // idle frames carry nothing new
+        onFrame?(image, sample.presentationTimeStamp)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: any Error) { onEnd?() }
+
+    // MARK: Pointer and clipboard
+
+    @MainActor private func startWatching() {
+        guard !stopped else { return }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            MainActor.assumeIsolated {
+                self.tick += 1
+                self.readShape()
+                if self.tick.isMultiple(of: 10) { self.readPasteboard(); self.followResolution() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func pointer() -> PointerPosition {
+        let bounds = CGDisplayBounds(display)
+        guard let location = CGEvent(source: nil)?.location, bounds.contains(location) else {
+            return PointerPosition(visible: false, point: ScreenPoint(x: 0, y: 0))
+        }
+        return PointerPosition(visible: true, point: ScreenPoint(CGPoint(x: (location.x - bounds.minX) / bounds.width, y: (location.y - bounds.minY) / bounds.height)))
+    }
+
+    func pointerShape(fresh: Bool) -> PointerShape? {
+        lock.withLock {
+            guard fresh || shapeIsNew else { return nil }
+            shapeIsNew = false
+            return shape
+        }
+    }
+
+    @MainActor private func readShape() {
+        // Apple marks this as "to be deprecated". It is still the only way to learn another app's pointer.
+        let cursor = NSCursor.currentSystem ?? .arrow
+        let bounds = CGDisplayBounds(display)
+        let points = cursor.image.size
+        // The iPad takes shapes up to 1024 pixels.
+        let scale = min(CGFloat(size.0) / max(bounds.width, 1), 1024 / max(points.width, points.height, 1))
+        guard let image = cursor.image.cgImage(forProposedRect: nil, context: nil, hints: [.ctm: NSAffineTransform(transform: AffineTransform(scale: scale))]),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), png.count <= 512 * 1024 else { return }
+        let next = PointerShape(hotX: UInt16(clamping: Int(cursor.hotSpot.x * scale)), hotY: UInt16(clamping: Int(cursor.hotSpot.y * scale)),
+                                width: UInt16(clamping: max(1, Int(points.width * scale))), height: UInt16(clamping: max(1, Int(points.height * scale))), png: png)
+        lock.withLock { if next != shape { shape = next; shapeIsNew = true } }
+    }
+
+    @MainActor private func readPasteboard() {
+        let board = NSPasteboard.general
+        guard board.changeCount != pasteboardSeen else { return }
+        pasteboardSeen = board.changeCount
+        // Password managers mark what they copy. It stays on this Mac.
+        let hidden = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"].map { NSPasteboard.PasteboardType($0) }
+        guard board.availableType(from: hidden) == nil, let text = board.string(forType: .string) else { return }
+        lock.withLock { copied = text }
+    }
+
+    func newClipboardText() -> String? { lock.withLock { defer { copied = nil }; return copied } }
+
+    func setClipboard(_ text: String) {
+        DispatchQueue.main.async { [self] in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            pasteboardSeen = NSPasteboard.general.changeCount        // do not send it straight back
+        }
+    }
+
+    @MainActor private func followResolution() {
+        let c = configuration()
+        guard (c.width, c.height) != size else { return }
+        size = (c.width, c.height)
+        lock.withLock { stream }?.updateConfiguration(c) { _ in }
+    }
+
+    // MARK: Input
+
+    func handle(_ event: InputEvent) { input.handle(event, on: CGDisplayBounds(display)) }
+    func releaseAll() { input.releaseAll() }
+}

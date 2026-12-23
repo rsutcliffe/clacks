@@ -1,0 +1,331 @@
+import CoreMedia
+import Foundation
+import Network
+
+/// What the server shares: the real desktop in the helper, a drawn one in tests. Called on the server's queue.
+public protocol SharedScreen: AnyObject, Sendable {
+    /// Starts delivering frames. `onEnd` runs if capture stops by itself.
+    func start(onFrame: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void, onEnd: @escaping @Sendable () -> Void) async throws
+    func stop()
+    func pointer() -> PointerPosition
+    /// The pointer's look, or nil when it has not changed since the last call. `fresh` asks for it regardless.
+    func pointerShape(fresh: Bool) -> PointerShape?
+    func handle(_ event: InputEvent)
+    /// Lets go of anything the iPad was holding down when it went away.
+    func releaseAll()
+    /// Text copied on this Mac since the last call.
+    func newClipboardText() -> String?
+    func setClipboard(_ text: String)
+}
+
+public struct FastServerStatus: Sendable, Equatable {
+    public var deviceName: String?
+    public var framesPerSecond = 0
+    public var megabitsPerSecond = 0.0
+    public var encodeMs = 0.0
+    /// From capture on the Mac to the iPad confirming it has the frame.
+    public var ageMs = 0.0
+    public init() {}
+}
+
+/// Listens for paired iPads. A new one takes over from the last, so a dropped iPad can always come back.
+public final class FastServer: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "farside.server", qos: .userInteractive)
+    private let makeScreen: @Sendable () -> any SharedScreen
+    private let port: UInt16
+    private let serviceName: String?
+    private var listener: NWListener?
+    private var current: FastSession?
+    /// Oldest first. These have not shown a key yet.
+    private var pending: [NWConnection] = []
+    public var onStatus: (@MainActor (FastServerStatus) -> Void)?
+    public var onProblem: (@MainActor (String) -> Void)?
+
+    public init(port: UInt16 = FastLinkInfo.port, serviceName: String?, makeScreen: @escaping @Sendable () -> any SharedScreen) {
+        self.port = port; self.serviceName = serviceName; self.makeScreen = makeScreen
+    }
+
+    /// Starts, or restarts with a changed set of paired devices. Anyone connected is dropped, so a removed device cannot stay.
+    public func start(keys: [PairedKey]) {
+        queue.async { [self] in
+            stopNow()
+            guard !keys.isEmpty else { return }
+            do {
+                let parameters = linkParameters(keys: keys)
+                parameters.allowLocalEndpointReuse = true
+                let next = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!)
+                if let serviceName { next.service = NWListener.Service(name: serviceName, type: FastLinkInfo.serviceType) }
+                next.newConnectionHandler = { [weak self] in self?.accept($0) }
+                next.stateUpdateHandler = { [weak self] state in
+                    if case .failed(let error) = state { self?.report("Farside cannot listen for your iPad: \(error.localizedDescription)") }
+                }
+                next.start(queue: queue)
+                listener = next
+            } catch { report("Farside cannot listen for your iPad: \(error.localizedDescription)") }
+        }
+    }
+
+    public func stop() { queue.async { self.stopNow() } }
+
+    /// Tells the iPad the person at the Mac ended it, so it does not reconnect by itself.
+    public func disconnect() { queue.async { self.current?.end() } }
+    /// Drops the iPad so that it comes straight back, to a newly made screen.
+    public func reconnect() { queue.async { self.current?.close() } }
+
+    private func stopNow() {
+        listener?.cancel()
+        listener = nil
+        if let current {
+            current.end()
+            Task { @MainActor in self.onStatus?(FastServerStatus()) }
+        }
+        current = nil
+        pending.forEach { $0.cancel() }
+        pending = []
+    }
+
+    /// True when the connection was still waiting to show its key.
+    @discardableResult private func removePending(_ connection: NWConnection) -> Bool {
+        guard let i = pending.firstIndex(where: { $0 === connection }) else { return false }
+        pending.remove(at: i)
+        return true
+    }
+
+    private static func address(_ connection: NWConnection) -> String {
+        if case .hostPort(let host, _) = connection.endpoint { "\(host)" } else { "" }
+    }
+
+    private func report(_ text: String) { Task { @MainActor in self.onProblem?(text) } }
+
+    private func accept(_ connection: NWConnection) {
+        // The oldest gives way, first from the same address, so silent connections cannot keep a paired device out.
+        let same = pending.filter { Self.address($0) == Self.address(connection) }
+        if let oldest = same.count >= 4 ? same.first : pending.count >= 32 ? pending.first : nil {
+            removePending(oldest)
+            oldest.cancel()
+        }
+        pending.append(connection)
+        queue.asyncAfter(deadline: .now() + 5) { [weak self] in if self?.removePending(connection) == true { connection.cancel() } }
+        connection.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                guard connection.isProperlyEncrypted else { removePending(connection); connection.cancel(); return }
+                // Only a device holding a paired key gets this far.
+                connection.receiveFrames(limit: FastLinkInfo.maxClipboard + 64, onMessage: { [weak self] type, payload in
+                    guard let self else { return }
+                    if removePending(connection) {
+                        guard type == MessageType.hello.rawValue, let hello = try? Hello.decode(payload), hello.version == FastLinkInfo.version
+                        else { connection.cancel(); return }
+                        begin(connection, hello)
+                    } else if current?.connection === connection { current?.handle(type, payload) }
+                }, onEnd: { [weak self] in self?.ended(connection) })
+            case .failed, .cancelled: ended(connection)
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+    }
+
+    private func begin(_ connection: NWConnection, _ hello: Hello) {
+        current?.end()                                   // told, so two devices do not keep taking the Mac from each other
+        let session = FastSession(connection, name: hello.deviceName, screen: makeScreen(), queue: queue)
+        session.onStatus = { [weak self] status in Task { @MainActor in self?.onStatus?(status) } }
+        session.onProblem = { [weak self] in self?.report($0) }
+        current = session
+        session.start()
+    }
+
+    private func ended(_ connection: NWConnection) {
+        if removePending(connection) { connection.cancel() }
+        guard current?.connection === connection else { return }
+        current?.close()
+        current = nil
+        Task { @MainActor in self.onStatus?(FastServerStatus()) }
+    }
+}
+
+/// One connected iPad. Everything runs on the server's queue.
+final class FastSession: @unchecked Sendable {
+    let connection: NWConnection
+    private let name: String
+    private let screen: any SharedScreen
+    private let queue: DispatchQueue
+    var onStatus: ((FastServerStatus) -> Void)?
+    var onProblem: ((String) -> Void)?
+
+    private struct Captured: @unchecked Sendable { var image: CVPixelBuffer; var time: CMTime }
+    private var pacer = FramePacer<Captured>()
+    private var bitrate = BitrateController()
+    private var encoder: VideoEncoder?
+    private var lastFrame: Captured?
+    private var sequence: UInt32 = 0
+    private var sentAt: [UInt32: (sent: DispatchTime, captured: CMTime)] = [:]
+    private var timers: [any DispatchSourceTimer] = []
+    private var lastPointer: PointerPosition?
+    private var pointerSends = 0
+    private var closed = false, ending = false
+
+    private var roundTrips = LatencyStats(), ages = LatencyStats(), encodes = LatencyStats()
+    private var bytesThisSecond = 0
+
+    init(_ connection: NWConnection, name: String, screen: any SharedScreen, queue: DispatchQueue) {
+        self.connection = connection; self.name = name; self.screen = screen; self.queue = queue
+    }
+
+    func start() {
+        Task { [self] in
+            do {
+                try await screen.start(onFrame: { [weak self] image, time in
+                    let frame = Captured(image: image, time: time)
+                    guard let self else { return }
+                    queue.async { self.captured(frame) }
+                }, onEnd: { [weak self] in
+                    guard let self else { return }
+                    queue.async { self.close() }
+                })
+                queue.async { self.speak() }
+            } catch {
+                queue.async { self.onProblem?(error.localizedDescription); self.close() }
+            }
+        }
+    }
+
+    /// Only once the picture is on its way. Until then the iPad hears nothing, and uses Screen Sharing if this fails.
+    private func speak() {
+        guard !closed, !ending else { return }
+        send(.heartbeat, Data())
+        every(0.008) { $0.sendPointer() }
+        every(0.05) { if let shape = $0.screen.pointerShape(fresh: false) { $0.send(.pointerShape, shape.encode()) } }
+        every(0.5) { if let text = $0.screen.newClipboardText(), text.utf8.count <= FastLinkInfo.maxClipboard { $0.send(.clipboard, Data(text.utf8)) } }
+        every(1) { $0.everySecond() }
+        if let shape = screen.pointerShape(fresh: true) { send(.pointerShape, shape.encode()) }
+    }
+
+    func handle(_ type: UInt8, _ payload: Data) {
+        guard !closed, !ending else { return }
+        do {
+            switch MessageType(rawValue: type) {
+            case .input: screen.handle(try InputEvent.decode(payload))
+            case .frameReceived:
+                var r = ByteReader(payload)
+                confirmed(try r.u32())
+            case .keyframeRequest:
+                encoder?.needsKeyframe = true
+                if let lastFrame { captured(lastFrame) }       // a still screen sends nothing new by itself
+            case .clipboard:
+                guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
+                screen.setClipboard(String(decoding: payload, as: UTF8.self))
+            default: throw LinkError.unexpected
+            }
+        } catch { close() }
+    }
+
+    /// Ended on purpose. Holds itself until the iPad has been told, because the server has already let go of it.
+    func end() {
+        guard !closed, !ending else { return }
+        ending = true
+        stopTimers()
+        screen.releaseAll()
+        connection.send(content: frame(.ended), completion: .contentProcessed { _ in self.close() })
+        queue.asyncAfter(deadline: .now() + 0.5) { self.close() }        // a dead network never takes the message
+    }
+
+    private func stopTimers() {
+        timers.forEach { $0.cancel() }
+        timers = []
+    }
+
+    func close() {
+        guard !closed else { return }
+        closed = true
+        stopTimers()
+        screen.releaseAll()
+        screen.stop()
+        encoder = nil
+        connection.cancel()
+    }
+
+    private func every(_ seconds: Double, _ body: @escaping (FastSession) -> Void) {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + seconds, repeating: seconds)
+        timer.setEventHandler { [weak self] in if let self, !closed { body(self) } }
+        timer.resume()
+        timers.append(timer)
+    }
+
+    private func send(_ type: MessageType, _ payload: Data) { connection.send(content: frame(type, payload), completion: .idempotent) }
+
+    private func captured(_ frame: Captured) {
+        guard !closed else { return }
+        lastFrame = frame
+        if let now = pacer.offer(frame) { encode(now) }
+    }
+
+    private func encode(_ captured: Captured) {
+        let width = CVPixelBufferGetWidth(captured.image), height = CVPixelBufferGetHeight(captured.image)
+        if encoder?.width != width || encoder?.height != height {
+            do { encoder = try VideoEncoder(width: width, height: height, fps: 60, bitrate: bitrate.current) } catch {
+                onProblem?(error.localizedDescription)
+                close()
+                return
+            }
+        }
+        let began = DispatchTime.now()
+        // Frame times must rise, and the last frame is sent again when a keyframe is asked for on a still screen.
+        encoder?.encode(captured.image, at: CMClockGetTime(CMClockGetHostTimeClock())) { [weak self] encoded in
+            let took = Double(DispatchTime.now().uptimeNanoseconds - began.uptimeNanoseconds) / 1e6
+            guard let self else { return }
+            queue.async { self.encoded(encoded, captured, took) }
+        }
+    }
+
+    private func encoded(_ encoded: EncodedFrame?, _ captured: Captured, _ ms: Double) {
+        guard !closed else { return }
+        guard let encoded else {
+            encoder?.needsKeyframe = true
+            if let next = pacer.finished() { encode(next) }
+            return
+        }
+        encodes.add(ms)
+        sequence &+= 1
+        sentAt[sequence] = (.now(), captured.time)
+        var message = encoded.config.map { frame(.videoConfig, $0.encode()) } ?? Data()
+        var w = ByteWriter()
+        w.u32(sequence); w.u8(encoded.isKeyframe ? 1 : 0); w.bytes(encoded.data)
+        message.append(frame(.videoFrame, w.data))
+        bytesThisSecond += message.count
+        connection.send(content: message, completion: .idempotent)
+    }
+
+    private func confirmed(_ number: UInt32) {
+        guard let times = sentAt.removeValue(forKey: number) else { return }
+        roundTrips.add(Double(DispatchTime.now().uptimeNanoseconds - times.sent.uptimeNanoseconds) / 1e6)
+        ages.add((CMClockGetTime(CMClockGetHostTimeClock()) - times.captured).seconds * 1000)
+        if let next = pacer.finished() { encode(next) }
+    }
+
+    /// Skipped while the network is behind. The next one says where the pointer is now, which is all that matters.
+    private func sendPointer() {
+        let now = screen.pointer()
+        guard now != lastPointer, pointerSends < 4 else { return }
+        lastPointer = now
+        pointerSends += 1
+        connection.send(content: frame(.pointer, now.encode()), completion: .contentProcessed { [weak self] _ in self?.pointerSends -= 1 })
+    }
+
+    private func everySecond() {
+        send(.heartbeat, Data())
+        var status = FastServerStatus()
+        status.deviceName = name
+        status.framesPerSecond = roundTrips.count
+        status.megabitsPerSecond = Double(bytesThisSecond) * 8 / 1e6
+        status.encodeMs = encodes.average
+        status.ageMs = ages.average
+        onStatus?(status)
+        if let next = bitrate.update(averageMs: roundTrips.average, fastestMs: roundTrips.fastest, frames: roundTrips.count,
+                                     sentBitsPerSecond: Double(bytesThisSecond) * 8) { encoder?.setBitrate(next) }
+        roundTrips.reset(); ages.reset(); encodes.reset()
+        bytesThisSecond = 0
+    }
+}

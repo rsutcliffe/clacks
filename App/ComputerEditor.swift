@@ -1,0 +1,182 @@
+import FastLink
+import Observation
+import SwiftUI
+
+struct ComputerEditor: View {
+    let store: ComputerStore
+    @State var computer: Computer
+    @State private var password = ""
+    @State private var pairing = Pairing()
+    @State private var asksToRemove = false
+    @State private var toast: Toast?
+    @Environment(\.dismiss) private var dismiss
+
+    private let savedPassword: String
+
+    init(store: ComputerStore, computer: Computer) {
+        self.store = store
+        _computer = State(initialValue: computer)
+        let saved = (try? Secrets.password(computer.id)) ?? ""
+        savedPassword = saved
+        _password = State(initialValue: saved)
+    }
+
+    private var isNew: Bool { !store.computers.contains { $0.id == computer.id } }
+    private var host: String { computer.host.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Mac") {
+                    LabeledContent("Name") { TextField("Studio", text: $computer.name).multilineTextAlignment(.trailing) }
+                    LabeledContent("Address") {
+                        TextField("studio.local", text: $computer.host).multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    }
+                }
+                Section {
+                    LabeledContent("User name") {
+                        TextField("The short name on the Mac", text: $computer.username).multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username)
+                    }
+                    LabeledContent("Password") { SecureField("Required", text: $password).multilineTextAlignment(.trailing).textContentType(.password) }
+                } header: { Text("Sign in to the Mac") } footer: { Text("Kept in the Keychain on this device only.") }
+                Section {
+                    Toggle("Secure tunnel", isOn: $computer.usesTunnel)
+                    if computer.usesTunnel {
+                        Picker("Open the tunnel with", selection: $computer.sshSignIn) {
+                            Text("The same password").tag(Computer.SSHSignIn.password)
+                            Text("This device's key").tag(Computer.SSHSignIn.key)
+                        }
+                        port("SSH port", $computer.sshPort)
+                    }
+                    port("Screen Sharing port", $computer.screenSharingPort)
+                } header: { Text("Screen Sharing") } footer: {
+                    if computer.usesTunnel { Text("Encrypts everything with SSH. The Mac needs Remote Login turned on. This device's key is in Settings.") } else {
+                        Label { Text("Anyone on the same network could watch the screen and read what you type. Use this only on a network you trust.").foregroundStyle(Color.primary) } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    }
+                }
+                Section { helper } header: { Text("Farside Helper") } footer: {
+                    Text("The helper on the Mac sends smoother video, always encrypted. Farside uses it when it can, and Screen Sharing otherwise.")
+                }
+                if !isNew { Section { Button("Remove This Mac", role: .destructive) { asksToRemove = true } } }
+            }
+            .navigationTitle(isNew ? "Add a Mac" : computer.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(host.isEmpty) }
+            }
+            .confirmationDialog("Remove \(computer.name)?", isPresented: $asksToRemove, titleVisibility: .visible) {
+                Button("Remove", role: .destructive) { remove() }
+            } message: { Text("Its password and pairing are deleted from this device. Nothing changes on the Mac.") }
+        }
+        .interactiveDismissDisabled()
+        .onDisappear { pairing.cancel() }
+        .toast($toast)
+    }
+
+    private func port(_ title: String, _ value: Binding<Int>) -> some View {
+        LabeledContent(title) {
+            TextField(title, value: value, format: .number.grouping(.never)).multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(maxWidth: 100)
+        }
+    }
+
+    @ViewBuilder private var helper: some View {
+        switch pairing.state {
+        case .idle where computer.isPaired:
+            LabeledContent("Paired") { Button("Remove Pairing", role: .destructive) { unpair() } }
+        case .idle: Button("Pair with Helper") { pair() }.disabled(host.isEmpty)
+        case .connecting: HStack { ProgressView(); Text("Asking the Mac"); Spacer(); Button("Cancel") { pairing.cancel() } }
+        case .compare(let code):
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Does the Mac show this code?")
+                Text(code.prefix(3) + " " + code.suffix(3)).font(.system(size: 44, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                HStack(spacing: 12) {
+                    Button("Yes, They Match") { pairing.confirm(true) }.prominent()
+                    Button("No") { pairing.confirm(false) }.buttonStyle(.bordered)
+                }
+            }.padding(.vertical, 6)
+        case .waitingForMac: HStack { ProgressView(); Text("Now confirm on the Mac"); Spacer(); Button("Cancel") { pairing.cancel() } }
+        case .message(let text):
+            Text(text)
+            Button("Try Again") { pair() }
+        }
+    }
+
+    private func pair() {
+        pairing.start(host: host) { key in
+            do {
+                try Secrets.setPairedKey(key, computer.id)
+                computer.isPaired = true
+                if !isNew { try store.save(computer) }
+                toast = .success("Paired with the Mac")
+            } catch { toast = .failure(error.localizedDescription) }
+        }
+    }
+
+    private func unpair() {
+        do {
+            try Secrets.setPairedKey(nil, computer.id)
+            computer.isPaired = false
+            if !isNew { try store.save(computer) }
+        } catch { toast = .failure(error.localizedDescription) }
+    }
+
+    private func cancel() {
+        if isNew { try? Secrets.setPairedKey(nil, computer.id) }
+        dismiss()
+    }
+
+    private func save() {
+        computer.host = host
+        computer.username = computer.username.trimmingCharacters(in: .whitespaces)
+        if computer.name.trimmingCharacters(in: .whitespaces).isEmpty { computer.name = host }
+        guard (1...65535).contains(computer.sshPort), (1...65535).contains(computer.screenSharingPort) else {
+            toast = .failure("Ports are numbers from 1 to 65535.")
+            return
+        }
+        if let saved = store.computers.first(where: { $0.id == computer.id }), saved.host != computer.host || saved.sshPort != computer.sshPort { computer.identity = nil }
+        do {
+            if password != savedPassword { try Secrets.setPassword(password.isEmpty ? nil : password, computer.id) }
+            try store.save(computer)
+            dismiss()
+        } catch { toast = .failure("This Mac could not be saved: \(error.localizedDescription)") }
+    }
+
+    private func remove() {
+        do { try store.remove(computer); dismiss() } catch { toast = .failure(error.localizedDescription) }
+    }
+}
+
+@MainActor @Observable private final class Pairing {
+    enum State: Equatable { case idle, connecting, compare(String), waitingForMac, message(String) }
+    private(set) var state = State.idle
+    @ObservationIgnored private var guest: PairingGuest?
+
+    func start(host: String, onPaired: @escaping @MainActor (PairedKey) -> Void) {
+        let guest = PairingGuest(host: host, deviceName: UIDevice.current.name)
+        self.guest = guest
+        state = .connecting
+        guest.onCode = { [weak self] in self?.state = .compare($0) }
+        guest.onFinished = { [weak self, weak guest] outcome in
+            guard let self, self.guest === guest else { return }
+            self.guest = nil
+            switch outcome {
+            case .paired(let key): state = .idle; onPaired(key)
+            case .cancelled: state = .idle
+            case .rejected: state = .message("Nothing was paired, because the codes were not confirmed.")
+            case .expired: state = .message("Pairing took too long. Start again on both screens.")
+            case .tooManyFailures: state = .message("The Mac stopped pairing after three failed attempts.")
+            case .failed(let why): state = .message(why)
+            }
+        }
+        guest.start()
+    }
+
+    func confirm(_ yes: Bool) { if yes { state = .waitingForMac }; guest?.confirm(yes) }
+    func cancel() { guest?.cancel() }
+}

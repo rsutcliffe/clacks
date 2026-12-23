@@ -1,0 +1,124 @@
+import FastLink
+import Foundation
+import RFB
+import Testing
+@testable import Farside
+
+private func near(_ a: CGPoint, _ b: CGPoint, _ d: CGFloat = 0.001) -> Bool { abs(a.x - b.x) < d && abs(a.y - b.y) < d }
+
+struct ViewportTests {
+    private func make() -> Viewport { var v = Viewport(); v.content = CGSize(width: 3000, height: 2000); v.bounds = CGSize(width: 1200, height: 900); return v }
+
+    @Test func fitsAndMapsPointsBothWays() {
+        let v = make()
+        #expect(v.rect == CGRect(x: 0, y: 50, width: 1200, height: 800))
+        #expect(near(v.unit(at: CGPoint(x: 600, y: 450)), CGPoint(x: 0.5, y: 0.5)))
+        #expect(v.unit(at: CGPoint(x: -50, y: 0)) == .zero)             // outside counts as the edge
+        #expect(near(v.point(for: CGPoint(x: 1, y: 1)), CGPoint(x: 1200, y: 850)))
+    }
+
+    @Test func zoomKeepsThePointUnderTheFingers() {
+        var v = make()
+        let finger = CGPoint(x: 700, y: 500), before = v.unit(at: finger)
+        v.zoom(by: 3, around: finger)
+        #expect(near(v.unit(at: finger), before))
+        v.pan(by: CGPoint(x: 10_000, y: 10_000))                        // cannot be pushed off the edge
+        #expect(near(v.rect.origin, .zero))
+        v.zoom(by: 0.01, around: finger)
+        #expect(v.rect == make().rect)
+    }
+
+    @Test func thePointerStaysVisibleAboveTheKeyboard() {
+        var v = make()
+        v.bottomInset = 400
+        let target = CGPoint(x: 0.5, y: 0.95)
+        #expect(v.point(for: target).y > 500)
+        v.reveal(target)
+        #expect(v.point(for: target).y <= 500)
+        v.bottomInset = 0
+        #expect(v.rect == make().rect)                                  // and everything goes back afterwards
+    }
+}
+
+@MainActor struct ScreenSharingInputTests {
+    private final class Log { var keys: [String] = [], pointer: [String] = [] }
+    private func make() -> (ScreenSharingRemote, Log) {
+        let log = Log()
+        return (ScreenSharingRemote(size: { CGSize(width: 1000, height: 500) }, pointer: { log.pointer.append("\($0),\($1),\($2.rawValue)") },
+                                    key: { log.keys.append(String($0, radix: 16) + ($1 ? "+" : "-")) }), log)
+    }
+
+    @Test func shortcutsSendThePlainKeyWithModifiersAroundIt() {
+        let (r, log) = make()
+        r.key(KeyPress(hid: 0x06, characters: "ç", plain: "c", modifiers: .command), down: true, isRepeat: false)
+        r.key(KeyPress(hid: 0x06), down: false, isRepeat: false)
+        #expect(log.keys == ["ffe9+", "63+", "63-", "ffe9-"])
+    }
+
+    @Test func aHeldModifierIsNotSentTwice() {
+        let (r, log) = make()
+        r.key(KeyPress(hid: 0xE3, modifiers: .command), down: true, isRepeat: false)
+        r.key(KeyPress(hid: 0x06, characters: "c", plain: "c", modifiers: .command), down: true, isRepeat: false)
+        r.key(KeyPress(hid: 0x06, characters: "C"), down: false, isRepeat: false)
+        r.key(KeyPress(hid: 0xE3), down: false, isRepeat: false)
+        #expect(log.keys == ["ffe9+", "63+", "63-", "ffe9-"])
+    }
+
+    @Test func typingClicksScrollingAndRelease() {
+        let (r, log) = make()
+        r.type("Aé\n", modifiers: [])
+        #expect(log.keys == ["ffe1+", "41+", "41-", "ffe1-", "e9+", "e9-", "ff0d+", "ff0d-"])
+        r.button(.right, down: true, clicks: 1, at: CGPoint(x: 1, y: 1))
+        #expect(log.pointer == ["999,499,0", "999,499,4"])
+        r.releaseAll()
+        #expect(log.pointer.last == "999,499,0")
+        log.pointer = []
+        r.scroll(dx: 0, dy: -40, at: .zero)
+        #expect(log.pointer == ["0,0,16", "0,0,0", "0,0,16", "0,0,0"])
+    }
+}
+
+@MainActor struct FastInputTests {
+    @Test func smallScrollsAddUpAndNothingStaysHeld() {
+        var sent: [InputEvent] = []
+        let r = FastRemote { sent.append($0) }
+        for _ in 0..<4 { r.scroll(dx: 0, dy: 0.5, at: .zero) }
+        #expect(sent == Array(repeating: .scroll(dx: 0, dy: 1, at: ScreenPoint(x: 0, y: 0)), count: 2))
+        sent = []
+        r.key(KeyPress(hid: 0x04), down: true, isRepeat: false)
+        r.releaseAll()
+        #expect(sent.last == .key(code: 0, down: false, modifiers: [], isRepeat: false))
+    }
+
+    @Test func longTextIsSplitBetweenCharacters() {
+        let text = String(repeating: "👩‍👩‍👧é", count: 500)
+        let pieces = text.pieces(ofUTF8: 2000)
+        #expect(pieces.joined() == text && pieces.allSatisfy { $0.utf8.count <= 2000 })
+    }
+}
+
+@MainActor struct StoreTests {
+    @Test func computersAreKeptAndAnUnreadableListIsNotOverwritten() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ComputerStore(folder: folder)
+        var mac = Computer(name: "Studio", host: "studio.local")
+        try store.save(mac)
+        mac.name = "Desk"
+        try store.save(mac)
+        #expect(ComputerStore(folder: folder).computers == [mac])
+
+        try Data("nonsense".utf8).write(to: folder.appending(path: "computers.json"))
+        #expect(ComputerStore(folder: folder).computers.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix("computers-unreadable") })
+    }
+
+    @Test func secretsComeBackAndGo() throws {
+        let id = UUID()
+        try Secrets.setPassword("test-pä55", id)
+        #expect(try Secrets.password(id) == "test-pä55")
+        try Secrets.setPassword(nil, id)
+        #expect(try Secrets.password(id) == nil)
+        #expect(try Secrets.sshKey().publicLine == Secrets.sshKey().publicLine)
+    }
+}

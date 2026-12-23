@@ -1,0 +1,132 @@
+import Combine
+import FastLink
+import SwiftUI
+
+@main struct HelperApp: App {
+    @State private var model = HelperModel()
+
+    var body: some Scene {
+        MenuBarExtra {
+            Panel(model: model)
+        } label: {
+            Image(systemName: model.isConnected ? "ipad.landscape.and.arrow.down" : model.isReady ? "ipad.landscape" : "exclamationmark.triangle")
+                .accessibilityLabel(model.isConnected ? "Farside Helper, connected" : "Farside Helper")
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+private struct Panel: View {
+    @Bindable var model: HelperModel
+    private let refresh = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            if !model.isReady { permissions; Divider() }
+            if let problem = model.problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            pairing
+            if !model.devices.isEmpty { devices }
+            Divider()
+            if model.displays.count > 1 {
+                Picker("Share", selection: $model.display) { ForEach(model.displays, id: \.id) { Text($0.name).tag($0.id) } }
+            }
+            HStack {
+                Toggle("Open at login", isOn: $model.opensAtLogin)
+                Spacer()
+                Button("Quit") { NSApp.terminate(nil) }
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+        .onAppear { model.refresh() }
+        .onReceive(refresh) { _ in model.refresh() }
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(detail).font(.callout).foregroundStyle(.secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if model.isConnected { Button("Disconnect") { model.disconnect() } }
+        }
+    }
+
+    private var title: String {
+        if let name = model.status.deviceName { return "\(name) is viewing this Mac" }
+        if !model.isReady { return "Farside needs your permission" }
+        return model.devices.isEmpty ? "Pair your iPad to begin" : "Ready for your iPad"
+    }
+
+    private var detail: String {
+        guard model.isConnected else { return model.isReady ? "Open Farside on your iPad to connect." : "Both are needed before your iPad can use this Mac." }
+        guard model.status.framesPerSecond > 0 else { return "The screen is still." }
+        return String(format: "%d frames a second, %.0f Mbps, %.0f ms behind", model.status.framesPerSecond, model.status.megabitsPerSecond, model.status.ageMs)
+    }
+
+    private var permissions: some View {
+        VStack(spacing: 8) {
+            permission("Show this screen", "Screen Recording", model.canSee, model.askToSee)
+            permission("Use the pointer and keyboard", "Accessibility", model.canControl, model.askToControl)
+        }
+    }
+
+    private func permission(_ what: String, _ setting: String, _ granted: Bool, _ ask: @escaping () -> Void) -> some View {
+        HStack {
+            Image(systemName: granted ? "checkmark.circle.fill" : "circle").foregroundStyle(granted ? .green : .secondary)
+            VStack(alignment: .leading) { Text(what); Text(setting).font(.caption).foregroundStyle(.secondary) }
+            Spacer()
+            if !granted { Button("Allow", action: ask) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var pairing: some View {
+        switch model.pairing {
+        case .closed:
+            Button("Pair a Device") { model.startPairing() }.disabled(!model.canSee)
+        case .waiting:
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("On your iPad, open this Mac's details and tap Pair with Helper.").fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Cancel") { model.stopPairing() }
+            }
+        case .compare(let code, let device):
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Does \(device) show this code?")
+                Text(code.prefix(3) + " " + code.suffix(3)).font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                HStack {
+                    Button("Yes, They Match") { model.confirm(true, code: code) }.buttonStyle(.borderedProminent)
+                    Button("No") { model.confirm(false, code: code) }
+                }
+            }
+        case .message(let text):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(text).fixedSize(horizontal: false, vertical: true)
+                Button("Pair a Device") { model.startPairing() }
+            }
+        }
+    }
+
+    private var devices: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Paired devices").font(.subheadline.weight(.semibold))
+            ForEach(model.devices) { device in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(device.name)
+                        Text("Paired \(device.added.formatted(date: .abbreviated, time: .omitted))").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Remove") { model.remove(device) }.accessibilityLabel("Remove \(device.name)")
+                }
+            }
+        }
+    }
+}

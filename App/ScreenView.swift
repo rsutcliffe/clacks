@@ -1,0 +1,457 @@
+import AVFoundation
+import FastLink
+import RFB
+import UIKit
+
+/// The Mac's screen under the person's fingers: picture, pointer, touch, mouse and keyboard.
+final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPointerInteractionDelegate {
+    var remote: (any Remote)?
+    var usesTrackpad = false { didSet { resetGestures() } }
+    var isViewOnly = false { didSet { if isViewOnly { releaseEverything() } } }
+    var stickyModifiers: () -> KeyModifiers = { [] }
+    var usedStickyModifiers: () -> Void = {}
+    /// Return true to take over a key, such as Command-V, which has to bring the clipboard along first.
+    var intercept: (KeyPress) -> Bool = { _ in false }
+    var onViewport: (Viewport) -> Void = { _ in }
+    var onActivity: () -> Void = {}
+
+    private(set) var viewport = Viewport() { didSet { if viewport != oldValue { place(); onViewport(viewport) } } }
+    let picture = PictureView.make()
+    let video = AVSampleBufferDisplayLayer()
+    private let pointerLayer = CALayer()
+    private var pointer = CGPoint(x: 0.5, y: 0.5), pointerSize = CGSize.zero, pointerTip = CGPoint.zero
+    private var pointerVisible = true, hasMacPointer = false
+    private var lastLocalMove = Date.distantPast
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor(red: 0.055, green: 0.06, blue: 0.075, alpha: 1)
+        clipsToBounds = true
+        isMultipleTouchEnabled = true
+        if let picture { addSubview(picture) }
+        video.videoGravity = .resize
+        video.isHidden = true
+        layer.addSublayer(video)
+        layer.addSublayer(pointerLayer)
+        setPointer(image: Self.arrow, size: CGSize(width: 34, height: 50), tip: CGPoint(x: 3, y: 3))
+        hasMacPointer = false
+        addGestures()
+        addInteraction(UIPointerInteraction(delegate: self))
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        isAccessibilityElement = true
+        accessibilityLabel = "Mac screen"
+        accessibilityTraits = .allowsDirectInteraction
+    }
+    required init?(coder: NSCoder) { nil }
+
+    // MARK: Picture and pointer
+
+    func showContent(_ size: CGSize, isVideo: Bool) {
+        picture?.isHidden = isVideo
+        video.isHidden = !isVideo
+        viewport.content = size
+        place()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        picture?.frame = bounds
+        viewport.bounds = bounds.size
+        place()
+    }
+
+    private func place() {
+        picture?.viewport = viewport
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        video.frame = viewport.rect
+        placePointer()
+        CATransaction.commit()
+    }
+
+    private func placePointer() {
+        pointerLayer.isHidden = !pointerVisible || !viewport.isUsable || isViewOnly && !hasMacPointer
+        // Never smaller than a pointer that can be found on a small screen.
+        let scale = max(viewport.scale, 15 / max(pointerSize.height, 1)), p = viewport.point(for: pointer)
+        pointerLayer.frame = CGRect(x: p.x - pointerTip.x * scale, y: p.y - pointerTip.y * scale, width: pointerSize.width * scale, height: pointerSize.height * scale)
+    }
+
+    private func setPointer(image: CGImage?, size: CGSize, tip: CGPoint) {
+        pointerSize = size; pointerTip = tip
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pointerLayer.contents = image
+        placePointer()
+        CATransaction.commit()
+    }
+
+    /// The Mac's pointer shape. `nil` means the Mac hides it.
+    func macPointer(_ image: CGImage?, size: CGSize, tip: CGPoint) {
+        hasMacPointer = true
+        setPointer(image: image, size: size, tip: tip)
+    }
+
+    /// The Mac's own idea of where the pointer is. While the person is moving it here, here is right.
+    func macMovedPointer(to p: CGPoint, visible: Bool) {
+        guard Date.now.timeIntervalSince(lastLocalMove) > 0.25 else { return }
+        pointerVisible = visible
+        if visible { pointer = p }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        placePointer()
+        CATransaction.commit()
+    }
+
+    private func movePointer(to p: CGPoint, follow: Bool = false) {
+        lastLocalMove = .now
+        pointer = p
+        pointerVisible = true
+        if follow { viewport.reveal(p) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        placePointer()
+        CATransaction.commit()
+        if !isViewOnly { remote?.move(to: p) }
+        onActivity()
+    }
+
+    private func press(_ button: PointerButton, _ down: Bool, clicks: Int = 1) {
+        guard !isViewOnly else { return }
+        lastLocalMove = .now
+        remote?.button(button, down: down, clicks: clicks, at: pointer)
+        if !down { usedStickyModifiers() }
+    }
+
+    func showAll() { viewport.showAll() }
+    func zoom(by factor: CGFloat) { viewport.zoom(by: factor, around: viewport.isZoomed ? CGPoint(x: bounds.midX, y: bounds.midY) : viewport.point(for: pointer)) }
+
+    func releaseEverything() {
+        stopRepeating()
+        pressed = []
+        mouseButtons = []
+        dragging = false
+        remote?.releaseAll()
+    }
+
+    // MARK: Touch
+
+    private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+    private lazy var twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(twoFingerTapped))
+    private lazy var hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
+    private lazy var slide = UIPanGestureRecognizer(target: self, action: #selector(slid))
+    private lazy var twoFingerSlide = UIPanGestureRecognizer(target: self, action: #selector(twoFingerSlid))
+    private lazy var pencil = UIPanGestureRecognizer(target: self, action: #selector(pencilDragged))
+    private lazy var pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched))
+    private lazy var wheel = UIPanGestureRecognizer(target: self, action: #selector(wheelTurned))
+    private lazy var hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered))
+    private var dragging = false
+    private var holdFrom = CGPoint.zero
+    private var pinchCentre = CGPoint.zero
+    private var lastTap = (time: Date.distantPast, place: CGPoint.zero, count: 0)
+
+    private func addGestures() {
+        let finger = [NSNumber(value: UITouch.TouchType.direct.rawValue)], pen = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        twoFingerTap.numberOfTouchesRequired = 2
+        hold.minimumPressDuration = 0.35
+        slide.maximumNumberOfTouches = 1
+        twoFingerSlide.minimumNumberOfTouches = 2
+        twoFingerSlide.maximumNumberOfTouches = 2
+        wheel.allowedScrollTypesMask = .all
+        for g in [twoFingerTap, hold, slide, twoFingerSlide] { g.allowedTouchTypes = finger }
+        tap.allowedTouchTypes = finger + pen
+        pencil.allowedTouchTypes = pen
+        wheel.allowedTouchTypes = []                       // scrolling devices only
+        for g in [tap, twoFingerTap, hold, slide, twoFingerSlide, pencil, pinch, wheel, hover] as [UIGestureRecognizer] {
+            g.delegate = self
+            g.cancelsTouchesInView = false
+            addGestureRecognizer(g)
+        }
+    }
+
+    private func resetGestures() {
+        if dragging { dragging = false; press(.left, false) }
+        for g in gestureRecognizers ?? [] { g.isEnabled = false; g.isEnabled = true }
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        Set([g, other]) == Set([pinch, twoFingerSlide]) || g === hover || other === hover
+    }
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        becomeFirstResponder()
+        let place = g.location(in: self)
+        // Counting taps here, not waiting for a double tap, lets a single click go out at once.
+        let again = Date.now.timeIntervalSince(lastTap.time) < 0.4 && hypot(place.x - lastTap.place.x, place.y - lastTap.place.y) < 30
+        let count = again ? lastTap.count + 1 : 1
+        if !usesTrackpad { movePointer(to: again ? pointer : viewport.unit(at: place)) }      // a double click must land on one spot
+        lastTap = (.now, place, count)
+        press(.left, true, clicks: count)
+        press(.left, false, clicks: count)
+    }
+
+    @objc private func twoFingerTapped(_ g: UITapGestureRecognizer) {
+        becomeFirstResponder()
+        if !usesTrackpad { movePointer(to: viewport.unit(at: g.location(in: self))) }
+        press(.right, true)
+        press(.right, false)
+    }
+
+    @objc private func held(_ g: UILongPressGestureRecognizer) {
+        let place = g.location(in: self)
+        switch g.state {
+        case .began:
+            becomeFirstResponder()
+            if !usesTrackpad { movePointer(to: viewport.unit(at: place)) }
+            holdFrom = place
+            dragging = true
+            press(.left, true)
+            UIImpactFeedbackGenerator(style: .medium, view: self).impactOccurred(at: place)
+        case .changed:
+            guard dragging else { return }
+            if usesTrackpad { nudge(by: CGPoint(x: place.x - holdFrom.x, y: place.y - holdFrom.y), speed: 0); holdFrom = place } else { movePointer(to: viewport.unit(at: place), follow: true) }
+        case .ended, .cancelled, .failed:
+            guard dragging else { return }
+            dragging = false
+            press(.left, false)
+        default: break
+        }
+    }
+
+    @objc private func slid(_ g: UIPanGestureRecognizer) {
+        let d = g.translation(in: self), v = g.velocity(in: self)
+        g.setTranslation(.zero, in: self)
+        guard g.state == .changed || g.state == .ended else { return }
+        if usesTrackpad { nudge(by: d, speed: hypot(v.x, v.y)) } else if viewport.isZoomed { viewport.pan(by: d) } else { scroll(d, at: g.location(in: self)) }
+    }
+
+    /// Moves the pointer like a trackpad does: slow for precision, faster the quicker the finger goes.
+    private func nudge(by d: CGPoint, speed: CGFloat) {
+        let gain = (1 + min(speed / 700, 2.5)) / max(viewport.scale, 0.01) * (viewport.isZoomed ? viewport.zoom.squareRoot() : 1)
+        guard viewport.isUsable else { return }
+        movePointer(to: CGPoint(x: min(max(pointer.x + d.x * gain / viewport.content.width, 0), 1),
+                                y: min(max(pointer.y + d.y * gain / viewport.content.height, 0), 1)), follow: true)
+    }
+
+    @objc private func twoFingerSlid(_ g: UIPanGestureRecognizer) {
+        let d = g.translation(in: self)
+        g.setTranslation(.zero, in: self)
+        guard g.state == .changed, !isPinching else { return }
+        scroll(d, at: g.location(in: self))
+    }
+
+    private var isPinching = false
+    @objc private func pinched(_ g: UIPinchGestureRecognizer) {
+        let centre = g.location(in: self)
+        switch g.state {
+        case .began: isPinching = true; pinchCentre = centre
+        case .changed:
+            viewport.zoom(by: g.scale, around: centre)
+            if g.numberOfTouches != 1 { viewport.pan(by: CGPoint(x: centre.x - pinchCentre.x, y: centre.y - pinchCentre.y)); pinchCentre = centre }
+            g.scale = 1
+        default: isPinching = false
+        }
+    }
+
+    private func scroll(_ d: CGPoint, at place: CGPoint) {
+        guard !isViewOnly, d != .zero else { return }
+        if !usesTrackpad, pointerTouches == 0 { pointer = viewport.unit(at: place); lastLocalMove = .now; placePointer() }
+        remote?.scroll(dx: d.x, dy: d.y, at: pointer)
+        onActivity()
+    }
+
+    @objc private func pencilDragged(_ g: UIPanGestureRecognizer) {
+        let place = g.location(in: self)
+        switch g.state {
+        case .began:
+            let moved = g.translation(in: self)            // start where the tip first landed, not where it was noticed
+            movePointer(to: viewport.unit(at: CGPoint(x: place.x - moved.x, y: place.y - moved.y)))
+            dragging = true
+            press(.left, true)
+            movePointer(to: viewport.unit(at: place))
+        case .changed: movePointer(to: viewport.unit(at: place))
+        default: if dragging { dragging = false; press(.left, false) }
+        }
+    }
+
+    // MARK: Mouse and trackpad
+
+    private var mouseButtons = Set<PointerButton>()
+    private var pointerTouches: Int { mouseButtons.count }
+
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? { .hidden() }
+
+    @objc private func hovered(_ g: UIHoverGestureRecognizer) {
+        if g.state == .began || g.state == .changed, mouseButtons.isEmpty, !dragging { movePointer(to: viewport.unit(at: g.location(in: self))) }
+    }
+
+    @objc private func wheelTurned(_ g: UIPanGestureRecognizer) {
+        let d = g.translation(in: self)
+        g.setTranslation(.zero, in: self)
+        guard g.state == .changed || g.state == .ended, !isViewOnly, d != .zero else { return }
+        remote?.scroll(dx: d.x, dy: d.y, at: pointer)
+        onActivity()
+    }
+
+    private func mouse(_ touches: Set<UITouch>, _ event: UIEvent?, ended: Bool) {
+        guard let touch = touches.first(where: { $0.type == .indirectPointer }) else { return }
+        movePointer(to: viewport.unit(at: touch.location(in: self)))
+        var now = Set<PointerButton>()
+        if !ended, let mask = event?.buttonMask {
+            if mask.contains(.secondary) { now.insert(.right) }
+            if mask.contains(.button(3)) { now.insert(.middle) }
+            if mask.contains(.primary) || now.isEmpty { now.insert(.left) }
+        }
+        for button in now.subtracting(mouseButtons) { press(button, true, clicks: max(touch.tapCount, 1)) }
+        for button in mouseButtons.subtracting(now) { press(button, false, clicks: max(touch.tapCount, 1)) }
+        mouseButtons = now
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { becomeFirstResponder(); mouse(touches, event, ended: false) }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: false) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: true) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { mouse(touches, event, ended: true) }
+
+    // MARK: Keyboard
+
+    /// Shows or hides the on-screen keyboard. A hardware keyboard works either way.
+    var showsKeyboard = false { didSet { guard showsKeyboard != oldValue else { return }; becomeFirstResponder(); reloadInputViews() } }
+    /// Height of the key row, which sits on top of the keyboard.
+    var keyRowHeight: CGFloat = 0 { didSet { if keyRowHeight != oldValue { updateInset() } } }
+    private var keyboardHeight: CGFloat = 0
+    private let nothing = UIView(frame: .zero)
+
+    override var canBecomeFirstResponder: Bool { true }
+    override var inputView: UIView? { showsKeyboard ? nil : nothing }
+    override var inputAssistantItem: UITextInputAssistantItem {
+        let item = super.inputAssistantItem
+        item.leadingBarButtonGroups = []
+        item.trailingBarButtonGroups = []
+        return item
+    }
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }      // no three-finger undo
+
+    var hasText: Bool { true }
+    var autocorrectionType: UITextAutocorrectionType { get { .no } set {} }
+    var autocapitalizationType: UITextAutocapitalizationType { get { .none } set {} }
+    var spellCheckingType: UITextSpellCheckingType { get { .no } set {} }
+    var smartQuotesType: UITextSmartQuotesType { get { .no } set {} }
+    var smartDashesType: UITextSmartDashesType { get { .no } set {} }
+    var smartInsertDeleteType: UITextSmartInsertDeleteType { get { .no } set {} }
+
+    func insertText(_ text: String) {
+        guard !isViewOnly else { return }
+        let modifiers = stickyModifiers()
+        if modifiers.isEmpty || text == "\n" {
+            if text == "\n" { tapKey(0x28) } else { remote?.type(text, modifiers: []) }
+        } else if text.lowercased() == "v", modifiers == .command, intercept(KeyPress(hid: KeyPress.v, characters: "v", plain: "v", modifiers: .command)) {
+        } else {
+            remote?.type(text, modifiers: modifiers)
+            if modifiers == .command, let hid = ["c": KeyPress.c, "x": KeyPress.x][text.lowercased()] { _ = intercept(KeyPress(hid: hid, characters: text, plain: text, modifiers: .command)) }
+        }
+        revealPointer()
+        usedStickyModifiers()
+    }
+
+    func deleteBackward() { tapKey(0x2A) }
+
+    /// Presses and lets go of one key, with whatever modifiers are switched on in the key row.
+    func tapKey(_ hid: Int, _ extra: KeyModifiers = []) {
+        guard !isViewOnly else { return }
+        let characters = hid == 0x2C ? " " : ""
+        let press = KeyPress(hid: hid, characters: characters, plain: characters, modifiers: stickyModifiers().union(extra))
+        remote?.key(press, down: true, isRepeat: false)
+        remote?.key(press, down: false, isRepeat: false)
+        usedStickyModifiers()
+    }
+
+    private var pressed = Set<Int>()
+    private var repeating: (key: KeyPress, timer: Timer)?
+
+    private func press(from key: UIKey) -> KeyPress {
+        var m = stickyModifiers()
+        if key.modifierFlags.contains(.shift) { m.insert(.shift) }
+        if key.modifierFlags.contains(.control) { m.insert(.control) }
+        if key.modifierFlags.contains(.alternate) { m.insert(.option) }
+        if key.modifierFlags.contains(.command) { m.insert(.command) }
+        if key.modifierFlags.contains(.alphaShift) { m.insert(.capsLock) }
+        return KeyPress(hid: key.keyCode.rawValue, characters: key.characters, plain: key.charactersIgnoringModifiers, modifiers: m)
+    }
+
+    // The system would also type the character if these reached super, so every key would arrive twice.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var others = presses
+        for p in presses {
+            guard let key = p.key else { continue }
+            others.remove(p)
+            guard !isViewOnly else { continue }
+            let press = press(from: key), isModifier = KeyPress.modifierKeys[press.hid] != nil
+            stopRepeating()
+            if !isModifier, intercept(press), press.hid == KeyPress.v { usedStickyModifiers(); continue }
+            pressed.insert(press.hid)
+            remote?.key(press, down: true, isRepeat: false)
+            if !isModifier, press.hid != 0x39 { startRepeating(press); usedStickyModifiers() }
+        }
+        onActivity()
+        if !others.isEmpty { super.pressesBegan(others, with: event) }
+    }
+
+    private func release(_ presses: Set<UIPress>) -> Set<UIPress> {
+        var others = presses
+        for p in presses {
+            guard let key = p.key else { continue }
+            others.remove(p)
+            let press = press(from: key)
+            if repeating?.key.hid == press.hid { stopRepeating() }
+            if pressed.remove(press.hid) != nil { remote?.key(press, down: false, isRepeat: false) }
+        }
+        return others
+    }
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let others = release(presses)
+        if !others.isEmpty { super.pressesEnded(others, with: event) }
+    }
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let others = release(presses)
+        if !others.isEmpty { super.pressesCancelled(others, with: event) }
+    }
+
+    private func startRepeating(_ key: KeyPress) {
+        let timer = Timer(fire: .now + 0.4, interval: 0.04, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.remote?.key(key, down: true, isRepeat: true) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        repeating = (key, timer)
+    }
+    private func stopRepeating() { repeating?.timer.invalidate(); repeating = nil }
+
+    override func resignFirstResponder() -> Bool { releaseEverything(); return super.resignFirstResponder() }
+
+    @objc private func keyboardMoved(_ note: Notification) {
+        guard let window, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let here = convert(window.convert(end, from: window.screen.coordinateSpace), from: window)
+        keyboardHeight = max(0, bounds.maxY - here.minY)
+        updateInset()
+    }
+
+    private func updateInset() {
+        let covered = keyRowHeight > 0 || showsKeyboard ? min(keyboardHeight + keyRowHeight, bounds.height * 0.75) : 0
+        guard covered != viewport.bottomInset else { return }
+        var next = viewport
+        next.bottomInset = covered
+        if covered > 0 { next.reveal(pointer) }
+        viewport = next
+    }
+
+    private func revealPointer() { if viewport.bottomInset > 0 { viewport.reveal(pointer) } }
+
+    /// Used until the Mac says what its pointer looks like.
+    private static let arrow: CGImage? = UIGraphicsImageRenderer(size: CGSize(width: 34, height: 50)).image { c in
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 3, y: 3))
+        for p in [(3, 40), (12, 32), (18, 46), (24, 43), (18, 30), (30, 30)] { path.addLine(to: CGPoint(x: p.0, y: p.1)) }
+        path.close()
+        path.lineWidth = 3
+        UIColor.white.setStroke(); UIColor.black.setFill()
+        path.stroke(); path.fill()
+    }.cgImage
+}

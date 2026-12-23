@@ -1,0 +1,334 @@
+import FastLink
+import SwiftUI
+import Tunnel
+
+extension Session: Identifiable {}
+
+private extension Color { static let card = Color(red: 0.13, green: 0.14, blue: 0.16) }
+
+struct ViewerView: View {
+    @Bindable var session: Session
+    let close: () -> Void
+    @State private var keyRowHeight: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.055, green: 0.06, blue: 0.075).ignoresSafeArea()
+            ScreenHost(view: session.screen).ignoresSafeArea()
+                .opacity(session.phase == .live ? 1 : 0.35)
+                .allowsHitTesting(session.phase == .live)
+                .accessibilityHidden(session.phase != .live)
+                .accessibilitySortPriority(-1)
+            if session.phase == .live {
+                if !session.hasPicture {
+                    HStack(spacing: 14) { ProgressView(); Text("Waiting for the first picture").font(.headline) }
+                        .padding(22).background(Color.card, in: .rect(cornerRadius: 20))
+                }
+                ControlBar(session: session, close: close).padding(.bottom, keyRowHeight)
+                if session.showsKeyboard {
+                    KeyRow(session: session)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { keyRowHeight = $0; session.screen.keyRowHeight = $0 }
+                        .onDisappear { keyRowHeight = 0; session.screen.keyRowHeight = 0 }
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+            } else { StatusCard(session: session, close: close) }
+        }
+        .toast($session.toast)
+        .environment(\.colorScheme, .dark)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .defersSystemGestures(on: .all)
+    }
+}
+
+private struct ScreenHost: UIViewRepresentable {
+    let view: ScreenView
+    func makeUIView(context: Context) -> ScreenView { view }
+    func updateUIView(_ view: ScreenView, context: Context) {}
+}
+
+// MARK: Control bar
+
+private struct ControlBar: View {
+    @Bindable var session: Session
+    let close: () -> Void
+    @AppStorage("barEdge") private var savedEdge = ""
+    @AppStorage("barPlace") private var place = 0.5
+    @State private var drag: CGPoint?
+    @State private var size = CGSize.zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Side: String { case top, leading, bottom, trailing }
+
+    var body: some View {
+        GeometryReader { area in
+            let side = Side(rawValue: savedEdge) ?? (area.size.width > area.size.height ? .trailing : .bottom)
+            let isVertical = side == .leading || side == .trailing
+            bar(isVertical, in: area.size)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                .position(drag ?? rest(side, area.size))
+                .animation(reduceMotion || drag != nil ? nil : .snappy(duration: 0.3), value: savedEdge)
+                .animation(reduceMotion || drag != nil ? nil : .snappy(duration: 0.3), value: place)
+        }
+        .coordinateSpace(.named("viewer"))
+    }
+
+    private func rest(_ side: Side, _ area: CGSize) -> CGPoint {
+        func along(_ length: CGFloat, _ own: CGFloat) -> CGFloat { min(max(place * length, own / 2), max(length - own / 2, length / 2)) }
+        return switch side {
+        case .top: CGPoint(x: along(area.width, size.width), y: size.height / 2)
+        case .bottom: CGPoint(x: along(area.width, size.width), y: area.height - size.height / 2)
+        case .leading: CGPoint(x: size.width / 2, y: along(area.height, size.height))
+        case .trailing: CGPoint(x: area.width - size.width / 2, y: along(area.height, size.height))
+        }
+    }
+
+    private func settle(_ p: CGPoint, _ area: CGSize) {
+        let distances: [(Side, CGFloat)] = [(.top, p.y), (.bottom, area.height - p.y), (.leading, p.x), (.trailing, area.width - p.x)]
+        let side = distances.min { $0.1 < $1.1 }!.0
+        savedEdge = side.rawValue
+        place = side == .top || side == .bottom ? p.x / area.width : p.y / area.height
+        drag = nil
+    }
+
+    private func bar(_ isVertical: Bool, in area: CGSize) -> some View {
+        let layout = isVertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return ViewThatFits(in: isVertical ? .vertical : .horizontal) {
+            layout { grip(isVertical, area); controls; closeItem }
+            layout { grip(isVertical, area); ScrollView(isVertical ? .vertical : .horizontal) { layout { controls } }.scrollIndicators(.hidden); closeItem }
+        }
+        .padding(6)
+        .fixedSize(horizontal: isVertical, vertical: !isVertical)
+        .glassEffect(.regular.tint(.black.opacity(0.45)), in: .rect(cornerRadius: 26))
+        .padding(8)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    private func grip(_ isVertical: Bool, _ area: CGSize) -> some View {
+        Capsule().fill(.secondary).frame(width: isVertical ? 28 : 5, height: isVertical ? 5 : 28)
+            .frame(width: isVertical ? 64 : 28, height: isVertical ? 28 : 52)
+            .contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("viewer")).onChanged { drag = $0.location }.onEnded { settle($0.location, area) })
+            .accessibilityLabel("Move the control bar")
+            .accessibilityAction(named: "Move to the top") { savedEdge = Side.top.rawValue }
+            .accessibilityAction(named: "Move to the bottom") { savedEdge = Side.bottom.rawValue }
+            .accessibilityAction(named: "Move to the left") { savedEdge = Side.leading.rawValue }
+            .accessibilityAction(named: "Move to the right") { savedEdge = Side.trailing.rawValue }
+    }
+
+    @ViewBuilder private var controls: some View {
+        item("Keys", "keyboard", on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly)
+        item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.usesTrackpad.toggle() }
+            .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
+        item("Look only", session.isViewOnly ? "eye.fill" : "eye", on: session.isViewOnly) { session.isViewOnly.toggle() }
+        item(session.isZoomed ? "Fit" : "Zoom", session.isZoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass") {
+            if session.isZoomed { session.screen.showAll() } else { session.screen.zoom(by: 2) }
+        }
+        item(session.route == .open ? "Type" : "Paste", "document.on.clipboard") { session.pasteToMac() }.disabled(session.isViewOnly)
+            .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
+        if session.route != .open { item("Copy", "document.on.document") { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
+        if session.route != .fast {
+            item("Less data", "gauge.with.dots.needle.33percent", on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
+        }
+        if let route = session.route {
+            // An explicit break: the bar is measured before the text wraps, and would come out too short.
+            face(route.name.replacing(" ", with: "\n"), route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
+                .foregroundStyle(route == .open ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.75)))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(route == .fast ? "Connected through the Mac helper, encrypted" : route == .secure ? "Connected through Screen Sharing, encrypted" : "Connected through Screen Sharing, not encrypted")
+        }
+    }
+
+    /// Never scrolls out of sight.
+    private var closeItem: some View { item("Close", "xmark", action: close) }
+
+    private func item(_ title: String, _ symbol: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            face(title, symbol)
+                .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .background(on ? AnyShapeStyle(Color.coral) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 16))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func face(_ title: String, _ symbol: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .medium)).frame(height: 22)
+            Text(title).font(.caption2.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
+        }
+        .frame(minWidth: 54, minHeight: 52)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 76)
+    }
+}
+
+// MARK: Keys
+
+private struct KeyRow: View {
+    let session: Session
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { session.showsKeyboard = false } label: { cap { Image(systemName: "keyboard.chevron.compact.down").font(.callout.weight(.medium)) } }
+                .buttonStyle(.plain).accessibilityLabel("Hide the keys").padding(.leading, 14).padding(.vertical, 8)
+            keys
+        }
+        .background(.regularMaterial)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    private var keys: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                key("esc", "Escape", 0x29)
+                key("tab", "Tab", 0x2B)
+                modifier("control", "Control", .control)
+                modifier("option", "Option", .option)
+                modifier("command", "Command", .command)
+                modifier("shift", "Shift", .shift)
+                gap
+                symbol("arrow.left", "Left", 0x50); symbol("arrow.down", "Down", 0x51); symbol("arrow.up", "Up", 0x52); symbol("arrow.right", "Right", 0x4F)
+                gap
+                // iPadOS keeps these for itself, so they need buttons here.
+                key("Spotlight", "Spotlight", 0x2C, .command)
+                key("Next app", "Next app", 0x2B, .command)
+                key("Mission Control", "Mission Control", 0x52, .control)
+                gap
+                symbol("delete.right", "Forward delete", 0x4C)
+                key("home", "Home", 0x4A); key("end", "End", 0x4D); key("page up", "Page up", 0x4B); key("page down", "Page down", 0x4E)
+                gap
+                ForEach(1...12, id: \.self) { n in key("F\(n)", "F\(n)", 0x39 + n) }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var gap: some View { Color.clear.frame(width: 8, height: 1) }
+
+    private func key(_ title: String, _ name: String, _ hid: Int, _ extra: KeyModifiers = []) -> some View {
+        Button { session.screen.tapKey(hid, extra) } label: { cap { Text(title).font(.callout.weight(.medium)) } }.buttonStyle(.plain).accessibilityLabel(name)
+    }
+    private func symbol(_ symbol: String, _ name: String, _ hid: Int) -> some View {
+        Button { session.screen.tapKey(hid) } label: { cap { Image(systemName: symbol).font(.callout.weight(.medium)) } }
+            .buttonStyle(.plain).buttonRepeatBehavior(.enabled).accessibilityLabel(name)
+    }
+
+    /// Tap for the next key only, tap again to keep it down, tap once more to let go.
+    private func modifier(_ symbol: String, _ name: String, _ m: KeyModifiers) -> some View {
+        let hold = session.modifiers[m]
+        return Button { session.cycle(m) } label: {
+            cap(on: hold != nil) { HStack(spacing: 5) { Image(systemName: symbol); if hold == .locked { Image(systemName: "lock.fill").font(.caption2) } }.font(.callout.weight(.medium)) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityValue(hold == .locked ? "Held down" : hold == .once ? "On for the next key" : "Off")
+    }
+
+    private func cap(on: Bool = false, @ViewBuilder _ label: () -> some View) -> some View {
+        label().padding(.horizontal, 13).frame(minWidth: 46, minHeight: 44)
+            .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .background(on ? AnyShapeStyle(Color.coral) : AnyShapeStyle(.primary.opacity(0.1)), in: .rect(cornerRadius: 10))
+            .contentShape(.rect)
+    }
+}
+
+// MARK: When it is not connected
+
+private struct StatusCard: View {
+    let session: Session
+    let close: () -> Void
+    @State private var username = ""
+    @State private var password = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) { content }
+                .padding(28)
+                .frame(maxWidth: 460, alignment: .leading)
+                .background(Color.card, in: .rect(cornerRadius: 26))
+                .padding(20)
+                .frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+        .onAppear { username = session.computer.username }
+    }
+
+    private func title(_ text: String) -> some View { Text(text).font(.title2.weight(.bold)).fixedSize(horizontal: false, vertical: true) }
+    private func detail(_ text: String) -> some View { Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+
+    @ViewBuilder private var content: some View {
+        switch session.phase {
+        case .connecting(let text): waiting(text)
+        case .reconnecting, .live: waiting("Reconnecting to \(session.computer.name)")
+        case .problem(let text):
+            title("Could not connect to \(session.computer.name)")
+            detail(text)
+            buttons("Try Again") { session.start() }
+        case .ended:
+            title("The Mac ended the connection")
+            detail("Someone chose Disconnect there, or another device connected.")
+            buttons("Connect Again") { session.start() }
+        case .unencrypted:
+            title("The Mac helper is not reachable")
+            detail("Farside can use Screen Sharing instead, but the secure tunnel is off for this Mac. Others on the network could see your screen and what you type.")
+            buttons("Try Again") { session.start() }
+            Button("Connect Without Encryption") { session.connectUnencrypted() }.buttonStyle(.bordered).controlSize(.large)
+        case .trust(let identity, false):
+            title("Is this your Mac?")
+            detail("This is the first secure connection to \(session.computer.name). Its fingerprint is:")
+            code(identity.fingerprint)
+            detail("To be certain, run this in Terminal on the Mac and check that it shows the same:")
+            code("ssh-keygen -lf /etc/ssh/ssh_host_\(kind(identity))_key.pub")
+            buttons("Trust This Mac") { session.trust(identity) }
+        case .trust(let identity, true):
+            title("This Mac's identity has changed")
+            detail("That happens after macOS is reinstalled. It also happens when another computer pretends to be yours. Continue only if you know why it changed.")
+            code(identity.fingerprint)
+            RowOrStack {
+                Button("Close", action: close).prominent()
+                Button("Trust the New Identity", role: .destructive) { session.trust(identity) }.buttonStyle(.bordered)
+            }.controlSize(.large)
+        case .signIn(let why):
+            title("Sign in to \(session.computer.name)")
+            detail(why ?? "Use the name and password of your account on the Mac.")
+            VStack(spacing: 12) {
+                field { TextField("User name", text: $username).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled() }
+                field { SecureField("Password", text: $password).textContentType(.password).onSubmit(signIn) }
+            }
+            detail("The password is kept in the Keychain on this device only.")
+            buttons("Sign In", action: signIn)
+        }
+    }
+
+    private func field(_ content: () -> some View) -> some View {
+        content().padding(.horizontal, 14).frame(minHeight: 48).background(.primary.opacity(0.1), in: .rect(cornerRadius: 12))
+    }
+    private func kind(_ identity: HostIdentity) -> String { identity.publicKey.hasPrefix("ssh-ed25519") ? "ed25519" : "ecdsa" }
+    private func code(_ text: String) -> some View {
+        // One line: wrapping would add a hyphen that is not part of it.
+        Text(text).font(.callout.monospaced()).lineLimit(1).minimumScaleFactor(0.5).textSelection(.enabled).padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
+    }
+    private func signIn() { if !password.isEmpty { session.signIn(username: username, password: password); password = "" } }
+
+    private func waiting(_ text: String) -> some View {
+        RowOrStack(spacing: 16) {
+            ProgressView()
+            Text(text).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+            Button("Cancel", action: close).buttonStyle(.bordered)
+        }
+    }
+
+    private func buttons(_ title: String, action: @escaping () -> Void) -> some View {
+        RowOrStack {
+            Button(title, action: action).prominent()
+            Button("Close", action: close).buttonStyle(.bordered)
+        }.controlSize(.large)
+    }
+}

@@ -1,0 +1,284 @@
+// The messages between the iPad and the Mac helper. Each one is [1 byte type][4 byte length][payload].
+// The framing, pointer messages and TLS setup come from TBDisplay (MIT, same author).
+
+import CoreGraphics
+import Foundation
+import Network
+
+public enum FastLinkInfo {
+    public static let port: UInt16 = 47810
+    public static let pairingPort: UInt16 = 47811
+    public static let serviceType = "_farside._tcp"
+    static let version: UInt32 = 1
+    static let maxMessage = 32 * 1024 * 1024
+    static let maxClipboard = 1024 * 1024
+}
+
+public enum LinkError: Error, Equatable, LocalizedError {
+    case truncated, tooLarge, unexpected, closed
+    case refused(String)
+    case unreachable(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .truncated, .tooLarge, .unexpected: "The Mac helper sent something the app could not read."
+        case .closed: "The Mac helper closed the connection."
+        case .refused(let why), .unreachable(let why): why
+        }
+    }
+}
+
+enum MessageType: UInt8 {
+    case hello = 1, videoConfig, videoFrame, keyframeRequest, heartbeat, frameReceived, input
+    case pairCommit, pairResponse, pairReveal, pairSealed, pairReject
+    case ended, pointer, pointerShape, clipboard
+}
+
+struct ByteWriter {
+    var data = Data()
+    mutating func u8(_ v: UInt8) { data.append(v) }
+    mutating func u16(_ v: UInt16) { u8(UInt8(v >> 8)); u8(UInt8(v & 0xFF)) }
+    mutating func u32(_ v: UInt32) { u16(UInt16(v >> 16)); u16(UInt16(v & 0xFFFF)) }
+    mutating func i32(_ v: Int32) { u32(UInt32(bitPattern: v)) }
+    mutating func bytes(_ d: Data) { data.append(d) }
+}
+
+struct ByteReader {
+    private let data: Data
+    private var offset: Int
+    init(_ data: Data) { self.data = data; offset = data.startIndex }
+    var remaining: Data { data[offset...] }
+
+    mutating func bytes(_ n: Int) throws -> Data {
+        guard n >= 0, data.endIndex - offset >= n else { throw LinkError.truncated }
+        defer { offset += n }
+        return data[offset..<(offset + n)]
+    }
+    mutating func u8() throws -> UInt8 { try bytes(1).first! }
+    mutating func u16() throws -> UInt16 { try bytes(2).reduce(0) { $0 << 8 | UInt16($1) } }
+    mutating func u32() throws -> UInt32 { try bytes(4).reduce(0) { $0 << 8 | UInt32($1) } }
+    mutating func i32() throws -> Int32 { Int32(bitPattern: try u32()) }
+}
+
+func frame(_ type: MessageType, _ payload: Data = Data()) -> Data {
+    var w = ByteWriter()
+    w.u8(type.rawValue); w.u32(UInt32(payload.count)); w.bytes(payload)
+    return w.data
+}
+
+/// Where something is on the shared display, in millionths of its width and height.
+public struct ScreenPoint: Equatable, Sendable {
+    public var x: UInt32, y: UInt32
+    public init(x: UInt32, y: UInt32) { self.x = min(x, 1_000_000); self.y = min(y, 1_000_000) }
+    /// From 0...1 across and down.
+    public init(_ point: CGPoint) {
+        self.init(x: UInt32(min(max(point.x, 0), 1) * 1_000_000), y: UInt32(min(max(point.y, 0), 1) * 1_000_000))
+    }
+    public var unit: CGPoint { CGPoint(x: Double(x) / 1_000_000, y: Double(y) / 1_000_000) }
+}
+
+public enum PointerButton: UInt8, Sendable { case left = 0, right, middle }
+
+/// Modifier keys, one bit each.
+public struct KeyModifiers: OptionSet, Sendable, Hashable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+    public static let shift = KeyModifiers(rawValue: 1), control = KeyModifiers(rawValue: 2)
+    public static let option = KeyModifiers(rawValue: 4), command = KeyModifiers(rawValue: 8), capsLock = KeyModifiers(rawValue: 16)
+}
+
+public enum InputEvent: Equatable, Sendable {
+    case move(ScreenPoint)
+    case button(PointerButton, down: Bool, clicks: UInt8, at: ScreenPoint)
+    /// Points to scroll, positive when the content should move down and right.
+    case scroll(dx: Int32, dy: Int32, at: ScreenPoint)
+    /// A key by its Mac key code, which keeps its place on the keyboard whatever the layout.
+    case key(code: UInt16, down: Bool, modifiers: KeyModifiers, isRepeat: Bool)
+    /// Typed text, or one character with modifiers held.
+    case text(String, modifiers: KeyModifiers)
+
+    static let maxText = 4096
+
+    func encode() -> Data {
+        var w = ByteWriter()
+        switch self {
+        case .move(let p): w.u8(1); w.u32(p.x); w.u32(p.y)
+        case .button(let b, let down, let clicks, let p): w.u8(2); w.u8(b.rawValue); w.u8(down ? 1 : 0); w.u8(clicks); w.u32(p.x); w.u32(p.y)
+        case .scroll(let dx, let dy, let p): w.u8(3); w.i32(dx); w.i32(dy); w.u32(p.x); w.u32(p.y)
+        case .key(let code, let down, let m, let again): w.u8(4); w.u16(code); w.u8(down ? 1 : 0); w.u8(m.rawValue); w.u8(again ? 1 : 0)
+        case .text(let text, let m): w.u8(5); w.u8(m.rawValue); w.bytes(Data(text.utf8))
+        }
+        return w.data
+    }
+
+    static func decode(_ data: Data) throws -> InputEvent {
+        var r = ByteReader(data)
+        func point() throws -> ScreenPoint { ScreenPoint(x: try r.u32(), y: try r.u32()) }
+        switch try r.u8() {
+        case 1: return .move(try point())
+        case 2:
+            guard let button = PointerButton(rawValue: try r.u8()) else { throw LinkError.unexpected }
+            return .button(button, down: try r.u8() != 0, clicks: min(max(try r.u8(), 1), 3), at: try point())
+        case 3:
+            let dx = try r.i32(), dy = try r.i32()
+            guard (-10_000...10_000).contains(dx), (-10_000...10_000).contains(dy) else { throw LinkError.unexpected }
+            return .scroll(dx: dx, dy: dy, at: try point())
+        case 4:
+            let code = try r.u16()
+            guard code <= 0x7F else { throw LinkError.unexpected }
+            return .key(code: code, down: try r.u8() != 0, modifiers: KeyModifiers(rawValue: try r.u8()), isRepeat: try r.u8() != 0)
+        case 5:
+            let modifiers = KeyModifiers(rawValue: try r.u8())
+            guard r.remaining.count <= maxText else { throw LinkError.tooLarge }
+            return .text(String(decoding: r.remaining, as: UTF8.self), modifiers: modifiers)
+        default: throw LinkError.unexpected
+        }
+    }
+}
+
+/// Where the Mac's own pointer is. The iPad draws it, so it never waits for a video frame.
+public struct PointerPosition: Equatable, Sendable {
+    public var visible: Bool
+    public var point: ScreenPoint
+    public init(visible: Bool, point: ScreenPoint) { self.visible = visible; self.point = point }
+
+    func encode() -> Data { var w = ByteWriter(); w.u8(visible ? 1 : 0); w.u32(point.x); w.u32(point.y); return w.data }
+    static func decode(_ data: Data) throws -> PointerPosition {
+        var r = ByteReader(data)
+        return PointerPosition(visible: try r.u8() != 0, point: ScreenPoint(x: try r.u32(), y: try r.u32()))
+    }
+}
+
+/// What the pointer looks like: a PNG, its tip in pixels, and its size as pixels of the shared display.
+public struct PointerShape: Equatable, Sendable {
+    public var hotX: UInt16, hotY: UInt16, width: UInt16, height: UInt16
+    public var png: Data
+    public init(hotX: UInt16, hotY: UInt16, width: UInt16, height: UInt16, png: Data) {
+        self.hotX = hotX; self.hotY = hotY; self.width = width; self.height = height; self.png = png
+    }
+
+    func encode() -> Data { var w = ByteWriter(); w.u16(hotX); w.u16(hotY); w.u16(width); w.u16(height); w.bytes(png); return w.data }
+    static func decode(_ data: Data) throws -> PointerShape {
+        var r = ByteReader(data)
+        let shape = PointerShape(hotX: try r.u16(), hotY: try r.u16(), width: try r.u16(), height: try r.u16(), png: Data(r.remaining))
+        guard (1...1024).contains(shape.width), (1...1024).contains(shape.height), shape.hotX <= shape.width, shape.hotY <= shape.height,
+              !shape.png.isEmpty, shape.png.count <= 512 * 1024 else { throw LinkError.tooLarge }
+        return shape
+    }
+}
+
+struct Hello: Equatable {
+    var version: UInt32
+    var deviceName: String
+
+    func encode() -> Data { var w = ByteWriter(); w.u32(version); w.bytes(Data(deviceName.utf8.prefix(128))); return w.data }
+    static func decode(_ data: Data) throws -> Hello {
+        var r = ByteReader(data)
+        let version = try r.u32()
+        return Hello(version: version, deviceName: try cleanName(r.remaining))
+    }
+}
+
+/// A name from the other side, for showing to a person. Control characters are taken out.
+func cleanName(_ data: Data) throws -> String {
+    guard data.count <= 128 else { throw LinkError.tooLarge }
+    return String(decoding: data, as: UTF8.self).filter { !$0.isNewline && $0.unicodeScalars.allSatisfy { $0.value >= 32 } }
+}
+
+/// The frame size and the HEVC parameter sets a decoder needs before the first frame.
+struct VideoConfig: Equatable {
+    var width: UInt32, height: UInt32
+    var nalHeaderLength: UInt8
+    var parameterSets: [Data]
+
+    func encode() -> Data {
+        var w = ByteWriter()
+        w.u32(width); w.u32(height); w.u8(nalHeaderLength); w.u8(UInt8(parameterSets.count))
+        for set in parameterSets { w.u32(UInt32(set.count)); w.bytes(set) }
+        return w.data
+    }
+
+    static func decode(_ data: Data) throws -> VideoConfig {
+        var r = ByteReader(data)
+        let width = try r.u32(), height = try r.u32(), nal = try r.u8(), count = try r.u8()
+        guard (16...16384).contains(width), (16...16384).contains(height), [1, 2, 4].contains(nal), (1...8).contains(count) else { throw LinkError.unexpected }
+        let sets = try (0..<count).map { _ in
+            let length = Int(try r.u32())
+            guard (1...4096).contains(length) else { throw LinkError.tooLarge }
+            return Data(try r.bytes(length))
+        }
+        return VideoConfig(width: width, height: height, nalHeaderLength: nal, parameterSets: sets)
+    }
+}
+
+// MARK: Connection
+
+/// One paired iPad: an identity the Mac recognises and the secret both hold.
+public struct PairedKey: Codable, Equatable, Sendable {
+    public var id: Data
+    public var secret: Data
+    public init(id: Data, secret: Data) { self.id = id; self.secret = secret }
+    public static func make() -> PairedKey {
+        var generator = SystemRandomNumberGenerator()
+        func random(_ n: Int) -> Data { Data((0..<n).map { _ in UInt8.random(in: 0...255, using: &generator) }) }
+        return PairedKey(id: random(16), secret: random(32))
+    }
+    static let size = 48
+    var packed: Data { id + secret }
+    init(packed: Data) throws {
+        guard packed.count == Self.size else { throw LinkError.unexpected }
+        self.init(id: Data(packed.prefix(16)), secret: Data(packed.suffix(32)))
+    }
+}
+
+/// TLS 1.2 with the paired secrets. ECDHE keeps recorded traffic unreadable even if a secret leaks later.
+func linkParameters(keys: [PairedKey]) -> NWParameters {
+    let tcp = NWProtocolTCP.Options()
+    tcp.noDelay = true
+    tcp.enableKeepalive = true
+    tcp.keepaliveIdle = 2
+    tcp.keepaliveInterval = 1
+    tcp.keepaliveCount = 3
+    tcp.connectionTimeout = 5
+    let tls = NWProtocolTLS.Options(), security = tls.securityProtocolOptions
+    for key in keys {
+        let secret = key.secret.withUnsafeBytes { DispatchData(bytes: $0) }, id = key.id.withUnsafeBytes { DispatchData(bytes: $0) }
+        sec_protocol_options_add_pre_shared_key(security, secret as __DispatchData, id as __DispatchData)
+    }
+    sec_protocol_options_append_tls_ciphersuite(security, tls_ciphersuite_t(rawValue: linkCipher)!)
+    sec_protocol_options_set_min_tls_protocol_version(security, .TLSv12)
+    sec_protocol_options_set_max_tls_protocol_version(security, .TLSv12)
+    let parameters = NWParameters(tls: tls, tcp: tcp)
+    parameters.serviceClass = .interactiveVideo
+    return parameters
+}
+
+private let linkCipher: UInt16 = 0xCCAC      // ECDHE-PSK with ChaCha20-Poly1305
+
+extension NWConnection {
+    /// True only when the one allowed cipher was really agreed.
+    var isProperlyEncrypted: Bool {
+        guard let tls = metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else { return false }
+        return sec_protocol_metadata_get_negotiated_tls_ciphersuite(tls.securityProtocolMetadata).rawValue == linkCipher
+    }
+
+    /// Delivers whole messages on the connection's queue until it ends. `onEnd` runs once.
+    func receiveFrames(limit: Int, onMessage: @escaping @Sendable (UInt8, Data) -> Void, onEnd: @escaping @Sendable () -> Void) {
+        receive(minimumIncompleteLength: 5, maximumLength: 5) { [self] header, _, _, _ in
+            guard let header, header.count == 5 else { onEnd(); return }
+            let length = header.dropFirst().reduce(0) { $0 << 8 | Int($1) }
+            guard length <= limit else { onEnd(); return }
+            let type = header[header.startIndex]
+            if length == 0 {
+                onMessage(type, Data())
+                receiveFrames(limit: limit, onMessage: onMessage, onEnd: onEnd)
+                return
+            }
+            receive(minimumIncompleteLength: length, maximumLength: length) { [self] body, _, _, _ in
+                guard let body, body.count == length else { onEnd(); return }
+                onMessage(type, body)
+                receiveFrames(limit: limit, onMessage: onMessage, onEnd: onEnd)
+            }
+        }
+    }
+}

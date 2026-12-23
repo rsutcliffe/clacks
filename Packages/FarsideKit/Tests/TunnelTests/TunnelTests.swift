@@ -1,0 +1,122 @@
+#if os(macOS)
+import FakeMac
+import Foundation
+import RFB
+import Testing
+@testable import Tunnel
+
+/// Apple's own sshd, run as this user on a loopback port with throwaway keys.
+private final class SSHServer {
+    let folder = URL.temporaryDirectory.appending(path: "farside-sshd-\(UUID().uuidString)")
+    let port = Int.random(in: 40_000...46_000)
+    private let process = Process()
+
+    init(accepting key: SSHKey, hostKeyFrom other: SSHServer? = nil) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let hostKey = folder.appending(path: "host")
+        let make = try Process.run(URL(filePath: "/usr/bin/ssh-keygen"), arguments: ["-q", "-t", "ed25519", "-N", "", "-f", hostKey.path])
+        make.waitUntilExit()
+        try Data((key.publicLine + "\n").utf8).write(to: folder.appending(path: "allowed"))
+        let configuration = """
+        Port \(port)
+        ListenAddress 127.0.0.1
+        HostKey \(hostKey.path)
+        AuthorizedKeysFile \(folder.path)/allowed
+        PidFile none
+        StrictModes no
+        UsePAM no
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+        """
+        try Data(configuration.utf8).write(to: folder.appending(path: "config"))
+        process.executableURL = URL(filePath: "/usr/sbin/sshd")
+        process.arguments = ["-D", "-e", "-f", folder.appending(path: "config").path]
+        process.standardError = try FileHandle(forWritingTo: { let log = folder.appending(path: "log"); FileManager.default.createFile(atPath: log.path, contents: nil); return log }())
+        try process.run()
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+
+    var fingerprint: String {
+        get throws {
+            let pipe = Pipe(), show = Process()
+            show.executableURL = URL(filePath: "/usr/bin/ssh-keygen")
+            show.arguments = ["-lf", folder.appending(path: "host.pub").path]
+            show.standardOutput = pipe
+            try show.run()
+            return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: " ").map(String.init)[1]
+        }
+    }
+    var log: String { (try? String(contentsOf: folder.appending(path: "log"), encoding: .utf8)) ?? "" }
+    deinit { process.terminate(); process.waitUntilExit(); try? FileManager.default.removeItem(at: folder) }
+}
+
+private final class Pixels: @unchecked Sendable {
+    private let lock = NSLock()
+    private var screen: Framebuffer?, count = 0
+    func add(_ e: RFBEvent) { lock.withLock { if case .screen(let s) = e { screen = s }; if case .updated = e { count += 1 } } }
+    var updates: Int { lock.withLock { count } }
+}
+
+@Suite(.serialized) struct TunnelTests {
+    private func identity(_ server: SSHServer, _ key: SSHKey) async throws -> HostIdentity {
+        do {
+            _ = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(key), known: nil)
+            throw TunnelError.closed
+        } catch TunnelError.newHost(let found) { return found }
+    }
+
+    @Test func screenSharingAndCommandsThroughTheTunnel() async throws {
+        let key = SSHKey(), server = try SSHServer(accepting: key)
+        let found = try await identity(server, key)
+        #expect(try found.fingerprint == server.fingerprint)
+
+        let tunnel = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(key), known: found)
+        defer { tunnel.close() }
+        // `cat` stands in for pbcopy and pbpaste, so the test leaves the real clipboard alone.
+        let text = String(repeating: "Zoë €12 ", count: 20_000)
+        #expect(try await tunnel.run("/bin/cat", input: Data(text.utf8)) == Data(text.utf8))
+        await #expect(throws: TunnelError.commandFailed(3)) { _ = try await tunnel.run("exit 3") }
+
+        let desktop = FakeDesktop(width: 1600, height: 1400), mac = try FakeVNC(desktop: desktop), pixels = Pixels()
+        defer { mac.stop() }
+        let port = Int(try await mac.start())
+        let client = RFBClient(transport: try await tunnel.open(port: port), credentials: Credentials(username: "test", password: "test"), onEvent: pixels.add)
+        let run = Task { try await client.run() }
+        while pixels.updates == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        client.key(Keysym.character("k"), down: true)
+        let end = Date.now + 5
+        while desktop.typedText != "k" || pixels.updates < 2 { try #require(Date.now < end); try await Task.sleep(for: .milliseconds(20)) }
+        tunnel.close()
+        await #expect(throws: RFBError.closed) { try await run.value }
+    }
+
+    @Test func aChangedMacIsBlocked() async throws {
+        let key = SSHKey(), server = try SSHServer(accepting: key), other = try SSHServer(accepting: key)
+        let expected = try await identity(other, key), actual = try await identity(server, key)
+        await #expect(throws: TunnelError.changedHost(actual)) {
+            _ = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(key), known: expected)
+        }
+    }
+
+    @Test func refusalsSayWhatWasWrong() async throws {
+        let server = try SSHServer(accepting: SSHKey()), stranger = SSHKey()
+        let known = try await identity(server, stranger)
+        await #expect(throws: TunnelError.signInRefused(keyTried: true)) {
+            _ = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(stranger), known: known)
+        }
+        await #expect(throws: TunnelError.signInRefused(keyTried: false)) {
+            _ = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .password("not real"), known: known)
+        }
+        do { _ = try await SSHTunnel.connect(host: "127.0.0.1", port: 1, username: "x", signIn: .password("x"), known: nil); Issue.record("connected") } catch {
+            guard case TunnelError.unreachable = error else { Issue.record("\(error)"); return }
+        }
+    }
+
+    @Test func nothingBehindTheTunnelIsReported() async throws {
+        let key = SSHKey(), server = try SSHServer(accepting: key)
+        let tunnel = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(key), known: try await identity(server, key))
+        defer { tunnel.close() }
+        await #expect(throws: TunnelError.forwardRefused) { _ = try await tunnel.open(port: 1) }
+    }
+}
+#endif

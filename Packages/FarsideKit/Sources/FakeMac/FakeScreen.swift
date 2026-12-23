@@ -1,0 +1,116 @@
+import CoreMedia
+import FastLink
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// The same desktop, shared through the real helper session and encoder.
+public final class FakeScreen: SharedScreen, @unchecked Sendable {
+    private let desktop: FakeDesktop
+    private let queue = DispatchQueue(label: "fakemac.screen", qos: .userInteractive)
+    private var timer: (any DispatchSourceTimer)?
+    private var pool: CVPixelBufferPool?
+    private var poolSize = (0, 0)
+    private var shapeSent = false
+    private var clipboardSeen: String
+
+    public init(desktop: FakeDesktop) { self.desktop = desktop; clipboardSeen = desktop.clipboardText }
+
+    public func start(onFrame: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void, onEnd: @escaping @Sendable () -> Void) async throws {
+        queue.sync {
+            var seen = -1
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now(), repeating: 1.0 / 60)
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                let version = desktop.version
+                guard version != seen, let picture = picture() else { return }
+                seen = version
+                onFrame(picture, CMClockGetTime(CMClockGetHostTimeClock()))
+            }
+            timer.resume()
+            self.timer = timer
+        }
+    }
+
+    public func stop() { queue.async { self.timer?.cancel(); self.timer = nil } }
+
+    private func picture() -> CVPixelBuffer? {
+        desktop.withPicture { pixels, width, height in
+            if poolSize != (width, height) {
+                poolSize = (width, height)
+                CVPixelBufferPoolCreate(nil, nil, [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey: width,
+                                                  kCVPixelBufferHeightKey: height, kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &pool)
+            }
+            var buffer: CVPixelBuffer?
+            guard let pool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer else { return nil }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+            let base = CVPixelBufferGetBaseAddress(buffer)!, stride = CVPixelBufferGetBytesPerRow(buffer)
+            for y in 0..<height { memcpy(base + y * stride, pixels + y * width, width * 4) }
+            return buffer
+        }
+    }
+
+    public func pointer() -> PointerPosition {
+        let p = desktop.pointerPosition
+        return PointerPosition(visible: true, point: ScreenPoint(CGPoint(x: p.x / CGFloat(desktop.width), y: p.y / CGFloat(desktop.height))))
+    }
+
+    public func pointerShape(fresh: Bool) -> PointerShape? {
+        guard fresh || !shapeSent else { return nil }
+        shapeSent = true
+        let context = CGContext(data: nil, width: 48, height: 72, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.addLines(between: [CGPoint(x: 4, y: 68), CGPoint(x: 4, y: 14), CGPoint(x: 17, y: 26), CGPoint(x: 40, y: 26)])
+        context.closePath()
+        context.setLineWidth(4)
+        context.setStrokeColor(gray: 1, alpha: 1)
+        context.setFillColor(gray: 0, alpha: 1)
+        context.drawPath(using: .fillStroke)
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        CGImageDestinationFinalize(destination)
+        return PointerShape(hotX: 4, hotY: 4, width: 48, height: 72, png: data as Data)
+    }
+
+    public func handle(_ event: InputEvent) {
+        func pixel(_ p: ScreenPoint) -> CGPoint { CGPoint(x: p.unit.x * CGFloat(desktop.width), y: p.unit.y * CGFloat(desktop.height)) }
+        switch event {
+        case .move(let p): desktop.move(to: pixel(p))
+        case .button(let button, let down, let clicks, let p):
+            desktop.button(button == .left ? .left : button == .right ? .right : .middle, down: down, at: pixel(p))
+            if down, clicks > 1 { desktop.note("click number \(clicks)") }
+        case .scroll(_, let dy, _): desktop.scroll(by: -Double(dy) / 32)
+        case .key(let code, let down, let modifiers, _):
+            guard down else { return }
+            if modifiers.isDisjoint(with: [.command, .control, .option]), let text = Self.characters[code] {
+                desktop.type(modifiers.contains(.shift) ? text.uppercased() : text)
+            } else if code == MacKey.delete { desktop.deleteBack() } else { desktop.note("key \(code) \(Self.names(modifiers))") }
+        case .text(let text, let modifiers):
+            if modifiers.isEmpty { desktop.type(text) } else { desktop.note("shortcut \(Self.names(modifiers))+\(text)") }
+        }
+    }
+
+    public func releaseAll() { desktop.note("released all") }
+
+    public func newClipboardText() -> String? {
+        let now = desktop.clipboardText
+        guard now != clipboardSeen else { return nil }
+        clipboardSeen = now
+        return now
+    }
+
+    public func setClipboard(_ text: String) { clipboardSeen = text; desktop.setClipboard(text) }
+
+    private static func names(_ m: KeyModifiers) -> String {
+        [(KeyModifiers.command, "command"), (.control, "control"), (.option, "option"), (.shift, "shift")].filter { m.contains($0.0) }.map(\.1).joined(separator: "+")
+    }
+
+    private static let characters: [UInt16: String] = {
+        var t: [UInt16: String] = [MacKey.returnKey: "\n", 49: " "]
+        for (i, c) in "abcdefghijklmnopqrstuvwxyz1234567890".enumerated() { t[MacKey.code(hid: 4 + i)!] = String(c) }
+        return t
+    }()
+}

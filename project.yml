@@ -1,0 +1,83 @@
+name: Farside
+options:
+  bundleIdPrefix: com.richardsutcliffe
+  deploymentTarget: { iOS: "26.0", macOS: "15.0" }
+  createIntermediateGroups: true
+configFiles: { Debug: Config.xcconfig, Release: Config.xcconfig }
+packages:
+  FarsideKit: { path: Packages/FarsideKit }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Farside:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - { package: FarsideKit, product: RFB }
+      - { package: FarsideKit, product: Tunnel }
+      - { package: FarsideKit, product: FastLink }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Farside
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.utilities
+        UILaunchScreen: {}
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSupportsIndirectInputEvents: true
+        CADisableMinimumFrameDurationOnPhone: true
+        NSLocalNetworkUsageDescription: Farside finds your Macs on this network and connects to them.
+        NSBonjourServices: [_rfb._tcp, _farside._tcp]
+        NSFaceIDUsageDescription: Farside can ask for Face ID before it shows or controls your Macs.
+        ITSAppUsesNonExemptEncryption: false
+  FarsideTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AppTests]
+    dependencies:
+      - target: Farside
+      - { package: FarsideKit, product: FakeMac }
+    settings:
+      base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.tests }
+  Farside Helper:
+    type: application
+    platform: macOS
+    sources: [Helper, Shared]
+    dependencies:
+      - { package: FarsideKit, product: FastLink }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.helper
+        PRODUCT_NAME: Farside Helper
+        ENABLE_HARDENED_RUNTIME: YES
+    info:
+      path: Helper/Info.plist
+      properties:
+        CFBundleDisplayName: Farside Helper
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.utilities
+        LSUIElement: true
+        NSLocalNetworkUsageDescription: Farside Helper lets your paired iPad find and use this Mac.
+        NSBonjourServices: [_farside._tcp]
+schemes:
+  Farside:
+    build: { targets: { Farside: all } }
+    test: { targets: [FarsideTests] }
+  Farside Helper:
+    build: { targets: { Farside Helper: all } }

@@ -1,0 +1,144 @@
+import SwiftUI
+
+struct ComputersView: View {
+    let store: ComputerStore
+    let discovery: Discovery
+    let connect: (Computer) -> Void
+
+    @State private var editing: Computer?
+    @State private var showsSettings = false
+    @State private var toast: Toast?
+    @State private var adding: String?
+
+    private var nearby: [Discovery.Found] {
+        discovery.found.filter { found in !store.computers.contains { $0.name == found.name } }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 36) {
+                    if store.computers.isEmpty { welcome } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 420), spacing: 24)], spacing: 28) {
+                            ForEach(store.computers) { computer in
+                                Card(computer: computer, picture: store.lastScreen(computer.id), connect: { connect(computer) }, edit: { editing = computer })
+                            }
+                        }
+                    }
+                    if discovery.isBlocked { blocked } else if !nearby.isEmpty { network }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 16)
+                .frame(maxWidth: 1400, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .navigationTitle("Computers")
+            .toolbar {
+                ToolbarItem { Button("Settings", systemImage: "gearshape") { showsSettings = true } }
+                ToolbarItem(placement: .primaryAction) { Button("Add a Mac", systemImage: "plus") { editing = Computer() } }
+            }
+        }
+        .sheet(item: $editing) { ComputerEditor(store: store, computer: $0) }
+        .sheet(isPresented: $showsSettings) { SettingsView() }
+        .toast($toast)
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Use your Mac from here").font(.title.weight(.bold))
+            Text("On the Mac, open System Settings, General, Sharing. Turn on Screen Sharing and Remote Login. Then add the Mac here.")
+                .font(.title3).foregroundStyle(.secondary).frame(maxWidth: 620, alignment: .leading)
+            Text("For a faster, smoother picture, also install Farside Helper on the Mac and pair it.")
+                .font(.title3).foregroundStyle(.secondary).frame(maxWidth: 620, alignment: .leading)
+            Button("Add a Mac") { editing = Computer() }.prominent().controlSize(.large)
+        }
+        .padding(.vertical, 24)
+    }
+
+    private var blocked: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Farside cannot look for Macs on this network").font(.headline)
+            Text("Turn on Local Network for Farside in the Settings app.").foregroundStyle(.secondary)
+            if let url = URL(string: UIApplication.openSettingsURLString) { Link("Open Settings", destination: url).buttonStyle(.bordered) }
+        }
+    }
+
+    private var network: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("On this network").font(.title2.weight(.bold))
+            VStack(spacing: 0) {
+                ForEach(nearby) { found in
+                    HStack(spacing: 14) {
+                        Image(systemName: "desktopcomputer").font(.title2).foregroundStyle(.secondary).frame(minWidth: 34)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(found.name).font(.body.weight(.medium))
+                            Text(services(found)).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if adding == found.id { ProgressView() } else {
+                            Button("Add") { add(found) }.buttonStyle(.bordered).accessibilityLabel("Add \(found.name)")
+                        }
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    if found != nearby.last { Divider().padding(.leading, 66) }
+                }
+            }
+            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18))
+        }
+    }
+
+    private func services(_ found: Discovery.Found) -> String {
+        found.hasHelper && found.hasScreenSharing ? "Farside Helper and Screen Sharing" : found.hasHelper ? "Farside Helper" : "Screen Sharing"
+    }
+
+    private func add(_ found: Discovery.Found) {
+        adding = found.id
+        Task {
+            let host = await Discovery.hostName(of: found)
+            adding = nil
+            guard let host else { toast = .failure("\(found.name) did not give its address. Add it with the plus button instead."); return }
+            editing = Computer(name: found.name, host: host)
+        }
+    }
+}
+
+private struct Card: View {
+    let computer: Computer
+    let picture: UIImage?
+    let connect: () -> Void
+    let edit: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: connect) {
+                Color(red: 0.08, green: 0.09, blue: 0.11)
+                    .aspectRatio(1.54, contentMode: .fit)
+                    .overlay {
+                        if let picture { Image(uiImage: picture).resizable().scaledToFill() } else {
+                            Image(systemName: "desktopcomputer").font(.system(size: 52, weight: .light)).foregroundStyle(.white.opacity(0.45))
+                        }
+                    }
+                    .clipShape(.rect(cornerRadius: 18))
+                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.1)) }
+                    .contentShape(.rect(cornerRadius: 18))
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.lift)
+            .accessibilityLabel("Connect to \(computer.name)")
+            RowOrStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(computer.name).font(.headline).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Details", action: edit).buttonStyle(.bordered).accessibilityLabel("Details for \(computer.name)")
+            }
+        }
+    }
+
+    private var detail: String {
+        guard let last = computer.lastUsed else { return computer.host }
+        return "Used \(last.formatted(.relative(presentation: .named)))"
+    }
+}

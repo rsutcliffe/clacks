@@ -1,0 +1,204 @@
+import CoreMedia
+import Foundation
+import Network
+
+public enum FastEvent: Sendable {
+    case size(width: Int, height: Int)
+    /// A compressed frame, marked to be shown the moment it is decoded.
+    case frame(VideoSample)
+    case pointer(PointerPosition)
+    case pointerShape(PointerShape)
+    case clipboard(String)
+}
+
+public struct VideoSample: @unchecked Sendable {
+    public let buffer: CMSampleBuffer
+    public let isKeyframe: Bool
+}
+
+/// The iPad's end of the fast link.
+public final class FastClient: @unchecked Sendable {
+    private let connection: NWConnection
+    private let deviceName: String
+    private let queue = DispatchQueue(label: "farside.client", qos: .userInteractive)
+    private let onEvent: @Sendable (FastEvent) -> Void
+
+    private var ready: CheckedContinuation<Void, any Error>?
+    private var ending: CheckedContinuation<Void, any Error>?
+    private var result: Result<Void, any Error>?
+    private var format: CMVideoFormatDescription?
+    private var waitingForKeyframe = true
+    private var lastHeard = DispatchTime.now()
+    private var watchdog: (any DispatchSourceTimer)?
+    private var movesInFlight = 0
+    private var waitingMove: InputEvent?
+
+    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
+        connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: linkParameters(keys: [key]))
+        self.deviceName = deviceName
+        self.onEvent = onEvent
+    }
+
+    /// Returns once the Mac has accepted this device. Gives up after `timeout`, so the app can fall back to Screen Sharing.
+    public func connect(timeout: Double = 3) async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                queue.async { [self] in
+                    if result != nil { continuation.resume(throwing: LinkError.closed); return }     // closed before it began
+                    ready = continuation
+                    begin()
+                    queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                        if self?.ready != nil { self?.finish(.failure(LinkError.unreachable("The Mac helper did not answer."))) }
+                    }
+                }
+            }
+        } onCancel: { close() }
+    }
+
+    /// Runs until the connection ends. Returns normally only when the person at the Mac ended it.
+    public func waitUntilEnded() async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { [self] in if let result { continuation.resume(with: result) } else { ending = continuation } }
+        }
+    }
+
+    public func close() { queue.async { self.finish(.failure(LinkError.closed)) } }
+
+    // MARK: Sending
+
+    public func send(_ event: InputEvent) {
+        queue.async { [self] in
+            guard result == nil else { return }
+            if case .move = event {
+                if movesInFlight >= 2 { waitingMove = event } else { sendMove(event) }
+                return
+            }
+            if let move = waitingMove { waitingMove = nil; send(.input, move.encode()) }
+            send(.input, event.encode())
+        }
+    }
+
+    public func sendClipboard(_ text: String) throws {
+        guard text.utf8.count <= FastLinkInfo.maxClipboard else { throw LinkError.refused("That is too much text for the clipboard. The limit is 1 MB.") }
+        queue.async { self.send(.clipboard, Data(text.utf8)) }
+    }
+
+    /// The decoder lost its place.
+    public func requestKeyframe() { queue.async { self.askForKeyframe() } }
+
+    private func askForKeyframe() {
+        waitingForKeyframe = true
+        send(.keyframeRequest, Data())
+    }
+
+    private func sendMove(_ event: InputEvent) {
+        movesInFlight += 1
+        connection.send(content: frame(.input, event.encode()), completion: .contentProcessed { [weak self] _ in
+            guard let self else { return }
+            movesInFlight -= 1
+            if let next = waitingMove { waitingMove = nil; sendMove(next) }
+        })
+    }
+
+    private func send(_ type: MessageType, _ payload: Data) { connection.send(content: frame(type, payload), completion: .idempotent) }
+
+    // MARK: Receiving, on the queue
+
+    private func begin() {
+        connection.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                guard connection.isProperlyEncrypted else { finish(.failure(LinkError.refused("The connection was not encrypted as expected."))); return }
+                send(.hello, Hello(version: FastLinkInfo.version, deviceName: deviceName).encode())
+            case .failed, .waiting: finish(.failure(LinkError.unreachable("The Mac helper is not reachable, or no longer accepts this device.")))
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        connection.receiveFrames(limit: FastLinkInfo.maxMessage, onMessage: { [weak self] in self?.handle($0, $1) },
+                                 onEnd: { [weak self] in self?.finish(.failure(LinkError.closed)) })
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self] in      // the Mac speaks every second, so silence means the link is gone
+            guard let self, ready == nil, DispatchTime.now().uptimeNanoseconds - lastHeard.uptimeNanoseconds > 5_000_000_000 else { return }
+            finish(.failure(LinkError.closed))
+        }
+        timer.resume()
+        watchdog = timer
+    }
+
+    private func finish(_ outcome: Result<Void, any Error>) {
+        guard result == nil else { return }
+        result = outcome
+        watchdog?.cancel()
+        connection.cancel()
+        ready?.resume(with: outcome.flatMap { .failure(LinkError.closed) })
+        ready = nil
+        ending?.resume(with: outcome)
+        ending = nil
+    }
+
+    private func handle(_ type: UInt8, _ payload: Data) {
+        guard result == nil else { return }
+        lastHeard = .now()
+        if let ready { self.ready = nil; ready.resume() }
+        do {
+            switch MessageType(rawValue: type) {
+            case .heartbeat: break
+            case .videoConfig:
+                let config = try VideoConfig.decode(payload)
+                guard let next = Self.format(config) else { throw LinkError.unexpected }
+                format = next
+                onEvent(.size(width: Int(config.width), height: Int(config.height)))
+            case .videoFrame:
+                var r = ByteReader(payload)
+                let number = try r.u32(), isKeyframe = try r.u8() & 1 == 1
+                var w = ByteWriter()
+                w.u32(number)
+                send(.frameReceived, w.data)
+                if waitingForKeyframe, !isKeyframe { return }
+                guard let format, let sample = Self.sample(r.remaining, format) else { askForKeyframe(); return }
+                waitingForKeyframe = false
+                onEvent(.frame(VideoSample(buffer: sample, isKeyframe: isKeyframe)))
+            case .pointer: onEvent(.pointer(try PointerPosition.decode(payload)))
+            case .pointerShape: onEvent(.pointerShape(try PointerShape.decode(payload)))
+            case .clipboard:
+                guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
+                onEvent(.clipboard(String(decoding: payload, as: UTF8.self)))
+            case .ended: finish(.success(()))
+            default: throw LinkError.unexpected
+            }
+        } catch { finish(.failure(error)) }
+    }
+
+    static func format(_ config: VideoConfig) -> CMVideoFormatDescription? {
+        let sets = config.parameterSets.map { $0 as NSData }
+        var out: CMFormatDescription?
+        let status = withExtendedLifetime(sets) {
+            CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                allocator: nil, parameterSetCount: sets.count,
+                parameterSetPointers: sets.map { $0.bytes.assumingMemoryBound(to: UInt8.self) }, parameterSetSizes: sets.map(\.length),
+                nalUnitHeaderLength: Int32(config.nalHeaderLength), extensions: nil, formatDescriptionOut: &out)
+        }
+        return status == noErr ? out : nil
+    }
+
+    static func sample(_ data: Data, _ format: CMVideoFormatDescription) -> CMSampleBuffer? {
+        var block: CMBlockBuffer?
+        guard !data.isEmpty, CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: data.count, blockAllocator: nil,
+                                                                customBlockSource: nil, offsetToData: 0, dataLength: data.count,
+                                                                flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr, let block,
+              data.withUnsafeBytes({ CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: data.count) }) == noErr
+        else { return nil }
+        var sample: CMSampleBuffer?
+        var size = data.count
+        guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 0,
+                                        sampleTimingArray: nil, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr,
+              let sample else { return nil }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
+            attachments.first?[kCMSampleAttachmentKey_DisplayImmediately] = true
+        }
+        return sample
+    }
+}

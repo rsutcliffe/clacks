@@ -1,0 +1,435 @@
+import AVFoundation
+import FastLink
+import Network
+import Observation
+import RFB
+import SwiftUI
+import Tunnel
+import UIKit
+
+/// One visit to a Mac: connecting, staying connected, and everything the viewer shows about it.
+@MainActor @Observable final class Session {
+    enum Phase: Equatable {
+        case connecting(String), live, reconnecting
+        case trust(HostIdentity, changed: Bool)
+        case signIn(String?)
+        case problem(String), ended
+        /// The helper cannot be reached, and Screen Sharing is set up without the tunnel.
+        case unencrypted
+    }
+    enum Route: Equatable {
+        case fast, secure, open
+        var name: String { switch self { case .fast: "Fast"; case .secure: "Standard"; case .open: "Not encrypted" } }
+    }
+
+    private(set) var computer: Computer
+    private(set) var phase = Phase.connecting("Connecting")
+    private(set) var route: Route?
+    private(set) var isZoomed = false
+    private(set) var hasPicture = false
+    var toast: Toast?
+
+    var usesTrackpad: Bool { didSet { screen.usesTrackpad = usesTrackpad; UserDefaults.standard.set(usesTrackpad, forKey: "usesTrackpad") } }
+    var isViewOnly = false { didSet { screen.isViewOnly = isViewOnly; if isViewOnly { showsKeyboard = false } } }
+    var showsKeyboard = false { didSet { screen.showsKeyboard = showsKeyboard } }
+    enum Hold { case once, locked }
+    private(set) var modifiers: [KeyModifiers: Hold] = [:]
+
+    @ObservationIgnored let screen = ScreenView()
+    @ObservationIgnored private let store: ComputerStore
+    @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var fast: FastClient?
+    @ObservationIgnored private var standard: RFBClient?
+    @ObservationIgnored private var tunnel: SSHTunnel?
+    @ObservationIgnored private var everLive = false
+    @ObservationIgnored private var acceptsUnencrypted = false
+    @ObservationIgnored private var size = CGSize.zero
+    @ObservationIgnored private var pasteboardSent = -1
+    @ObservationIgnored private var macClipboard: String?
+    @ObservationIgnored private var run = 0            // events from an earlier connection are ignored
+
+    init(_ computer: Computer, store: ComputerStore) {
+        self.computer = computer
+        self.store = store
+        usesTrackpad = UserDefaults.standard.object(forKey: "usesTrackpad") as? Bool ?? (UIDevice.current.userInterfaceIdiom == .phone)
+        screen.usesTrackpad = usesTrackpad
+        screen.stickyModifiers = { [weak self] in self?.modifiers.keys.reduce(into: []) { $0.formUnion($1) } ?? [] }
+        screen.usedStickyModifiers = { [weak self] in
+            guard let self, modifiers.values.contains(.once) else { return }
+            modifiers = modifiers.filter { $0.value == .locked }
+        }
+        screen.intercept = { [weak self] in self?.intercept($0) ?? false }
+        screen.onViewport = { [weak self] v in if let self, isZoomed != v.isZoomed { isZoomed = v.isZoomed } }
+    }
+
+    // MARK: Connecting
+
+    func start() {
+        work?.cancel()
+        tearDown()
+        work = Task { [weak self] in await self?.stayConnected() }
+    }
+
+    func stop() {
+        if phase == .live { keepLastScreen() }
+        work?.cancel()
+        work = nil
+        tearDown()
+        showsKeyboard = false
+    }
+
+    /// iPadOS stops the network soon after the app leaves the screen, so close properly and come back afterwards.
+    func leaveScreen() {
+        guard work != nil else { return }
+        switch phase { case .live, .reconnecting, .connecting: break; default: return }
+        stop()
+        phase = .reconnecting
+        isAway = true
+    }
+    func returnToScreen() { if isAway { isAway = false; start() } }
+    @ObservationIgnored private var isAway = false
+
+    func trust(_ identity: HostIdentity) {
+        var next = computer
+        next.identity = identity
+        save(next)
+        start()
+    }
+
+    func signIn(username: String, password: String) {
+        var next = computer
+        next.username = username.trimmingCharacters(in: .whitespaces)
+        save(next)
+        do { try Secrets.setPassword(password, computer.id) } catch { toast = .failure(error.localizedDescription) }
+        start()
+    }
+
+    func connectUnencrypted() { acceptsUnencrypted = true; start() }
+
+    private func save(_ next: Computer) {
+        computer = next
+        do { try store.save(next) } catch { toast = .failure("This change could not be saved: \(error.localizedDescription)") }
+    }
+
+    private func tearDown() {
+        run += 1
+        screen.releaseEverything()
+        screen.remote = nil
+        fast?.close(); standard?.close(); tunnel?.close()
+        fast = nil; standard = nil; tunnel = nil
+        route = nil
+        hasPicture = false
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    private func stayConnected() async {
+        var attempts = 0
+        while !Task.isCancelled {
+            phase = everLive ? .reconnecting : .connecting("Connecting to \(computer.name)")
+            let wasLive = Date.now
+            do {
+                try await connect()
+                if Task.isCancelled { return }
+                tearDown()
+                phase = .ended
+                return
+            } catch {
+                let gotThrough = phase == .live
+                if gotThrough { keepLastScreen() }
+                if Task.isCancelled { return }
+                tearDown()
+                switch error {
+                case TunnelError.newHost(let identity): phase = .trust(identity, changed: false); return
+                case TunnelError.changedHost(let identity): phase = .trust(identity, changed: true); return
+                case TunnelError.signInRefused(keyTried: false): phase = .signIn(error.localizedDescription); return
+                case let e as RFBError where e.isSignInProblem: phase = .signIn(e.localizedDescription); return
+                case NeedsPassword.password: phase = .signIn(nil); return
+                default: break
+                }
+                if gotThrough, Date.now.timeIntervalSince(wasLive) > 10 { attempts = 0 }
+                guard everLive, attempts < 6 else { phase = error is WouldBeUnencrypted ? .unencrypted : .problem(error.localizedDescription); return }
+                attempts += 1
+                phase = .reconnecting
+                try? await Task.sleep(for: .seconds(min(8, pow(2, Double(attempts - 1)))))
+            }
+        }
+    }
+
+    private enum NeedsPassword: Error { case password }
+    private struct WouldBeUnencrypted: Error {}
+
+    /// Returns when the Mac ended the visit on purpose. Throws for everything else.
+    private func connect() async throws {
+        let password = try Secrets.password(computer.id)
+        if computer.isPaired, let key = try Secrets.pairedKey(computer.id) {
+            do {
+                try await connectFast(key)
+                return
+            } catch let error as LinkError {
+                if phase == .live || password == nil { throw error }      // fall back only if it never worked and there is another way
+                if Task.isCancelled { throw CancellationError() }
+                fast?.close()
+                fast = nil
+                // Pairing promised encryption, so losing it is the person's choice.
+                if !computer.usesTunnel, !acceptsUnencrypted { throw WouldBeUnencrypted() }
+            }
+        }
+        guard let password else { throw NeedsPassword.password }
+        try await connectStandard(password)
+    }
+
+    private func becameLive(_ route: Route, _ remote: any Remote) {
+        self.route = route
+        screen.remote = remote
+        screen.isViewOnly = isViewOnly
+        everLive = true
+        phase = .live
+        UIApplication.shared.isIdleTimerDisabled = true
+        screen.becomeFirstResponder()
+        var next = computer
+        next.lastUsed = .now
+        save(next)
+    }
+
+    private func connectFast(_ key: PairedKey) async throws {
+        let run = run
+        let video = VideoFeed(screen.video.sampleBufferRenderer)
+        let client = FastClient(host: computer.host, key: key, deviceName: UIDevice.current.name) { [weak self] event in
+            if case .frame(let sample) = event { video.show(sample); return }        // straight to the decoder, never through the main thread
+            DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
+        }
+        video.onFirst = { [weak self] in DispatchQueue.main.async { if let self, self.run == run { self.hasPicture = true } } }
+        video.onLost = { [weak client] in client?.requestKeyframe() }
+        fast = client
+        try await client.connect()
+        guard self.run == run else { throw CancellationError() }
+        becameLive(.fast, FastRemote { [weak client] in client?.send($0) })
+        try await client.waitUntilEnded()
+    }
+
+    private func received(_ event: FastEvent) {
+        switch event {
+        case .size(let width, let height): size = CGSize(width: width, height: height); screen.showContent(size, isVideo: true)
+        case .pointer(let p): screen.macMovedPointer(to: p.point.unit, visible: p.visible)
+        case .pointerShape(let s):
+            screen.macPointer(UIImage(data: s.png)?.cgImage, size: CGSize(width: Int(s.width), height: Int(s.height)), tip: CGPoint(x: Int(s.hotX), y: Int(s.hotY)))
+        case .clipboard(let text): take(text)
+        case .frame: break
+        }
+    }
+
+    private func connectStandard(_ password: String) async throws {
+        let run = run
+        let transport: any ByteTransport
+        if computer.usesTunnel {
+            guard !computer.username.isEmpty else { throw NeedsPassword.password }
+            let signIn: SSHTunnel.SignIn = computer.sshSignIn == .key ? .key(try Secrets.sshKey()) : .password(password)
+            let tunnel = try await SSHTunnel.connect(host: computer.host, port: computer.sshPort, username: computer.username, signIn: signIn, known: computer.identity)
+            guard self.run == run else { tunnel.close(); throw CancellationError() }
+            self.tunnel = tunnel
+            transport = try await tunnel.open(port: computer.screenSharingPort)
+        } else {
+            guard let port = NWEndpoint.Port(rawValue: UInt16(clamping: computer.screenSharingPort)) else { throw RFBError.unreachable("That port number is not usable.") }
+            transport = try await TCPTransport.connect(to: .hostPort(host: NWEndpoint.Host(computer.host), port: port))
+        }
+        let source = screen.picture?.source, first = Once(), waiting = Newest()
+        let client = RFBClient(transport: transport, credentials: Credentials(username: computer.username, password: password),
+                               depth: computer.reducedColour ? .reduced : .full) { [weak self] event in
+            switch event {
+            case .updated(let areas): source?.update(areas); if !first.isSet { first.set() } else { return }
+            case .screen(let buffer): source?.set(buffer)
+            default: break
+            }
+            guard waiting.add(event) else { return }
+            DispatchQueue.main.async { let events = waiting.take(); if let self, self.run == run { events.forEach(self.received) } }
+        }
+        guard self.run == run else { transport.close(); throw CancellationError() }
+        standard = client
+        let remote = ScreenSharingRemote(size: { [weak self] in self?.size ?? .zero },
+                                         pointer: { [weak client] in client?.pointer(x: $0, y: $1, buttons: $2) },
+                                         key: { [weak client] in client?.key($0, down: $1) })
+        try await client.run { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.run == run else { return }
+                self.becameLive(self.computer.usesTunnel ? .secure : .open, remote)
+            }
+        }
+    }
+
+    private func received(_ event: RFBEvent) {
+        switch event {
+        case .screen(let buffer): size = CGSize(width: buffer.width, height: buffer.height); screen.showContent(size, isVideo: false)
+        case .pointer(let x, let y): screen.macMovedPointer(to: CGPoint(x: Double(x) / max(size.width, 1), y: Double(y) / max(size.height, 1)), visible: true)
+        case .cursor(let c):
+            screen.macPointer(c.flatMap(Self.image), size: CGSize(width: c?.width ?? 1, height: c?.height ?? 1), tip: CGPoint(x: c?.hotX ?? 0, y: c?.hotY ?? 0))
+        case .clipboard(let text): take(text)
+        case .updated: hasPicture = true                  // only the first one comes this way
+        case .name: break
+        }
+    }
+
+    private static func image(_ c: CursorImage) -> CGImage? {
+        CGDataProvider(data: Data(c.bgra) as CFData).flatMap {
+            CGImage(width: c.width, height: c.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: c.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                    provider: $0, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
+    }
+
+    private func keepLastScreen() {
+        let image: UIImage? = if route == .fast {
+            screen.video.sampleBufferRenderer.displayedPixelBuffer().flatMap { buffer in
+                let ci = CIImage(cvPixelBuffer: buffer)
+                return CIContext().createCGImage(ci, from: ci.extent).flatMap { UIImage(cgImage: $0).smaller }
+            }
+        } else { screen.picture?.snapshot() }
+        if let image { store.setLastScreen(image, computer.id) }
+    }
+
+    // MARK: Controls
+
+    var usesReducedColour: Bool {
+        get { computer.reducedColour }
+        set {
+            var next = computer
+            next.reducedColour = newValue
+            save(next)
+            standard?.setDepth(newValue ? .reduced : .full)
+        }
+    }
+
+    /// Off, once, locked, off.
+    func cycle(_ m: KeyModifiers) { modifiers[m] = switch modifiers[m] { case nil: .once; case .once: .locked; case .locked: nil } }
+
+    // MARK: Clipboard
+
+    private var canSync: Bool { route == .fast || route == .secure }
+
+    /// Command-V brings this device's clipboard along. Command-C and Command-X fetch the Mac's afterwards.
+    private func intercept(_ key: KeyPress) -> Bool {
+        guard key.modifiers.subtracting(.capsLock) == .command, canSync else { return false }
+        switch key.hid {
+        case KeyPress.v:
+            guard UIPasteboard.general.changeCount != pasteboardSent, UIPasteboard.general.hasStrings else { return false }
+            Task {
+                // Never paste after a failure: the Mac would put in whatever it had before.
+                do { try await sendClipboard(); pasteOnMac() } catch { toast = .failure(error.localizedDescription) }
+            }
+            return true
+        case KeyPress.c, KeyPress.x:
+            if route == .secure { Task { try? await Task.sleep(for: .milliseconds(400)); await copyFromMac(quietly: true) } }
+            return false                                 // the key itself still goes to the Mac
+        default: return false
+        }
+    }
+
+    /// iPadOS asks before an app reads what another app copied, and the person can say no.
+    private struct ClipboardNotAllowed: LocalizedError {
+        var errorDescription: String? { "Farside was not allowed to read the clipboard. You can allow it under Paste from Other Apps in the Settings app." }
+    }
+
+    private func pasteOnMac() {
+        let v = KeyPress(hid: KeyPress.v, characters: "v", plain: "v", modifiers: .command)
+        screen.remote?.key(v, down: true, isRepeat: false)
+        screen.remote?.key(v, down: false, isRepeat: false)
+    }
+
+    private func sendClipboard() async throws {
+        let count = UIPasteboard.general.changeCount
+        guard let text = UIPasteboard.general.string else {
+            pasteboardSent = count                       // so the next Command-V pastes the Mac's own clipboard
+            throw ClipboardNotAllowed()
+        }
+        if route == .fast, let fast {
+            try fast.sendClipboard(text)
+            try await Task.sleep(for: .milliseconds(120))        // the Mac sets its clipboard on its main thread
+        } else if let tunnel { try await tunnel.writeClipboard(text) }
+        macClipboard = text
+        pasteboardSent = count
+    }
+
+    /// The Paste button. Without a secure route there is no clipboard to reach, so the text is typed instead.
+    func pasteToMac() {
+        guard UIPasteboard.general.hasStrings else { toast = .failure("There is no text on this device's clipboard."); return }
+        guard canSync else {
+            guard let text = UIPasteboard.general.string else { toast = .failure(ClipboardNotAllowed().localizedDescription); return }
+            screen.remote?.type(String(text.prefix(2000)), modifiers: [])
+            toast = .success(text.count > 2000 ? "Typed the first 2,000 characters" : "Typed the clipboard on the Mac")
+            return
+        }
+        Task {
+            do { try await sendClipboard(); pasteOnMac(); toast = .success("Pasted on the Mac") } catch { toast = .failure(error.localizedDescription) }
+        }
+    }
+
+    func copyFromMac(quietly: Bool = false) async {
+        if route == .open { toast = .failure("Copying from the Mac needs the secure tunnel or the Mac helper."); return }
+        if route == .fast {                              // already here: the helper sends every copy at once
+            toast = macClipboard == nil ? .failure("Nothing has been copied on the Mac since you connected.") : .success("Copied to this device")
+            if let macClipboard { put(macClipboard) }
+            return
+        }
+        guard let tunnel else { return }
+        do {
+            let text = try await tunnel.readClipboard()
+            if text.isEmpty { if !quietly { toast = .failure("There is no text on the Mac's clipboard.") }; return }
+            if quietly, text == macClipboard { return }
+            macClipboard = text
+            put(text)
+            toast = .success("Copied to this device")
+        } catch { toast = .failure(error.localizedDescription) }
+    }
+
+    private func take(_ text: String) {
+        guard !text.isEmpty else { return }
+        macClipboard = text
+        put(text)
+        toast = .success("Copied to this device")
+    }
+
+    private func put(_ text: String) {
+        UIPasteboard.general.string = text
+        pasteboardSent = UIPasteboard.general.changeCount        // the Mac already has it
+    }
+}
+
+/// Hands compressed frames to the display layer as they arrive.
+private final class VideoFeed: @unchecked Sendable {
+    private let renderer: AVSampleBufferVideoRenderer
+    var onLost: (@Sendable () -> Void)?, onFirst: (@Sendable () -> Void)?
+    init(_ renderer: AVSampleBufferVideoRenderer) { self.renderer = renderer }
+
+    func show(_ sample: VideoSample) {                   // always on the link's own queue
+        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
+            renderer.flush()
+            if !sample.isKeyframe { onLost?(); return }
+        }
+        renderer.enqueue(sample.buffer)
+        onFirst?()
+        onFirst = nil
+    }
+}
+
+/// Only ever touched by the connection's own reading loop.
+private final class Once: @unchecked Sendable { private(set) var isSet = false; func set() { isSet = true } }
+
+/// What the main thread has not dealt with yet, the newest of each kind. A server that talks too fast cannot fill the memory.
+final class Newest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [RFBEvent] = []
+
+    /// True when nothing was waiting, so somebody has to come and take it.
+    func add(_ event: RFBEvent) -> Bool {
+        lock.withLock {
+            let wasEmpty = events.isEmpty
+            events.removeAll { Self.kind($0) == Self.kind(event) }
+            events.append(event)
+            return wasEmpty
+        }
+    }
+    func take() -> [RFBEvent] { lock.withLock { defer { events = [] }; return events } }
+
+    private static func kind(_ event: RFBEvent) -> Int {
+        switch event { case .screen: 0; case .updated: 1; case .cursor: 2; case .pointer: 3; case .name: 4; case .clipboard: 5 }
+    }
+}

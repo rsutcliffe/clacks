@@ -1,0 +1,44 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @AppStorage("needsUnlock") private var needsUnlock = false
+    @State private var key: String?
+    @State private var toast: Toast?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("Ask for Face ID, Touch ID or passcode", isOn: $needsUnlock)
+                } header: { Text("Opening Farside") } footer: { Text("Asked each time you come back to the app. Your Mac's screen is always hidden in the app switcher.") }
+                Section {
+                    if let key {
+                        Text(key).font(.footnote.monospaced()).textSelection(.enabled)
+                        Button("Copy Key") { UIPasteboard.general.string = key; toast = .success("Key copied") }
+                    }
+                } header: { Text("This device's SSH key") } footer: {
+                    Text("Only needed if a Mac does not accept passwords for Remote Login. Add this line to the file .ssh/authorized_keys in your home folder on the Mac.")
+                }
+                Section("Clipboard") {
+                    Text("Command-V brings text you copied on this device to the Mac. To stop being asked each time, choose Allow under Paste from Other Apps in the Settings app.")
+                    Link("Open Farside in Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
+                }
+                Section("Privacy") {
+                    Text("Farside connects only to the Macs you add. It has no account, no analytics and no server, and collects nothing.")
+                }
+                Section("About") {
+                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                    Text("Includes SwiftNIO, SwiftNIO SSH, SwiftNIO Transport Services, Swift Crypto, Swift Atomics, Swift Collections and Swift System, copyright Apple Inc. and the project authors, under the Apache License 2.0.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Link("Read the Apache License 2.0", destination: URL(string: "https://www.apache.org/licenses/LICENSE-2.0")!)
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .task { do { key = try Secrets.sshKey().publicLine } catch { toast = .failure(error.localizedDescription) } }
+        }
+        .toast($toast)
+    }
+}
