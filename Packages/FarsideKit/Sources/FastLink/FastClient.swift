@@ -42,6 +42,8 @@ public final class FastClient: @unchecked Sendable {
     private var movesInFlight = 0
     var speaksCapabilities = true      // off in tests, to stand in for an older app
     private var soundDecoder: SoundCodec.Decoder?
+    /// The viewer's size in points, for a helper that can fit its screen to it. Set before connecting.
+    public var viewSize: (width: Int, height: Int)?
     private var waitingMove: InputEvent?
 
     public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
@@ -190,10 +192,16 @@ public final class FastClient: @unchecked Sendable {
             case .soundReady: onEvent(.soundReady)
             case .sound: onEvent(.sound(payload))
             case .capabilities:
-                if try Capabilities.decode(payload).contains(.compressedSound) { soundDecoder = SoundCodec.Decoder() }
+                let theirs = try Capabilities.decode(payload)
+                if theirs.contains(.compressedSound) { soundDecoder = SoundCodec.Decoder() }
                 var mine = Capabilities.mine
                 if soundDecoder == nil { mine.remove(.compressedSound) }
                 send(.capabilities, mine.encode())
+                if theirs.contains(.viewSize), let viewSize {
+                    var w = ByteWriter()
+                    w.u16(UInt16(clamping: viewSize.width)); w.u16(UInt16(clamping: viewSize.height))
+                    send(.viewSize, w.data)
+                }
             case .soundPacket:
                 if let data = soundDecoder?.decode(payload), !data.isEmpty { onEvent(.sound(data)) }
             case .wakeInfo: onEvent(.wakeInfo(try WakeInfo.decode(payload)))

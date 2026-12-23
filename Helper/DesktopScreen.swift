@@ -7,7 +7,11 @@ import ScreenCaptureKit
 final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     /// Larger displays are scaled down to this. The video encoder and an iPad both handle it with room to spare.
 
-    private let display: CGDirectDisplayID
+    /// The screen being shared. Changes when one is made to fit the iPad.
+    private var display: CGDirectDisplayID { lock.withLock { shown } }
+    private var shown: CGDirectDisplayID
+    private let real: CGDirectDisplayID
+    private let options: Options
     private let frames = DispatchQueue(label: "farside.capture", qos: .userInteractive)
     private let input = InputInjector()
     private let lock = NSLock()
@@ -27,7 +31,9 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var pasteboardSeen = NSPasteboard.general.changeCount
     private var size = (0, 0)
 
-    init(display: CGDirectDisplayID) { self.display = display }
+    struct Options: Sendable { var fitsViewer = false, hidesScreen = false }
+
+    init(display: CGDirectDisplayID, options: Options = Options()) { shown = display; real = display; self.options = options }
 
     // MARK: Picture
 
@@ -66,7 +72,10 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         try await stream.startCapture()
         if lock.withLock({ stopped }) { try? await stream.stopCapture(); return }
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "An iPad is viewing this Mac")
-        await MainActor.run { startWatching() }
+        await MainActor.run {
+            startWatching()
+            if options.hidesScreen { Stage.hide(for: self) }
+        }
     }
 
     func stop() {
@@ -80,6 +89,19 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         DispatchQueue.main.async { self.timer?.invalidate(); self.timer = nil }
         DisplaySize.restore(display, for: self)
+        DisplaySize.restore(real, for: self)
+        let owner = ObjectIdentifier(self)
+        DispatchQueue.main.async { Stage.end(for: owner) }
+    }
+
+    func fit(width: Int, height: Int) {
+        guard options.fitsViewer else { return }
+        Task { @MainActor in
+            guard let id = await Stage.fit(FittedScreen.sizes(width: width, height: height), for: self), !lock.withLock({ stopped }) else { return }
+            lock.withLock { shown = id }
+            size = (0, 0)                     // a new screen, even at the same size
+            followResolution()
+        }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {

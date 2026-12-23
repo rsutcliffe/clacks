@@ -26,6 +26,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     /// Starts sending the Mac's sound to `send`, or stops when nil. `stop` also ends it.
     func sound(_ send: (@Sendable (Data) -> Void)?)
     func wakeInfo() -> WakeInfo?
+    /// The viewer's size in points. A screen that can take its shape does.
+    func fit(width: Int, height: Int)
 }
 
 extension SharedScreen {
@@ -33,6 +35,7 @@ extension SharedScreen {
     public var hasSound: Bool { false }
     public func sound(_ send: (@Sendable (Data) -> Void)?) {}
     public func wakeInfo() -> WakeInfo? { nil }
+    public func fit(width: Int, height: Int) {}
 }
 
 public struct FastServerStatus: Sendable, Equatable {
@@ -270,6 +273,11 @@ final class FastSession: @unchecked Sendable {
                 sendSizes()
             case .capabilities:
                 theirs = try Capabilities.decode(payload)
+            case .viewSize:
+                var r = ByteReader(payload)
+                let width = Int(try r.u16()), height = Int(try r.u16())
+                guard (200...8_192).contains(width), (200...8_192).contains(height) else { throw LinkError.unexpected }
+                screen.fit(width: width, height: height)
             case .setSound:
                 soundEncoder = theirs.contains(.compressedSound) ? SoundCodec.Encoder() : nil
                 gate = SilenceGate()
