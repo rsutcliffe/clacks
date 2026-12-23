@@ -92,6 +92,37 @@ private final class Pixels: @unchecked Sendable {
         tunnel.close()
     }
 
+    @Test func theMacsFilesAreListedMovedAndNeverOverwritten() async throws {
+        let key = SSHKey(), server = try SSHServer(accepting: key)
+        let tunnel = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(key), known: try await identity(server, key))
+        defer { tunnel.close() }
+        let root = server.folder.appending(path: "files"), bin = server.folder.appending(path: "bin")
+        for folder in [root, bin] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let files = MacFiles(tunnel, root: root.path, trash: bin.path)
+
+        let big = Data((0..<2_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let source = server.folder.appending(path: "source"), back = server.folder.appending(path: "back")
+        try big.write(to: source)
+        let awkward = "it's $(touch nope) `a`;.bin"
+        try await files.makeFolder("a folder")
+        try await files.upload(source, to: "a folder/\(awkward)", replacing: false)
+        try await files.download("a folder/\(awkward)", to: back)
+        #expect(try Data(contentsOf: back) == big)
+        #expect(try await files.list("a folder").map(\.name) == [awkward])
+        #expect(try await files.info("a folder")?.isFolder == true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["a folder"])
+
+        try Data("keep".utf8).write(to: root.appending(path: "other"))
+        await #expect(throws: (any Error).self) { try await files.move("a folder/\(awkward)", to: "other") }
+        await #expect(throws: (any Error).self) { try await files.upload(source, to: "other", replacing: false) }
+        #expect(try String(contentsOf: root.appending(path: "other"), encoding: .utf8) == "keep")
+        #expect(try await files.list("").map(\.name).sorted() == ["a folder", "other"])
+
+        try await files.trash("other")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: bin.path).count == 1)
+        #expect(try await files.list("").map(\.name) == ["a folder"])
+    }
+
     @Test func screenSharingAndCommandsThroughTheTunnel() async throws {
         let key = SSHKey(), server = try SSHServer(accepting: key)
         let found = try await identity(server, key)

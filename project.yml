@@ -18,13 +18,14 @@ targets:
   Farside:
     type: application
     platform: iOS
-    sources: [App, Shared, Widgets/Shared]
+    sources: [App, Shared, Widgets/Shared, Files/Shared]
     entitlements:
       path: App/Farside.entitlements
       properties:
         com.apple.security.application-groups: [group.com.richardsutcliffe.farside]
     dependencies:
       - { target: FarsideWidgets }
+      - { target: FarsideFiles, destinationFilters: [iOS] }
       - { package: FarsideKit, product: RFB }
       - { package: FarsideKit, product: Tunnel }
       - { package: FarsideKit, product: FastLink }
@@ -85,6 +86,34 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+  FarsideFiles:
+    type: app-extension
+    platform: iOS
+    sources: [Files, Shared]
+    dependencies:
+      - { package: FarsideKit, product: Tunnel }
+      - { sdk: FileProvider.framework }
+    entitlements:
+      path: Files/FarsideFiles.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.richardsutcliffe.farside]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.files
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+    info:
+      path: Files/Info.plist
+      properties:
+        CFBundleDisplayName: Farside
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSLocalNetworkUsageDescription: Farside shows your Mac's files in the Files app.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.fileprovider-nonui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FilesExtension
+          NSExtensionFileProviderDocumentGroup: group.com.richardsutcliffe.farside
+          NSExtensionFileProviderSupportsEnumeration: true
   FarsideTests:
     type: bundle.unit-test
     platform: iOS

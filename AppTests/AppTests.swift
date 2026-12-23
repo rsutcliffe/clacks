@@ -2,6 +2,7 @@ import FastLink
 import Foundation
 import RFB
 import Testing
+import Tunnel
 @testable import Farside
 
 private func near(_ a: CGPoint, _ b: CGPoint, _ d: CGFloat = 0.001) -> Bool { abs(a.x - b.x) < d && abs(a.y - b.y) < d }
@@ -123,6 +124,28 @@ struct GlideTests {
         _ = try await ConnectMacIntent(mac).perform()
         #expect(Demand.shared.wanted == .connect(mac.id))
         Demand.shared.wanted = nil
+    }
+
+    @Test func aRenamedFolderKeepsItsNameToTheSystem() {
+        var names = Names()
+        let folder = names.id("a"), inside = names.id("a/b"), other = names.id("ab")
+        #expect(names.id("a") == folder)
+        names.move("a", to: "c")
+        #expect(names.path(folder) == "c" && names.path(inside) == "c/b" && names.path(other) == "ab")
+        names.forget(folder)
+        #expect(names.path(inside) == nil && names.path(other) == "ab")
+    }
+
+    @Test func whatFilesNeedsIsKeptWhereTheExtensionCanReadIt() throws {
+        let id = UUID().uuidString
+        defer { try? FilesMac.write(nil, id) }
+        let identity = try JSONDecoder().decode(HostIdentity.self, from: Data(#"{"publicKey":"ssh-ed25519 AAAA"}"#.utf8))
+        let mac = FilesMac(host: "studio.local", port: 22, username: "sam", password: "test-only", identity: identity)
+        try FilesMac.write(mac, id)
+        #expect(try FilesMac.read(id) == mac)
+        var computer = Computer()
+        computer.showsInFiles = true
+        #expect(try FilesShare.details(of: computer) == nil)         // never to a Mac not yet trusted
     }
 
     @Test func aJumpHostIsReadAsNameAddressAndPort() {
