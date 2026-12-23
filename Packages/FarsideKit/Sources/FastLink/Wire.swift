@@ -36,6 +36,8 @@ enum MessageType: UInt8 {
     case covered                              // only to a client that says it knows it
     case soundReady, setSound, sound, wakeInfo    // likewise
     case wake, woken                          // `wake` may come first instead of `hello`
+    case capabilities                         // both ways, only once each side knows the other speaks them
+    case soundPacket                          // compressed sound, only to a client that can take it
 }
 
 struct ByteWriter {
@@ -171,6 +173,17 @@ public struct PointerShape: Equatable, Sendable {
     }
 }
 
+/// What a side can do, as bits. Bytes after the first four are for later and ignored.
+/// New features add a bit here. The marks in `Hello` are frozen.
+struct Capabilities: OptionSet, Equatable {
+    var rawValue: UInt32
+    static let compressedSound = Capabilities(rawValue: 1 << 0)
+    static let mine: Capabilities = [.compressedSound]
+
+    func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
+    static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }
+}
+
 struct Hello: Equatable {
     var version: UInt32
     var deviceName: String
@@ -179,12 +192,14 @@ struct Hello: Equatable {
     var knowsCover = true
     /// Sound and waking.
     var knowsExtras = true
+    var knowsCapabilities = true
     // Older helpers look only at the last byte for sizes, so later marks go before it.
-    private static let sizesMark: UInt8 = 2, coverMark: UInt8 = 3, extrasMark: UInt8 = 4
+    private static let sizesMark: UInt8 = 2, coverMark: UInt8 = 3, extrasMark: UInt8 = 4, capabilitiesMark: UInt8 = 5
 
     func encode() -> Data {
         var w = ByteWriter()
-        w.u32(version); w.bytes(Data(deviceName.utf8.prefix(125)))
+        w.u32(version); w.bytes(Data(deviceName.utf8.prefix(124)))
+        if knowsCapabilities { w.u8(Self.capabilitiesMark) }
         if knowsExtras { w.u8(Self.extrasMark) }
         if knowsCover { w.u8(Self.coverMark) }
         if knowsSizes { w.u8(Self.sizesMark) }
@@ -195,7 +210,7 @@ struct Hello: Equatable {
         let version = try r.u32()
         let marks = r.remaining.reversed().prefix { $0 < 32 }
         return Hello(version: version, deviceName: try cleanName(r.remaining), knowsSizes: r.remaining.last == sizesMark,
-                     knowsCover: marks.contains(coverMark), knowsExtras: marks.contains(extrasMark))
+                     knowsCover: marks.contains(coverMark), knowsExtras: marks.contains(extrasMark), knowsCapabilities: marks.contains(capabilitiesMark))
     }
 }
 

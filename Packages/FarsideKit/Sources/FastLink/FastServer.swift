@@ -57,6 +57,7 @@ public final class FastServer: @unchecked Sendable {
     private var pending: [NWConnection] = []
     public var onStatus: (@MainActor (FastServerStatus) -> Void)?
     public var onProblem: (@MainActor (String) -> Void)?
+    var speaksCapabilities = true      // off in tests, to stand in for an older helper
     /// Wakes another Mac on this network for a paired device.
     public var sendWake: @Sendable ([String]) -> Void = { WakeSignal.send($0, to: ["255.255.255.255"]) }
 
@@ -154,7 +155,7 @@ public final class FastServer: @unchecked Sendable {
 
     private func begin(_ connection: NWConnection, _ hello: Hello) {
         current?.end()                                   // told, so two devices do not keep taking the Mac from each other
-        let session = FastSession(connection, name: hello.deviceName, knowsSizes: hello.knowsSizes, knowsCover: hello.knowsCover, knowsExtras: hello.knowsExtras, screen: makeScreen(), queue: queue)
+        let session = FastSession(connection, name: hello.deviceName, knowsSizes: hello.knowsSizes, knowsCover: hello.knowsCover, knowsExtras: hello.knowsExtras, knowsCapabilities: speaksCapabilities && hello.knowsCapabilities, screen: makeScreen(), queue: queue)
         session.onStatus = { [weak self] status in Task { @MainActor in self?.onStatus?(status) } }
         session.onProblem = { [weak self] in self?.report($0) }
         current = session
@@ -180,6 +181,10 @@ final class FastSession: @unchecked Sendable {
     private var sentCover = ""
     private let knowsExtras: Bool
     private var soundSends = 0
+    private let knowsCapabilities: Bool
+    private var theirs: Capabilities = []
+    private var gate = SilenceGate()
+    private var soundEncoder: SoundCodec.Encoder?
     private let screen: any SharedScreen
     private let queue: DispatchQueue
     var onStatus: ((FastServerStatus) -> Void)?
@@ -200,8 +205,8 @@ final class FastSession: @unchecked Sendable {
     private var roundTrips = LatencyStats(), ages = LatencyStats(), encodes = LatencyStats()
     private var bytesThisSecond = 0
 
-    init(_ connection: NWConnection, name: String, knowsSizes: Bool, knowsCover: Bool, knowsExtras: Bool, screen: any SharedScreen, queue: DispatchQueue) {
-        self.connection = connection; self.name = name; self.knowsSizes = knowsSizes; self.knowsCover = knowsCover; self.knowsExtras = knowsExtras; self.screen = screen; self.queue = queue
+    init(_ connection: NWConnection, name: String, knowsSizes: Bool, knowsCover: Bool, knowsExtras: Bool, knowsCapabilities: Bool, screen: any SharedScreen, queue: DispatchQueue) {
+        self.connection = connection; self.name = name; self.knowsSizes = knowsSizes; self.knowsCover = knowsCover; self.knowsExtras = knowsExtras; self.knowsCapabilities = knowsCapabilities; self.screen = screen; self.queue = queue
     }
 
     func start() {
@@ -233,9 +238,14 @@ final class FastSession: @unchecked Sendable {
         sendCover()                                       // before the sizes, so a remembered one is not applied under a cover
         sendSizes()
         if let shape = screen.pointerShape(fresh: true) { send(.pointerShape, shape.encode()) }
+        if knowsCapabilities { send(.capabilities, Capabilities.mine.encode()) }      // before the sound, so the answer comes first
         if knowsExtras {
             if screen.hasSound { send(.soundReady, Data()) }
-            if let info = screen.wakeInfo() { send(.wakeInfo, info.encode()) }
+            // Asking runs other programs, which must not hold up the picture.
+            DispatchQueue.global(qos: .utility).async { [weak self, screen, queue] in
+                guard let info = screen.wakeInfo() else { return }
+                queue.async { if let self, !self.closed, !self.ending { self.send(.wakeInfo, info.encode()) } }
+            }
         }
     }
 
@@ -258,7 +268,11 @@ final class FastSession: @unchecked Sendable {
                 screen.use(try ScreenSize.read(&r))
                 sentSizes = nil                            // always answered, so the iPad knows when nothing changed
                 sendSizes()
+            case .capabilities:
+                theirs = try Capabilities.decode(payload)
             case .setSound:
+                soundEncoder = theirs.contains(.compressedSound) ? SoundCodec.Encoder() : nil
+                gate = SilenceGate()
                 let forward: @Sendable (Data) -> Void = { [weak self] data in self?.queue.async { self?.sendSound(data) } }
                 screen.sound(payload.first == 1 ? forward : nil)
             default: throw LinkError.unexpected
@@ -361,9 +375,12 @@ final class FastSession: @unchecked Sendable {
 
     /// Dropped while the network is behind, so sound never piles up behind the picture.
     private func sendSound(_ data: Data) {
-        guard !closed, !ending, soundSends < 12 else { return }
-        soundSends += 1
-        connection.send(content: frame(.sound, data), completion: .contentProcessed { [weak self] _ in self?.soundSends -= 1 })
+        guard !closed, !ending, gate.passes(data), soundSends < 12 else { return }
+        let messages = soundEncoder.map { $0.encode(data).map { frame(.soundPacket, $0) } } ?? [frame(.sound, data)]
+        for message in messages {
+            soundSends += 1
+            connection.send(content: message, completion: .contentProcessed { [weak self] _ in self?.soundSends -= 1 })
+        }
     }
 
     private func sendCover() {

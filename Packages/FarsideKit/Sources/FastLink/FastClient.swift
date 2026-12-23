@@ -40,6 +40,8 @@ public final class FastClient: @unchecked Sendable {
     private var lastHeard = DispatchTime.now()
     private var watchdog: (any DispatchSourceTimer)?
     private var movesInFlight = 0
+    var speaksCapabilities = true      // off in tests, to stand in for an older app
+    private var soundDecoder: SoundCodec.Decoder?
     private var waitingMove: InputEvent?
 
     public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
@@ -98,6 +100,8 @@ public final class FastClient: @unchecked Sendable {
     /// Only after `soundReady`.
     public func useSound(_ on: Bool) { queue.async { self.send(.setSound, Data([on ? 1 : 0])) } }
 
+    var isDecodingSound: Bool { queue.sync { soundDecoder != nil } }
+
     /// The decoder lost its place.
     public func requestKeyframe() { queue.async { self.askForKeyframe() } }
 
@@ -125,7 +129,7 @@ public final class FastClient: @unchecked Sendable {
             switch state {
             case .ready:
                 guard connection.isProperlyEncrypted else { finish(.failure(LinkError.refused("The connection was not encrypted as expected."))); return }
-                send(.hello, Hello(version: FastLinkInfo.version, deviceName: deviceName).encode())
+                send(.hello, Hello(version: FastLinkInfo.version, deviceName: deviceName, knowsCapabilities: speaksCapabilities).encode())
             case .failed, .waiting: finish(.failure(LinkError.unreachable("The Mac helper is not reachable, or no longer accepts this device.")))
             default: break
             }
@@ -185,6 +189,13 @@ public final class FastClient: @unchecked Sendable {
             case .covered: onEvent(.covered(try cleanName(payload).isEmpty ? nil : cleanName(payload)))
             case .soundReady: onEvent(.soundReady)
             case .sound: onEvent(.sound(payload))
+            case .capabilities:
+                if try Capabilities.decode(payload).contains(.compressedSound) { soundDecoder = SoundCodec.Decoder() }
+                var mine = Capabilities.mine
+                if soundDecoder == nil { mine.remove(.compressedSound) }
+                send(.capabilities, mine.encode())
+            case .soundPacket:
+                if let data = soundDecoder?.decode(payload), !data.isEmpty { onEvent(.sound(data)) }
             case .wakeInfo: onEvent(.wakeInfo(try WakeInfo.decode(payload)))
             case .ended: finish(.success(()))
             default: throw LinkError.unexpected

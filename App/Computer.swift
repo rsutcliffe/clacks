@@ -79,6 +79,7 @@ enum Secrets {
         try Secrets.setPassword(nil, computer.id)
         try Secrets.setPairedKey(nil, computer.id)
         try? FileManager.default.removeItem(at: picture(computer.id))
+        loaded[computer.id] = nil
     }
 
     private func write(_ next: [Computer]) throws {
@@ -89,10 +90,19 @@ enum Secrets {
     // MARK: Last screens
 
     private func picture(_ id: UUID) -> URL { folder.appending(path: "\(id).jpg") }
-    func lastScreen(_ id: UUID) -> UIImage? { _ = pictureVersion; return UIImage(contentsOfFile: picture(id).path) }
+    /// Read from disk once. The cards ask every time they are drawn.
+    @ObservationIgnored private var loaded: [UUID: UIImage?] = [:]
+    func lastScreen(_ id: UUID) -> UIImage? {
+        _ = pictureVersion
+        if let known = loaded[id] { return known }
+        let image = UIImage(contentsOfFile: picture(id).path)
+        loaded[id] = .some(image)
+        return image
+    }
     func setLastScreen(_ image: UIImage, _ id: UUID) {
         guard computers.contains(where: { $0.id == id }) else { return }
         try? image.jpegData(compressionQuality: 0.7)?.write(to: picture(id), options: [.atomic, .completeFileProtection])
+        loaded[id] = nil
         pictureVersion += 1
     }
 }

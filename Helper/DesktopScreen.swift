@@ -21,6 +21,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var timer: Timer?
     @MainActor private var tick = 0
     private var shape: PointerShape?, shapeIsNew = false
+    @MainActor private var drawn: PointerDrawing?
     private var copied: String?
     private var soundCapture: MacSound?
     private var pasteboardSeen = NSPasteboard.general.changeCount
@@ -130,10 +131,12 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         // The iPad takes shapes up to 1024 pixels.
         let scale = min(CGFloat(size.0) / max(bounds.width, 1), 1024 / max(points.width, points.height, 1))
         guard let image = cursor.image.cgImage(forProposedRect: nil, context: nil, hints: [.ctm: NSAffineTransform(transform: AffineTransform(scale: scale))]),
+              let next = PointerDrawing(image, hotX: Int(cursor.hotSpot.x * scale), hotY: Int(cursor.hotSpot.y * scale)), next != drawn,
               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), png.count <= 512 * 1024 else { return }
-        let next = PointerShape(hotX: UInt16(clamping: Int(cursor.hotSpot.x * scale)), hotY: UInt16(clamping: Int(cursor.hotSpot.y * scale)),
+        drawn = next
+        let made = PointerShape(hotX: UInt16(clamping: next.hotX), hotY: UInt16(clamping: next.hotY),
                                 width: UInt16(clamping: max(1, Int(points.width * scale))), height: UInt16(clamping: max(1, Int(points.height * scale))), png: png)
-        lock.withLock { if next != shape { shape = next; shapeIsNew = true } }
+        lock.withLock { shape = made; shapeIsNew = true }
     }
 
     @MainActor private func readPasteboard() {

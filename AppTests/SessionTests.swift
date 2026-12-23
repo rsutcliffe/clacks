@@ -70,6 +70,21 @@ import UIKit
         #expect(store.computers.first?.lastUsed != nil)
     }
 
+    @Test func aMacsPictureIsKeptUntilItChanges() throws {
+        let store = ComputerStore(folder: .temporaryDirectory.appending(path: UUID().uuidString))
+        let computer = Computer(name: "Studio", host: "127.0.0.1")
+        try store.save(computer)
+        #expect(store.lastScreen(computer.id) == nil)
+        func image(_ side: CGFloat) -> UIImage { UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { $0.fill(CGRect(x: 0, y: 0, width: side, height: side)) } }
+        store.setLastScreen(image(10), computer.id)
+        let first = try #require(store.lastScreen(computer.id))
+        #expect(store.lastScreen(computer.id) === first)
+        store.setLastScreen(image(20), computer.id)
+        #expect(try #require(store.lastScreen(computer.id)).size.width > first.size.width)
+        try store.remove(computer)
+        #expect(store.lastScreen(computer.id) == nil)
+    }
+
     @Test func theHelperIsPreferredAndScreenSharingIsTheFallback() async throws {
         let desktop = FakeDesktop(width: 1600, height: 1000), mac = try FakeVNC(desktop: desktop)
         let port = Int(try await mac.start()), key = PairedKey.make()
