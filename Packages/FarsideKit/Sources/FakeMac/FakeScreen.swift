@@ -69,6 +69,9 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     public var otherAddresses: [String] = []
     public var apps: RunningApps?
     public var field: CGRect?
+    private var alone: UInt32 = 0
+    public func showWindow(app: UInt32) { alone = app == 0 || apps?.all.contains { $0.id == app } == true ? app : alone }
+    public func windowShown() -> UInt32 { alone }
     public func typingArea() -> CGRect? { field }
     public func runningApps() -> RunningApps? { apps }
     public func activate(app: UInt32) { if apps?.all.contains(where: { $0.id == app }) == true { apps?.current = app } }

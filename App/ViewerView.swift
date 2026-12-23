@@ -210,6 +210,7 @@ private struct ControlBar: View {
                 Picker("Open on the Mac", selection: Binding(get: { apps.current }, set: { session.showApp($0) })) {
                     ForEach(apps.all) { Text($0.name).tag($0.id) }
                 }.pickerStyle(.inline)
+                Toggle("Show only this app's window", systemImage: "macwindow", isOn: Binding(get: { session.windowApp != 0 }, set: { session.showWindow(app: $0 ? apps.current : 0) }))
             } else {
                 Text(session.route == .fast ? "Update the helper on this Mac to list its apps" : "The list of apps needs the Farside Helper")
             }

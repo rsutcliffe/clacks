@@ -21,6 +21,8 @@ public enum FastEvent: Sendable {
     case addresses([String])
     case displays(Displays)
     case apps(RunningApps)
+    /// The app whose window is shown on its own, 0 for the whole screen.
+    case window(UInt32)
     /// The box being typed in on the Mac, or none.
     case typingAt(CGRect?)
     /// The fingerprint to come back with over QUIC.
@@ -120,6 +122,9 @@ public final class FastClient: @unchecked Sendable {
 
     /// Only after `apps`.
     public func activate(app: UInt32) { queue.async { var w = ByteWriter(); w.u32(app); self.send(.useApp, w.data) } }
+
+    /// Only after `apps`. 0 shows the whole screen again.
+    public func showWindow(app: UInt32) { queue.async { var w = ByteWriter(); w.u32(app); self.send(.window, w.data) } }
 
     /// Only after `soundReady`.
     public func useSound(_ on: Bool) { queue.async { self.send(.setSound, Data([on ? 1 : 0])) } }
@@ -283,6 +288,9 @@ public final class FastClient: @unchecked Sendable {
                 guard payload.count == 32 else { throw LinkError.unexpected }
                 onEvent(.quic(Data(payload)))
             case .focus: onEvent(.typingAt(try FieldArea.decode(payload)))
+            case .window:
+                var r = ByteReader(payload)
+                onEvent(.window(try r.u32()))
             case .apps: onEvent(.apps(try RunningApps.decode(payload)))
             case .displays: onEvent(.displays(try Displays.decode(payload)))
             case .addresses: onEvent(.addresses(try Reach.decode(payload)))
