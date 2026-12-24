@@ -14,6 +14,8 @@ package final class StreamReader {
     private let transport: any ByteTransport
     private var chunk = Data()
     private var offset = 0
+    /// Told the size of each piece as it arrives, for showing how much is coming in.
+    package var onRead: ((Int) -> Void)?
 
     package init(_ transport: any ByteTransport) { self.transport = transport }
 
@@ -24,6 +26,7 @@ package final class StreamReader {
         while out.count < count {
             if offset == chunk.count {
                 chunk = try await transport.read()
+                onRead?(chunk.count)
                 offset = 0
                 continue
             }
@@ -40,6 +43,7 @@ package final class StreamReader {
         while left > 0 {
             if offset == chunk.count {
                 chunk = try await transport.read()
+                onRead?(chunk.count)
                 offset = 0
                 continue
             }

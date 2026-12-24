@@ -816,6 +816,23 @@ private final class Decoder: @unchecked Sendable {
         #expect(WakeSignal.packet("nonsense") == nil)
     }
 
+    @Test func aLockedScreenIsSaidToBeSo() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make(), heard = Box<Bool?>(nil)
+        let server = FastServer(port: 47_946, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.locked = true
+            return screen
+        }
+        server.start(keys: [key])
+        let client = FastClient(host: "127.0.0.1", port: 47_946, key: key, deviceName: "iPad") {
+            if case .locked(let locked) = $0 { heard.set(locked) }
+        }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect()
+        try await eventually("locked") { heard.now == true }
+    }
+
     @Test func aCoveredScreenIsNamed() async throws {
         let desktop = FakeDesktop(width: 1600, height: 1000), key = PairedKey.make(), heard = Box("")
         let server = FastServer(port: 47_944, serviceName: nil) {

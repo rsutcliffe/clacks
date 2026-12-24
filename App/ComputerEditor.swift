@@ -65,6 +65,9 @@ struct ComputerEditor: View {
                         }
                     }
                 }
+                Section {
+                    Toggle("Show connection stats", isOn: Binding(get: { computer.showsFrameRate ?? false }, set: { computer.showsFrameRate = $0 }))
+                } footer: { Text("A small card with frames a second, data and reply time, for finding out why this Mac feels slow.") }
                 if FilesShare.isOffered, computer.usesTunnel {
                     Section {
                         Toggle("Show in Files", isOn: Binding(get: { computer.showsInFiles ?? false }, set: { computer.showsInFiles = $0 }))

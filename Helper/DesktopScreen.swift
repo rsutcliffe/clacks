@@ -1,3 +1,4 @@
+import IOKit.pwr_mgt
 import AppKit
 import ApplicationServices
 import CoreMedia
@@ -24,6 +25,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     // Read on the main thread, where AppKit wants it, and handed over under the lock.
     private var timer: Timer?
     @MainActor private var tick = 0
+    @MainActor private var userActive = IOPMAssertionID(0)
     private var shape: PointerShape?, shapeIsNew = false
     @MainActor private var drawn: PointerDrawing?
     private var copied: Clip?
@@ -74,10 +76,17 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     }
 
     func start(onFrame: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void, onEnd: @escaping @Sendable () -> Void) async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let shared = content.displays.first(where: { $0.displayID == display }) else {
-            throw LinkError.refused("The chosen display is not connected.")
+        // A sleeping display cannot be captured, so wake it and give it a moment to come back.
+        var woken = IOPMAssertionID(0)
+        IOPMAssertionDeclareUserActivity("An iPad is connecting" as CFString, kIOPMUserActiveLocal, &woken)
+        var found: SCDisplay?
+        for attempt in 1...10 {
+            do { found = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).displays.first { $0.displayID == display } }
+            catch where attempt < 10 {}
+            if found != nil || attempt == 10 { break }
+            try await Task.sleep(for: .milliseconds(300))
         }
+        guard let shared = found else { throw LinkError.refused("The chosen display is not connected.") }
         let c = configuration()
         let stream = SCStream(filter: SCContentFilter(display: shared, excludingWindows: []), configuration: c, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)
@@ -155,12 +164,25 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             MainActor.assumeIsolated {
                 self.tick += 1
                 self.readShape()
+                if self.tick.isMultiple(of: 80) { self.holdLockScreen() }
                 if self.tick.isMultiple(of: 5) { self.readField(); self.followWindow() }
                 if self.tick.isMultiple(of: 10) { self.readPasteboard(); self.readScreens(); self.readApps(); self.followResolution() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    /// A locked Mac sleeps its display after a few seconds whatever else is asked, which ends the capture
+    /// halfway through the password. Every few seconds, say someone is there.
+    @MainActor private func holdLockScreen() {
+        guard isLocked() == true else { return }
+        IOPMAssertionDeclareUserActivity("An iPad is viewing the lock screen" as CFString, kIOPMUserActiveLocal, &userActive)
+    }
+
+    /// The session is marked only while it is locked.
+    func isLocked() -> Bool? {
+        (CGSessionCopyCurrentDictionary() as? [String: Any]).map { $0["CGSSessionScreenIsLocked"] as? Bool == true }
     }
 
     func pointer() -> PointerPosition {

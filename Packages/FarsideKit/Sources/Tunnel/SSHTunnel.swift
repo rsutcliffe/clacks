@@ -233,6 +233,19 @@ public final class SSHTunnel: @unchecked Sendable {
         String(decoding: try await run("LC_CTYPE=UTF-8 /usr/bin/pbpaste -Prefer txt"), as: UTF8.self)
     }
 
+    /// Whether the Mac is at its lock screen, nil when it cannot say.
+    public func isScreenLocked() async -> Bool? {
+        (try? await run("/usr/sbin/ioreg -n Root -d1 -a")).flatMap(Self.screenLocked)
+    }
+
+    /// The person at the Mac's screen is listed with a mark only while it is locked.
+    static func screenLocked(_ plist: Data) -> Bool? {
+        guard let root = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
+              let users = root["IOConsoleUsers"] as? [[String: Any]],
+              let here = users.first(where: { $0["kCGSSessionOnConsoleKey"] as? Bool == true }) else { return nil }
+        return here["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
     public func writeClipboard(_ text: String) async throws {
         _ = try await run("LC_CTYPE=UTF-8 /usr/bin/pbcopy", input: Data(text.utf8))
     }

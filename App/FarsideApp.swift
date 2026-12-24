@@ -20,6 +20,8 @@ struct Root: View {
     @State private var session: Session?
     @State private var isUnlocked = false
     @State private var lockProblem: String?
+    /// Asked for while locked. Opened once the person has been recognised.
+    @State private var waiting: Computer?
     @State private var toast: Toast?
     @AppStorage("needsUnlock") private var needsUnlock = false
     @Environment(\.scenePhase) private var phase
@@ -62,6 +64,7 @@ struct Root: View {
             if let session { session.sendWaiting() } else { toast = .success("Open a Mac to send \(kept.lastPathComponent) to it") }
         }
         .onChange(of: isLocked || phase == .background, initial: true) { _, hidden in ExternalDisplay.shared.isCovered = hidden }
+        .onChange(of: isLocked || phase != .active, initial: true) { _, hidden in session?.screen.isBlocked = hidden }
         .onChange(of: phase, initial: true) { _, now in
             switch now {
             case .active:
@@ -76,11 +79,15 @@ struct Root: View {
             default: session?.screen.releaseEverything()           // a key held while Control Centre opens would stay down
             }
         }
-        .onChange(of: isUnlocked) { if isUnlocked { session?.returnToScreen() } }
+        .onChange(of: isUnlocked) {
+            guard isUnlocked else { return }
+            if let next = waiting { waiting = nil; open(next) } else { session?.returnToScreen() }
+        }
     }
 
     /// Also switches: the last Mac is let go before the next is asked.
     private func open(_ computer: Computer) {
+        guard !isLocked else { waiting = computer; return }
         session?.stop()
         let next = Session(computer, store: store)
         session = next

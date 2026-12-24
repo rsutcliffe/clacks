@@ -112,6 +112,7 @@ struct Shortcut: Identifiable {
 struct ShortcutDeck: View {
     let session: Session
     @AppStorage("deck") private var chosen = Shortcut.usual
+    @AppStorage("ownShortcuts") private var own = ""
 
     private var ids: Set<String> { Set(chosen.split(separator: ",").map(String.init)) }
 
@@ -119,7 +120,7 @@ struct ShortcutDeck: View {
         VStack(spacing: 14) {
             Text("Your Mac is on the other screen. Use this one as its trackpad.").font(.footnote).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 10)], spacing: 10) {
-                ForEach(Shortcut.all.filter { ids.contains($0.id) }) { shortcut in
+                ForEach(Shortcut.all.filter { ids.contains($0.id) } + OwnShortcut.load(own).map(\.shortcut)) { shortcut in
                     Button { session.screen.tapKey(shortcut.hid, shortcut.modifiers, character: shortcut.character) } label: { face(shortcut.title, shortcut.symbol) }
                         .buttonStyle(.plain).disabled(session.isViewOnly)
                 }

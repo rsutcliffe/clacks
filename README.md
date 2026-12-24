@@ -21,7 +21,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Magic Keyboard, mouse and trackpad.** The Mac's own pointer replaces the iPad's. Right-click, scrolling and Command shortcuts go to the Mac. iPadOS keeps a few for itself, such as Command-Tab, so those have buttons.
 - **Touch.** Tap to click, tap with two fingers to right-click, hold to drag, slide to scroll, pinch to zoom. Apple Pencil is a precise pointer.
 - **Screen size.** Make everything on the Mac larger, with the size that best suits your device suggested first. Farside remembers it, and the Mac goes back to its own size when you leave. Needs the secure tunnel or the helper. Farside checks that the picture really changed, and tells you when another full-screen app is covering the Mac's screen.
-- **Speed on show.** The control bar shows frames a second. When Standard stays slow, Farside turns on Less data and offers to install the helper.
+- **Speed on show.** Turn on Show connection stats for a Mac (or tap its name on the control bar) for frames a second, data received and reply time. When Standard stays slow, Farside turns on Less data and offers to install the helper.
 - **Sound** from the Mac, with a mute button, through the helper.
 - **Wakes a sleeping Mac.** The signal goes from your device and from your other Macs that are awake. It needs Wake for network access on, one earlier visit, and the same network. It cannot wake a Mac that is shut down or a laptop with its lid closed.
 - **A screen shaped like your iPad** (helper option, off to start): no black bars, and it works on a Mac with no monitor. A second option blacks out the Mac's own screen while you view it. The first uses a part of macOS that Apple does not publish, so a macOS update could break it.
@@ -49,7 +49,12 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Scrolling** glides after a flick and keeps up with your finger. Its speed is in Settings.
 - **Trackpad mode.** Slide anywhere to move the pointer. This is how iPhone starts.
 - **Key row.** Command, Option, Control and Shift apply to the next key. Tap again to keep one held.
-- **Reconnects by itself** after a network drop or a trip to another app.
+- **Unlock with Face ID.** Unlock Mac types your saved password on the lock screen, and only there.
+- **Your own shortcuts.** Make keyboard shortcuts in Settings and send them from the Apps menu.
+- **Choose your buttons.** Put away the control bar buttons you do not use.
+- **A quick look elsewhere costs nothing.** Farside stays connected for the short while iPadOS allows after you leave it.
+- **Reconnects by itself** after a network drop or a longer trip to another app.
+- **Not left open.** After 15 minutes without use (your choice in Settings, or never) Farside warns you, then locks the Mac and disconnects. Behind the Face ID cover, nothing you type reaches the Mac. A Mac shown in Files can be browsed there without that cover.
 - **Private.** Passwords and keys stay in the Keychain on the device. There is no account, no analytics and no server. A Mac whose SSH identity has changed is blocked until you decide.
 
 ## Set up the Mac

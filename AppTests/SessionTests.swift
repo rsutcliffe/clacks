@@ -77,6 +77,72 @@ import UIKit
         #expect(store.computers.first?.lastUsed != nil)
     }
 
+    @Test func aShortTripAwayKeepsTheConnectionAndALongOneMakesItAgain() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), mac = try FakeVNC(desktop: desktop)
+        let port = Int(try await mac.start())
+        defer { mac.stop() }
+        let computer = Computer(name: "Test", host: "127.0.0.1", username: "test", screenSharingPort: port, usesTunnel: false)
+        let (session, _, window) = try visit(computer, password: "test")
+        defer { session.stop(); window.isHidden = true }
+        session.connectUnencrypted()
+        try await eventually("connects") { session.phase == .live }
+
+        session.leaveScreen()
+        #expect(session.phase == .live)                    // still there while iPadOS allows it
+        session.returnToScreen()
+        #expect(session.phase == .live)
+
+        session.leaveScreen()
+        session.disconnectForNow()                         // the time allowed has run out
+        #expect(session.phase == .reconnecting)
+        session.returnToScreen()
+        try await eventually("comes back") { session.phase == .live }
+    }
+
+    @Test func anUnusedConnectionIsEndedAndTheMacLocked() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), mac = try FakeVNC(desktop: desktop)
+        let port = Int(try await mac.start())
+        defer { mac.stop() }
+        let computer = Computer(name: "Test", host: "127.0.0.1", username: "test", screenSharingPort: port, usesTunnel: false)
+        let (session, _, window) = try visit(computer, password: "test")
+        defer { session.stop(); window.isHidden = true }
+        session.connectUnencrypted()
+        try await eventually("connects") { session.phase == .live }
+
+        session.screen.lastUse = .now
+        session.idleLimit = 4                              // only now, so that a slow connection is not ended first
+        try await eventually("warns first") { session.idleSecondsLeft != nil }
+        session.keepOn()
+        #expect(session.idleSecondsLeft == nil)
+        #expect(session.phase == .live)
+
+        session.isViewOnly = true                          // the lock is sent even so
+        try await eventually("ends by itself") { session.phase == .idle(minutes: 0) }
+        try await eventually("locks the Mac") { desktop.events.contains { $0.hasPrefix("shortcut") && $0.hasSuffix("+q") && $0.contains("control") && $0.contains("command") } }
+    }
+
+    @Test func nothingIsTypedBehindTheLockCover() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), mac = try FakeVNC(desktop: desktop)
+        let port = Int(try await mac.start())
+        defer { mac.stop() }
+        let computer = Computer(name: "Test", host: "127.0.0.1", username: "test", screenSharingPort: port, usesTunnel: false)
+        let (session, _, window) = try visit(computer, password: "test")
+        defer { session.stop(); window.isHidden = true }
+        session.connectUnencrypted()
+        try await eventually("connects") { session.phase == .live }
+        #expect(session.screen.isFirstResponder)
+
+        session.screen.isBlocked = true
+        #expect(!session.screen.isFirstResponder)          // a hardware keyboard has nowhere to type
+        #expect(!session.screen.becomeFirstResponder())
+        session.screen.insertText("secret")
+        session.screen.tapKey(0x04, character: "a")
+        session.screen.isBlocked = false
+        #expect(session.screen.isFirstResponder)
+        session.screen.insertText("!")
+        try await eventually("only what came after") { desktop.typedText == "!" }
+    }
+
     @Test func aMacsPictureIsKeptUntilItChanges() throws {
         let store = ComputerStore(folder: .temporaryDirectory.appending(path: UUID().uuidString))
         let computer = Computer(name: "Studio", host: "127.0.0.1")

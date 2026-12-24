@@ -12,6 +12,7 @@ struct ViewerView: View {
     let open: (Computer) -> Void
     let close: () -> Void
     @State private var keyRowHeight: CGFloat = 0
+    @State private var password = ""
 
     var body: some View {
         ZStack {
@@ -28,6 +29,8 @@ struct ViewerView: View {
                     HStack(spacing: 14) { ProgressView(); Text("Waiting for the first picture").font(.headline) }
                         .padding(22).background(Color.card, in: .rect(cornerRadius: 20))
                 }
+                if session.showsStats { StatsCard(session: session) }
+                if let seconds = session.idleSecondsLeft { StillThere(seconds: seconds, stay: session.keepOn) }
                 ControlBar(session: session, macs: macs, open: open, close: close).padding(.bottom, keyRowHeight)
                 if session.showsKeyboard {
                     KeyRow(session: session)
@@ -43,6 +46,15 @@ struct ViewerView: View {
         .confirmationDialog("Install Farside Helper on \(session.computer.name)?", isPresented: $session.asksToInstallHelper, titleVisibility: .visible) {
             Button("Install") { session.installHelper() }
         } message: { Text(HelperSetup.whatHappens) }
+        .alert("Password for \(session.computer.name)", isPresented: asking(.password)) {
+            SecureField("Mac password", text: $password)
+            Button("Cancel", role: .cancel) { password = "" }
+            Button("Save and Unlock") { session.savePassword(password); password = "" }
+        } message: { Text("Kept in this device's Keychain, and typed only after Face ID, Touch ID or your passcode.") }
+        .alert("Is \(session.computer.name) locked?", isPresented: asking(.cannotTell)) {
+            Button("Cancel", role: .cancel) {}
+            Button("Type Password") { session.unlockMac(evenIfUnsure: true) }
+        } message: { Text("Farside cannot tell. Carry on only if you can see the lock screen, or the password could be typed somewhere else. Updating Farside Helper on that Mac lets Farside check.") }
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
@@ -50,12 +62,66 @@ struct ViewerView: View {
         .defersSystemGestures(on: .all)
         #endif
     }
+
+    private func asking(_ question: Session.UnlockQuestion) -> Binding<Bool> {
+        Binding(get: { session.unlockQuestion == question }, set: { if !$0 && session.unlockQuestion == question { session.unlockQuestion = nil } })
+    }
 }
 
 private struct ScreenHost: UIViewRepresentable {
     let view: ScreenView
     func makeUIView(context: Context) -> ScreenView { view }
     func updateUIView(_ view: ScreenView, context: Context) {}
+}
+
+private struct StillThere: View {
+    let seconds: Int
+    let stay: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Still there?").font(.title3.weight(.bold))
+            Text("Disconnecting in \(seconds) seconds because Farside has not been used.").multilineTextAlignment(.center).monospacedDigit()
+            Button("Stay Connected", action: stay).prominent().controlSize(.large)
+        }
+        .padding(24)
+        .frame(maxWidth: 340)
+        .background(.regularMaterial, in: .rect(cornerRadius: 20))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: Connection stats
+
+private struct StatsCard: View {
+    let session: Session
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 16) {
+                Text("Connection").font(.footnote.weight(.semibold))
+                Spacer()
+                Button { session.showsStats = false } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(minWidth: 44, minHeight: 32).contentShape(.rect) }
+                    .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel("Hide connection stats")
+            }
+            row("Route", session.route.map { $0 == .fast ? "Helper, encrypted" : $0 == .secure ? "Screen Sharing, encrypted" : "Screen Sharing, not encrypted" })
+            row("Frames a second", session.framesPerSecond.map(String.init) ?? "0")
+            row("Receiving", session.bytesPerSecond.map { "\(Int64($0).formatted(.byteCount(style: .binary)))/s" })
+            row("Picture", session.size.width > 0 ? "\(Int(session.size.width)) by \(Int(session.size.height))".replacing(",", with: "") : nil)
+            row("Reply time", session.roundTrip.map { "\($0) ms" })
+        }
+        .font(.footnote.monospacedDigit())
+        .padding(14)
+        .frame(width: 280)
+        .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func row(_ name: String, _ value: String?) -> some View {
+        HStack { Text(name).foregroundStyle(.secondary); Spacer(); Text(value ?? "Not known") }
+            .accessibilityElement(children: .combine)
+    }
 }
 
 // MARK: Control bar
@@ -71,6 +137,9 @@ private struct ControlBar: View {
     @State private var size = CGSize.zero
     /// Tucked away to a small tab, only when the person says so.
     @AppStorage("barTucked") private var isTucked = false
+    @AppStorage("barHidden") private var hidden = ""
+    @AppStorage("ownShortcuts") private var ownShortcuts = ""
+    private func shows(_ button: BarButton) -> Bool { !BarButton.hidden(hidden).contains(button) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Side: String { case top, leading, bottom, trailing }
@@ -141,56 +210,62 @@ private struct ControlBar: View {
     }
 
     @ViewBuilder private var controls: some View {
-        if let displays = session.displays, let next = displays.next, displays.all.count > 1 {
+        if shows(.screen), let displays = session.displays, let next = displays.next, displays.all.count > 1 {
             item("Screen\n\(displays.position) of \(displays.all.count)", "display.2") { session.showScreen(next.id) }
                 .accessibilityHint("Shows \(next.name) instead")
         }
-        item("Keys", "keyboard", on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly)
-        item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.usesTrackpad.toggle() }
-            .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
-        item("Look only", session.isViewOnly ? "eye.fill" : "eye", on: session.isViewOnly) { session.isViewOnly.toggle() }
-        item(session.isZoomed ? "Fit" : "Zoom", session.isZoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass") {
+        if shows(.keys) || session.showsKeyboard { item("Keys", "keyboard", on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
+        if shows(.pointer) {
+            item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.usesTrackpad.toggle() }
+                .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
+        }
+        if shows(.lookOnly) || session.isViewOnly { item("Look only", session.isViewOnly ? "eye.fill" : "eye", on: session.isViewOnly) { session.isViewOnly.toggle() } }
+        if shows(.zoom) { item(session.isZoomed ? "Fit" : "Zoom", session.isZoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass") {
             if session.isZoomed { session.screen.showAll() } else { session.screen.zoom(by: 2) }
+        } }
+        if shows(.unlockMac), session.route == .fast || session.route == .secure {
+            item("Unlock Mac", "lock.open.rotation", on: session.macIsLocked == true) { session.unlockMac() }.disabled(session.isViewOnly)
+                .accessibilityHint("Types your password on the Mac's lock screen after Face ID")
         }
         appsItem
-        sizeItem
-        item(session.route == .open ? "Type" : "Paste", "document.on.clipboard") { session.pasteToMac() }.disabled(session.isViewOnly)
-            .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
-        if session.route != .open { item("Copy", "document.on.document") { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
-        if let canSpeak = session.canSpeak {
+        if shows(.screenSize) { sizeItem }
+        if shows(.paste) {
+            item(session.route == .open ? "Type" : "Paste", "document.on.clipboard") { session.pasteToMac() }.disabled(session.isViewOnly)
+                .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
+        }
+        if shows(.copy), session.route != .open { item("Copy", "document.on.document") { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
+        if let canSpeak = session.canSpeak, shows(.microphone) || session.isSpeaking {
             item(canSpeak ? (session.isSpeaking ? "Mic on" : "Mic off") : "Set up\non Mac", canSpeak && session.isSpeaking ? "mic.fill" : "mic.slash", on: session.isSpeaking) { session.toggleMic() }
                 .disabled(!canSpeak)
                 .accessibilityLabel(canSpeak ? "Microphone" : "Microphone, install it from Farside Helper on the Mac")
                 .accessibilityHint("Lets apps on the Mac hear you")
         }
-        if session.route == .fast && session.canSound {
+        if !shows(.sound) {
+        } else if session.route == .fast && session.canSound {
             item(session.usesSound ? "Sound" : "Muted", session.usesSound ? "speaker.wave.2" : "speaker.slash") { session.usesSound.toggle() }
                 .accessibilityHint("Plays the Mac's sound on this device")
         } else if session.route != nil {
             item(session.route == .fast ? "Update\nhelper" : "Needs\nhelper", "speaker.slash") {}.disabled(true)
                 .accessibilityLabel(session.route == .fast ? "Sound, update the helper on this Mac to use it" : "Sound, needs the Farside Helper")
         }
-        if session.route != .fast {
+        if shows(.lessData), session.route != .fast {
             item("Less data", "gauge.with.dots.needle.33percent", on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
         }
         if let route = session.route {
-            // An explicit break: the bar is measured before the text wraps, and would come out too short.
-            face([route.name.replacing(" ", with: "\n"), session.framesPerSecond.map { "\($0) fps" }].compactMap { $0 }.joined(separator: "\n"), route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
+            face(nil, route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
                 .foregroundStyle(route == .open ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.75)))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(route == .fast ? "Connected through the Mac helper, encrypted" : route == .secure ? "Connected through Screen Sharing, encrypted" : "Connected through Screen Sharing, not encrypted")
-                .accessibilityValue(session.framesPerSecond.map { "\($0) frames a second" } ?? "")
         }
     }
 
     /// Which Mac this is. Never scrolls out of sight.
-    @ViewBuilder private var nameItem: some View {
-        let label = face(session.computer.name.onTwoLines, "desktopcomputer")
-        if macs.count > 1 {
-            MacMenu(current: session.computer, macs: macs, open: open) { label.contentShape(.rect) }
-                .buttonStyle(.plain).hoverEffect(.highlight)
-                .accessibilityLabel("\(session.computer.name), switch to another Mac")
-        } else { label.accessibilityElement(children: .ignore).accessibilityLabel(session.computer.name) }
+    private var nameItem: some View {
+        MacMenu(current: session.computer, macs: macs, stats: $session.showsStats, open: open) {
+            face(session.computer.name.onTwoLines, "desktopcomputer").contentShape(.rect)
+        }
+        .buttonStyle(.plain).hoverEffect(.highlight)
+        .accessibilityLabel(macs.count > 1 ? "\(session.computer.name), switch to another Mac" : session.computer.name)
     }
 
     private var sizeItem: some View {
@@ -207,7 +282,7 @@ private struct ControlBar: View {
             } else {
                 Text(session.route == .open ? "Needs the secure tunnel or the Farside Helper" : session.sizesProblem ?? "Asking the Mac which sizes it has")
             }
-        } label: { face("Screen\nsize", session.isChangingSize ? "hourglass" : "textformat.size").contentShape(.rect) }
+        } label: { face(nil, session.isChangingSize ? "hourglass" : "textformat.size").contentShape(.rect) }
             .menuOrder(.fixed)
             .buttonStyle(.plain).hoverEffect(.highlight)
             .disabled(session.isChangingSize)
@@ -232,43 +307,51 @@ private struct ControlBar: View {
                 }
             }
             Toggle("Game controller as keys and mouse", systemImage: "gamecontroller", isOn: Binding(get: { session.padIsOn }, set: { _ in session.togglePad() }))
+            Menu("Choose buttons", systemImage: "slider.horizontal.3") { ButtonChooser() }
+                .menuActionDismissBehavior(.disabled)
             Section("Mac shortcuts") {
                 Button("Spotlight", systemImage: "magnifyingglass") { session.screen.tapKey(0x2C, .command) }
                 Button("Mission Control", systemImage: "rectangle.3.group") { session.screen.tapKey(0x52, .control) }
                 Button("This app's windows", systemImage: "macwindow.on.rectangle") { session.screen.tapKey(0x51, .control) }
                 Button("Desktop to the left", systemImage: "arrow.left") { session.screen.tapKey(0x50, .control) }
                 Button("Desktop to the right", systemImage: "arrow.right") { session.screen.tapKey(0x4F, .control) }
+                ForEach(OwnShortcut.load(ownShortcuts).map(\.shortcut)) { one in
+                    Button(one.title, systemImage: one.symbol) { session.screen.tapKey(one.hid, one.modifiers, character: one.character) }
+                }
             }
-        } label: { face("Apps", "square.grid.2x2").contentShape(.rect) }
+        } label: { face(nil, "square.grid.2x2").contentShape(.rect) }
             .menuOrder(.fixed)
             .buttonStyle(.plain).hoverEffect(.highlight)
             .disabled(session.isViewOnly)
     }
 
-    private var tuckItem: some View { item("Hide bar", "arrow.down.right.and.arrow.up.left.circle") { isTucked = true } }
+    @ViewBuilder private var tuckItem: some View {
+        if shows(.hide) { item("Hide bar", "arrow.down.right.and.arrow.up.left.circle") { isTucked = true } }
+    }
 
     /// Never scrolls out of sight.
     private var closeItem: some View { item("Close", "xmark", action: close) }
 
     private func item(_ title: String, _ symbol: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            face(title, symbol)
+            face(nil, symbol)
                 .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                 .background(on ? AnyShapeStyle(Color.coral) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 16))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
-        .accessibilityLabel(title)
+        .accessibilityLabel(title.replacing("\n", with: " "))
+        .help(title.replacing("\n", with: " "))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func face(_ title: String, _ symbol: String) -> some View {
+    private func face(_ title: String?, _ symbol: String) -> some View {
         VStack(spacing: 3) {
             Image(systemName: symbol).font(.system(size: 18, weight: .medium)).frame(height: 22)
-            Text(title).font(.caption2.weight(.medium)).lineLimit(3).multilineTextAlignment(.center)
+            if let title { Text(title).font(.caption2.weight(.medium)).lineLimit(3).multilineTextAlignment(.center) }
         }
-        .frame(minWidth: 54, minHeight: 52)
+        .frame(minWidth: 48, minHeight: 48)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 76)
     }
@@ -278,6 +361,7 @@ private struct ControlBar: View {
 private struct MacMenu<Face: View>: View {
     let current: Computer
     let macs: [Computer]
+    var stats: Binding<Bool>?
     let open: (Computer) -> Void
     @ViewBuilder let face: Face
 
@@ -286,6 +370,7 @@ private struct MacMenu<Face: View>: View {
             Picker("Switch to", selection: Binding(get: { current.id }, set: { id in if id != current.id, let next = macs.first(where: { $0.id == id }) { open(next) } })) {
                 ForEach(macs.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }) { Text($0.name).tag($0.id) }
             }.pickerStyle(.inline)
+            if let stats { Toggle("Connection stats", systemImage: "chart.xyaxis.line", isOn: stats) }
         } label: { face }.menuOrder(.fixed)
     }
 }
@@ -401,6 +486,10 @@ private struct StatusCard: View {
             title("Could not connect to \(session.computer.name)")
             detail(text)
             buttons("Try Again") { session.start() }
+        case .idle(let minutes):
+            title("Disconnected from \(session.computer.name)")
+            detail("Farside was not used for \(minutes) minutes.")
+            buttons("Reconnect") { session.start() }
         case .ended:
             title("The Mac ended the connection")
             detail("Someone chose Disconnect there, or another device connected.")

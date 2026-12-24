@@ -29,6 +29,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     func use(_ size: ScreenSize)
     /// The app filling the whole screen over everything else, so that its picture is all there is to see. Called every second.
     func coveredBy() -> String?
+    /// Whether the Mac is at its lock screen, nil when that cannot be told. Called every second.
+    func isLocked() -> Bool?
     var hasSound: Bool { get }
     /// Starts sending the Mac's sound to `send`, or stops when nil. `stop` also ends it.
     func sound(_ send: (@Sendable (Data) -> Void)?)
@@ -57,6 +59,7 @@ public protocol SharedScreen: AnyObject, Sendable {
 
 extension SharedScreen {
     public func coveredBy() -> String? { nil }
+    public func isLocked() -> Bool? { nil }
     public var hasSound: Bool { false }
     public func sound(_ send: (@Sendable (Data) -> Void)?) {}
     public func wakeInfo() -> WakeInfo? { nil }
@@ -297,6 +300,7 @@ final class FastSession: @unchecked Sendable {
     private var sentArea = Data()
     private let knowsCover: Bool
     private var sentCover = ""
+    private var sentLocked: Bool?
     private let knowsExtras: Bool
     private var soundSends = 0
     private let knowsCapabilities: Bool
@@ -414,6 +418,7 @@ final class FastSession: @unchecked Sendable {
                 sendSizes()
             case .capabilities:
                 theirs = try Capabilities.decode(payload)
+                sendLocked()
                 sendDisplays()
                 sendApps()
                 if theirs.contains(.microphone) { send(.micReady, Data([screen.hasMicrophone ? 1 : 0])) }
@@ -576,6 +581,12 @@ final class FastSession: @unchecked Sendable {
         send(.covered, Data(cover.utf8))
     }
 
+    private func sendLocked() {
+        guard theirs.contains(.lockState), let locked = screen.isLocked(), locked != sentLocked else { return }
+        sentLocked = locked
+        send(.locked, Data([locked ? 1 : 0]))
+    }
+
     private func sendDisplays() {
         guard theirs.contains(.displays), let displays = screen.displays(), displays != sentDisplays else { return }
         sentDisplays = displays
@@ -626,6 +637,7 @@ final class FastSession: @unchecked Sendable {
     private func everySecond() {
         send(.heartbeat, Data())
         sendCover()
+        sendLocked()
         sendDisplays()
         sendApps()
         sendSizes()

@@ -2,6 +2,7 @@ import AVFoundation
 import AVFAudio
 import FastLink
 import GameController
+import LocalAuthentication
 import Network
 import Observation
 import RFB
@@ -17,6 +18,8 @@ import UniformTypeIdentifiers
         case trust(HostIdentity, changed: Bool, jump: Bool = false)
         case signIn(String?)
         case problem(String), ended
+        /// Ended because nobody used it for this many minutes.
+        case idle(minutes: Int)
         /// The helper cannot be reached, and Screen Sharing is set up without the tunnel.
         case unencrypted
     }
@@ -50,10 +53,34 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var wakingUntil: Date?
     /// The app filling the Mac's screen, when one is. Changing size would not help then.
     private(set) var coveredBy: String?
+    /// As the helper last said. Nil with an older helper, or without one.
+    private(set) var macIsLocked: Bool?
+    /// Something to ask before the password can be typed.
+    var unlockQuestion: UnlockQuestion?
+    enum UnlockQuestion { case password, cannotTell }
     private(set) var sizesProblem: String?
     private(set) var isChangingSize = false
     /// Pictures drawn in the last second. Nil while nothing on the Mac is changing.
     private(set) var framesPerSecond: Int?
+    /// For the connection stats card.
+    private(set) var bytesPerSecond: Int?
+    private(set) var roundTrip: Int?
+    var showsStats: Bool {
+        get { computer.showsFrameRate == true }
+        set {
+            var next = computer
+            next.showsFrameRate = newValue
+            save(next)
+        }
+    }
+    /// Set in the last minute before an unused connection is ended.
+    private(set) var idleSecondsLeft: Int?
+    /// How long without use before the connection ends. Nil never. Tests set their own.
+    @ObservationIgnored var idleLimit: TimeInterval? = {
+        let minutes = UserDefaults.standard.object(forKey: "idleMinutes") as? Int ?? 15
+        return minutes > 0 ? TimeInterval(minutes * 60) : nil
+    }()
+    @ObservationIgnored private var idleWatch: Task<Void, Never>?
     var toast: Toast?
     var asksToInstallHelper = false
     @ObservationIgnored private var offeredHelper = false
@@ -76,7 +103,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var sizeBefore = CGSize.zero
     @ObservationIgnored private var everLive = false
     @ObservationIgnored private var acceptsUnencrypted = false
-    @ObservationIgnored private var size = CGSize.zero
+    @ObservationIgnored private(set) var size = CGSize.zero
     @ObservationIgnored private var pasteboardSent = -1
     @ObservationIgnored private var macClipboard: Clip?
     /// The helper takes pictures, links and styled text.
@@ -90,6 +117,8 @@ import UniformTypeIdentifiers
     /// Moving to the helper now, or already tried this visit: once only, so a helper that cannot show the screen is not retried for ever.
     @ObservationIgnored private var isSwitching = false
     @ObservationIgnored private var hasSwitched = false
+    /// When the person last touched the Mac over Screen Sharing.
+    @ObservationIgnored private var lastInput = Date.distantPast
     @ObservationIgnored private var video: VideoFeed?
     /// The Mac's screens, when its helper says there is more than one.
     private(set) var displays: Displays?
@@ -128,6 +157,13 @@ import UniformTypeIdentifiers
         tearDown()
         isSwitching = false; hasSwitched = false
         work = Task { [weak self] in await self?.stayConnected() }
+        idleWatch?.cancel()
+        idleWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                await self?.checkIdle()
+            }
+        }
     }
 
     func stop() {
@@ -135,20 +171,67 @@ import UniformTypeIdentifiers
         screen.releaseEverything()                         // before the cancel, which closes the connection
         work?.cancel()
         work = nil
+        idleWatch?.cancel(); idleWatch = nil
+        idleSecondsLeft = nil
         tearDown()
+        endGrace()
         showsKeyboard = false
     }
 
-    /// iPadOS stops the network soon after the app leaves the screen, so close properly and come back afterwards.
+    /// Stays connected for as long as iPadOS lets an app carry on after it leaves the screen, so a quick look
+    /// elsewhere costs no reconnecting. The network stops soon after that, so then close properly.
     func leaveScreen() {
-        guard work != nil else { return }
+        guard work != nil, grace == .invalid else { return }
         switch phase { case .live, .reconnecting, .connecting: break; default: return }
+        screen.releaseEverything()
+        stopMic()                                          // nothing is heard from a room that was left
+        grace = UIApplication.shared.beginBackgroundTask(withName: "Stay connected") { [weak self] in self?.disconnectForNow() }
+        if grace == .invalid { disconnectForNow() }
+    }
+    func returnToScreen() {
+        endGrace()
+        guard isAway else { return }
+        isAway = false
+        // Time spent elsewhere counts, so coming back cannot restart the clock.
+        if let idleLimit, Date.now.timeIntervalSince(screen.lastUse) >= idleLimit { phase = .idle(minutes: Int(idleLimit / 60)) } else { start() }
+    }
+
+    /// The person is still there.
+    func keepOn() { screen.lastUse = .now; idleSecondsLeft = nil }
+
+    private func checkIdle() async {
+        guard let idleLimit, work != nil else { return }
+        switch phase { case .live, .reconnecting, .connecting: break; default: idleSecondsLeft = nil; return }
+        let left = idleLimit - Date.now.timeIntervalSince(screen.lastUse)
+        guard left <= 0 else {
+            let shown = left <= min(60, idleLimit / 2) ? Int(left.rounded(.up)) : nil
+            if idleSecondsLeft != shown { idleSecondsLeft = shown }
+            return
+        }
+        idleSecondsLeft = nil
+        if phase == .live, macIsLocked != true, UserDefaults.standard.object(forKey: "idleLocks") as? Bool ?? true {
+            screen.lockMac()
+            try? await Task.sleep(for: .milliseconds(500))      // closing at once could drop the keys
+            guard !Task.isCancelled else { return }
+        }
+        stop()
+        phase = .idle(minutes: Int(idleLimit / 60))
+    }
+    /// The time allowed has run out: close, and come back when the person does.
+    func disconnectForNow() {
+        let held = grace
+        grace = .invalid
         stop()
         phase = .reconnecting
         isAway = true
+        if held != .invalid { UIApplication.shared.endBackgroundTask(held) }      // last, so that the close is sent
     }
-    func returnToScreen() { if isAway { isAway = false; start() } }
+    private func endGrace() {
+        if grace != .invalid { UIApplication.shared.endBackgroundTask(grace) }
+        grace = .invalid
+    }
     @ObservationIgnored private var isAway = false
+    @ObservationIgnored private var grace = UIBackgroundTaskIdentifier.invalid
 
     func trust(_ identity: HostIdentity, jump: Bool = false) {
         var next = computer
@@ -174,7 +257,7 @@ import UniformTypeIdentifiers
 
     private func tearDown() {
         run += 1
-        meter?.cancel(); meter = nil; video = nil; framesPerSecond = nil
+        meter?.cancel(); meter = nil; video = nil; framesPerSecond = nil; bytesPerSecond = nil; roundTrip = nil; macIsLocked = nil; unlockQuestion = nil
         upgrader?.cancel(); upgrader = nil
         screen.releaseEverything()
         screen.remote = nil
@@ -335,6 +418,49 @@ import UniformTypeIdentifiers
         if next != computer { save(next) }
     }
 
+    // MARK: Unlocking the Mac
+
+    private func lockState() async -> Bool? {
+        switch route {
+        case .fast: macIsLocked
+        case .secure: await tunnel?.isScreenLocked()
+        default: nil
+        }
+    }
+
+    /// Types the saved password and Return, once the person has been recognised. Never into a Mac that says
+    /// it is unlocked, where it could land in a message.
+    func unlockMac(evenIfUnsure: Bool = false) {
+        guard !isViewOnly, phase == .live, route == .fast || route == .secure else { return }
+        let asked = run
+        Task {
+            let locked = await lockState()
+            guard run == asked else { return }
+            if locked == false { toast = .failure("This Mac is not locked, so nothing was typed."); return }
+            if locked == nil, !evenIfUnsure { unlockQuestion = .cannotTell; return }
+            do {
+                guard let password = try Secrets.password(computer.id), !password.isEmpty else { unlockQuestion = .password; return }
+                guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Type your password on \(computer.name)") else { return }
+                // Face ID takes a moment, and the Mac may have been unlocked or the connection replaced meanwhile.
+                let still = await lockState()
+                guard run == asked, phase == .live, !isViewOnly, still != false, still != nil || evenIfUnsure else {
+                    toast = .failure("Something changed, so nothing was typed.")
+                    return
+                }
+                screen.releaseEverything()
+                screen.remote?.type(password, modifiers: [])
+                for down in [true, false] { screen.remote?.key(KeyPress(hid: 0x28), down: down, isRepeat: false) }
+            } catch LAError.userCancel, LAError.systemCancel, LAError.appCancel {
+            } catch { toast = .failure(error.localizedDescription) }
+        }
+    }
+
+    func savePassword(_ password: String) {
+        guard !password.isEmpty else { return }
+        do { try Secrets.setPassword(password, computer.id) } catch { toast = .failure(error.localizedDescription); return }
+        unlockMac()
+    }
+
     // MARK: Screens
 
     func showScreen(_ id: UInt32) {
@@ -443,6 +569,8 @@ import UniformTypeIdentifiers
         while (try? await Task.sleep(for: .seconds(5))) != nil {
             let host = await reachableHost(port: Self.helperPort)
             guard await FastClient.answers(host: host, port: Self.helperPort, key: key), !Task.isCancelled, phase == .live else { continue }
+            // Not while they are busy: moving over mid-way through the Mac's password loses what was typed.
+            guard Date.now.timeIntervalSince(lastInput) > 10 else { continue }
             isSwitching = true
             hasSwitched = true
             screen.releaseEverything()                       // while there is still a connection to say so on
@@ -516,6 +644,7 @@ import UniformTypeIdentifiers
         case .preciseReady: takesPrecise = true; (screen.remote as? FastRemote)?.takesPrecise = true
         case .sizes(let s): took(s)
         case .covered(let name): covered(name)
+        case .locked(let locked): macIsLocked = locked
         case .soundReady: canSound = true; applySound()
         case .wakeInfo(let info): learn(info, fromHelper: true)
         case .displays(let found): displays = found
@@ -561,8 +690,8 @@ import UniformTypeIdentifiers
         guard self.run == run else { transport.close(); throw CancellationError() }
         standard = client
         let remote = ScreenSharingRemote(size: { [weak self] in self?.size ?? .zero },
-                                         pointer: { [weak client] in client?.pointer(x: $0, y: $1, buttons: $2) },
-                                         key: { [weak client] in client?.key($0, down: $1) })
+                                         pointer: { [weak self, weak client] in self?.lastInput = .now; client?.pointer(x: $0, y: $1, buttons: $2) },
+                                         key: { [weak self, weak client] in self?.lastInput = .now; client?.key($0, down: $1) })
         try await client.run { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.run == run else { return }
@@ -602,7 +731,7 @@ import UniformTypeIdentifiers
     // MARK: Speed
 
     private func measure() async {
-        var pace = Pace(), last = ContinuousClock.now
+        var pace = Pace(), last = ContinuousClock.now, ticks = 0
         while (try? await Task.sleep(for: .seconds(1))) != nil {
             let now = ContinuousClock.now, seconds = (now - last) / .seconds(1)
             last = now
@@ -612,7 +741,21 @@ import UniformTypeIdentifiers
                 if pace.add(updates: load.updates, busy: load.busy, seconds: seconds) { wasSlow() }
             }
             framesPerSecond = frames == 0 ? nil : Int((Double(frames) / seconds).rounded())
+            let bytes = (fast?.takeBytes() ?? 0) + (standard?.takeBytes() ?? 0)
+            bytesPerSecond = Int(Double(bytes) / seconds)
+            if showsStats, ticks.isMultiple(of: 3) { roundTrip = await timeRoundTrip() }
+            ticks += 1
         }
+    }
+
+    /// How long the Mac takes to answer a new connection, in milliseconds. Not known through a jump host.
+    private func timeRoundTrip() async -> Int? {
+        guard (computer.jumpHost ?? "").isEmpty else { return nil }
+        let port = route == .fast ? Int(Self.helperPort) : route == .secure ? computer.sshPort : computer.screenSharingPort
+        let host = await reachableHost(port: port)
+        let began = ContinuousClock.now
+        guard await Reach.first([host], port: port) != nil else { return nil }
+        return Int((ContinuousClock.now - began) / .milliseconds(1))
     }
 
     private func wasSlow() {

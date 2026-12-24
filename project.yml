@@ -61,7 +61,7 @@ targets:
         NSLocalNetworkUsageDescription: Farside finds your Macs on this network and connects to them.
         NSBonjourServices: [_rfb._tcp, _farside._tcp]
         NSMicrophoneUsageDescription: Farside sends your voice to your Mac only while the Mic button is on.
-        NSFaceIDUsageDescription: Farside can ask for Face ID before it shows or controls your Macs.
+        NSFaceIDUsageDescription: Farside can ask for Face ID before it shows or controls your Macs, or types your password on one.
         ITSAppUsesNonExemptEncryption: false
   FarsideWidgets:
     type: app-extension
