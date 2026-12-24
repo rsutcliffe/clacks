@@ -241,3 +241,13 @@ struct PaceTests {
         #expect(seconds(5, 3, 0.95) == [false, false, true, false, false])      // said once
     }
 }
+
+@Test func ownShortcutIsKeptAndSendsItsKey() {
+    let made = OwnShortcut(title: "Rename", key: "Return", modifiers: 0)
+    let back = OwnShortcut.load(OwnShortcut.save([made, OwnShortcut(key: "K")]))
+    #expect(back.first == made)
+    #expect(back.last?.name == "⌘K")
+    #expect(back.last?.shortcut.hid == 0x0E)
+    #expect(back.last?.shortcut.character == "k")
+    #expect(OwnShortcut.load("nonsense").isEmpty)
+}

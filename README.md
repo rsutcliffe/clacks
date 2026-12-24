@@ -49,6 +49,8 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Scrolling** glides after a flick and keeps up with your finger. Its speed is in Settings.
 - **Trackpad mode.** Slide anywhere to move the pointer. This is how iPhone starts.
 - **Key row.** Command, Option, Control and Shift apply to the next key. Tap again to keep one held.
+- **Your own shortcuts.** Make keyboard shortcuts in Settings and send them from the Apps menu.
+- **Choose your buttons.** Put away the control bar buttons you do not use.
 - **A quick look elsewhere costs nothing.** Farside stays connected for the short while iPadOS allows after you leave it.
 - **Reconnects by itself** after a network drop or a longer trip to another app.
 - **Private.** Passwords and keys stay in the Keychain on the device. There is no account, no analytics and no server. A Mac whose SSH identity has changed is blocked until you decide.

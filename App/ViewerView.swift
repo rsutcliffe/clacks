@@ -106,6 +106,7 @@ private struct ControlBar: View {
     /// Tucked away to a small tab, only when the person says so.
     @AppStorage("barTucked") private var isTucked = false
     @AppStorage("barHidden") private var hidden = ""
+    @AppStorage("ownShortcuts") private var ownShortcuts = ""
     private func shows(_ button: BarButton) -> Bool { !BarButton.hidden(hidden).contains(button) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -278,6 +279,9 @@ private struct ControlBar: View {
                 Button("This app's windows", systemImage: "macwindow.on.rectangle") { session.screen.tapKey(0x51, .control) }
                 Button("Desktop to the left", systemImage: "arrow.left") { session.screen.tapKey(0x50, .control) }
                 Button("Desktop to the right", systemImage: "arrow.right") { session.screen.tapKey(0x4F, .control) }
+                ForEach(OwnShortcut.load(ownShortcuts).map(\.shortcut)) { one in
+                    Button(one.title, systemImage: one.symbol) { session.screen.tapKey(one.hid, one.modifiers, character: one.character) }
+                }
             }
         } label: { face(nil, "square.grid.2x2").contentShape(.rect) }
             .menuOrder(.fixed)
