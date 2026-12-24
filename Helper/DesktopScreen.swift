@@ -25,6 +25,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     // Read on the main thread, where AppKit wants it, and handed over under the lock.
     private var timer: Timer?
     @MainActor private var tick = 0
+    @MainActor private var userActive = IOPMAssertionID(0)
     private var shape: PointerShape?, shapeIsNew = false
     @MainActor private var drawn: PointerDrawing?
     private var copied: Clip?
@@ -163,12 +164,20 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             MainActor.assumeIsolated {
                 self.tick += 1
                 self.readShape()
+                if self.tick.isMultiple(of: 80) { self.holdLockScreen() }
                 if self.tick.isMultiple(of: 5) { self.readField(); self.followWindow() }
                 if self.tick.isMultiple(of: 10) { self.readPasteboard(); self.readScreens(); self.readApps(); self.followResolution() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    /// A locked Mac sleeps its display after a few seconds whatever else is asked, which ends the capture
+    /// halfway through the password. Every few seconds, say someone is there.
+    @MainActor private func holdLockScreen() {
+        guard (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true else { return }
+        IOPMAssertionDeclareUserActivity("An iPad is viewing the lock screen" as CFString, kIOPMUserActiveLocal, &userActive)
     }
 
     func pointer() -> PointerPosition {
