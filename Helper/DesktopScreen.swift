@@ -1,3 +1,4 @@
+import IOKit.pwr_mgt
 import AppKit
 import ApplicationServices
 import CoreMedia
@@ -74,10 +75,17 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     }
 
     func start(onFrame: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void, onEnd: @escaping @Sendable () -> Void) async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let shared = content.displays.first(where: { $0.displayID == display }) else {
-            throw LinkError.refused("The chosen display is not connected.")
+        // A sleeping display cannot be captured, so wake it and give it a moment to come back.
+        var woken = IOPMAssertionID(0)
+        IOPMAssertionDeclareUserActivity("An iPad is connecting" as CFString, kIOPMUserActiveLocal, &woken)
+        var found: SCDisplay?
+        for attempt in 1...10 {
+            do { found = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).displays.first { $0.displayID == display } }
+            catch where attempt < 10 {}
+            if found != nil || attempt == 10 { break }
+            try await Task.sleep(for: .milliseconds(300))
         }
+        guard let shared = found else { throw LinkError.refused("The chosen display is not connected.") }
         let c = configuration()
         let stream = SCStream(filter: SCContentFilter(display: shared, excludingWindows: []), configuration: c, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)

@@ -174,12 +174,11 @@ private struct ControlBar: View {
             item("Less data", "gauge.with.dots.needle.33percent", on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
         }
         if let route = session.route {
-            // An explicit break: the bar is measured before the text wraps, and would come out too short.
-            face([route.name.replacing(" ", with: "\n"), session.framesPerSecond.map { "\($0) fps" }].compactMap { $0 }.joined(separator: "\n"), route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
+            face(session.computer.showsFrameRate == true ? session.framesPerSecond.map { "\($0) fps" } : nil, route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
                 .foregroundStyle(route == .open ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.75)))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(route == .fast ? "Connected through the Mac helper, encrypted" : route == .secure ? "Connected through Screen Sharing, encrypted" : "Connected through Screen Sharing, not encrypted")
-                .accessibilityValue(session.framesPerSecond.map { "\($0) frames a second" } ?? "")
+                .accessibilityValue(session.computer.showsFrameRate == true ? session.framesPerSecond.map { "\($0) frames a second" } ?? "" : "")
         }
     }
 
@@ -207,7 +206,7 @@ private struct ControlBar: View {
             } else {
                 Text(session.route == .open ? "Needs the secure tunnel or the Farside Helper" : session.sizesProblem ?? "Asking the Mac which sizes it has")
             }
-        } label: { face("Screen\nsize", session.isChangingSize ? "hourglass" : "textformat.size").contentShape(.rect) }
+        } label: { face(nil, session.isChangingSize ? "hourglass" : "textformat.size").contentShape(.rect) }
             .menuOrder(.fixed)
             .buttonStyle(.plain).hoverEffect(.highlight)
             .disabled(session.isChangingSize)
@@ -239,7 +238,7 @@ private struct ControlBar: View {
                 Button("Desktop to the left", systemImage: "arrow.left") { session.screen.tapKey(0x50, .control) }
                 Button("Desktop to the right", systemImage: "arrow.right") { session.screen.tapKey(0x4F, .control) }
             }
-        } label: { face("Apps", "square.grid.2x2").contentShape(.rect) }
+        } label: { face(nil, "square.grid.2x2").contentShape(.rect) }
             .menuOrder(.fixed)
             .buttonStyle(.plain).hoverEffect(.highlight)
             .disabled(session.isViewOnly)
@@ -252,23 +251,24 @@ private struct ControlBar: View {
 
     private func item(_ title: String, _ symbol: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            face(title, symbol)
+            face(nil, symbol)
                 .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                 .background(on ? AnyShapeStyle(Color.coral) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 16))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
-        .accessibilityLabel(title)
+        .accessibilityLabel(title.replacing("\n", with: " "))
+        .help(title.replacing("\n", with: " "))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func face(_ title: String, _ symbol: String) -> some View {
+    private func face(_ title: String?, _ symbol: String) -> some View {
         VStack(spacing: 3) {
             Image(systemName: symbol).font(.system(size: 18, weight: .medium)).frame(height: 22)
-            Text(title).font(.caption2.weight(.medium)).lineLimit(3).multilineTextAlignment(.center)
+            if let title { Text(title).font(.caption2.weight(.medium)).lineLimit(3).multilineTextAlignment(.center) }
         }
-        .frame(minWidth: 54, minHeight: 52)
+        .frame(minWidth: 48, minHeight: 48)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 76)
     }

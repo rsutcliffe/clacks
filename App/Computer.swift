@@ -39,6 +39,8 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     var jumpHost: String?
     var jumpIdentity: HostIdentity?
     var showsInFiles: Bool?
+    /// Frames a second on the control bar, for finding out why a Mac feels slow.
+    var showsFrameRate: Bool?
 
     /// The jump host taken apart. The name and port may be left out.
     var jump: (username: String, host: String, port: Int)? {

@@ -90,6 +90,8 @@ import UniformTypeIdentifiers
     /// Moving to the helper now, or already tried this visit: once only, so a helper that cannot show the screen is not retried for ever.
     @ObservationIgnored private var isSwitching = false
     @ObservationIgnored private var hasSwitched = false
+    /// When the person last touched the Mac over Screen Sharing.
+    @ObservationIgnored private var lastInput = Date.distantPast
     @ObservationIgnored private var video: VideoFeed?
     /// The Mac's screens, when its helper says there is more than one.
     private(set) var displays: Displays?
@@ -443,6 +445,8 @@ import UniformTypeIdentifiers
         while (try? await Task.sleep(for: .seconds(5))) != nil {
             let host = await reachableHost(port: Self.helperPort)
             guard await FastClient.answers(host: host, port: Self.helperPort, key: key), !Task.isCancelled, phase == .live else { continue }
+            // Not while they are busy: moving over mid-way through the Mac's password loses what was typed.
+            guard Date.now.timeIntervalSince(lastInput) > 10 else { continue }
             isSwitching = true
             hasSwitched = true
             screen.releaseEverything()                       // while there is still a connection to say so on
@@ -561,8 +565,8 @@ import UniformTypeIdentifiers
         guard self.run == run else { transport.close(); throw CancellationError() }
         standard = client
         let remote = ScreenSharingRemote(size: { [weak self] in self?.size ?? .zero },
-                                         pointer: { [weak client] in client?.pointer(x: $0, y: $1, buttons: $2) },
-                                         key: { [weak client] in client?.key($0, down: $1) })
+                                         pointer: { [weak self, weak client] in self?.lastInput = .now; client?.pointer(x: $0, y: $1, buttons: $2) },
+                                         key: { [weak self, weak client] in self?.lastInput = .now; client?.key($0, down: $1) })
         try await client.run { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.run == run else { return }
