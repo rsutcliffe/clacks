@@ -211,10 +211,10 @@ private struct ControlBar: View {
 
     @ViewBuilder private var controls: some View {
         if shows(.screen), let displays = session.displays, let next = displays.next, displays.all.count > 1 {
-            item("Screen\n\(displays.position) of \(displays.all.count)", "display.2") { session.showScreen(next.id) }
+            item("Screen\n\(displays.position) of \(displays.all.count)", BarButton.screen.symbol) { session.showScreen(next.id) }
                 .accessibilityHint("Shows \(next.name) instead")
         }
-        if shows(.keys) || session.showsKeyboard { item("Keys", "keyboard", on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
+        if shows(.keys) || session.showsKeyboard { item("Keys", BarButton.keys.symbol, on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
         if shows(.pointer) {
             item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.usesTrackpad.toggle() }
                 .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
@@ -224,16 +224,16 @@ private struct ControlBar: View {
             if session.isZoomed { session.screen.showAll() } else { session.screen.zoom(by: 2) }
         } }
         if shows(.unlockMac), session.route == .fast || session.route == .secure {
-            item("Unlock Mac", "lock.open.rotation", on: session.macIsLocked == true) { session.unlockMac() }.disabled(session.isViewOnly)
+            item("Unlock Mac", BarButton.unlockMac.symbol, on: session.macIsLocked == true) { session.unlockMac() }.disabled(session.isViewOnly)
                 .accessibilityHint("Types your password on the Mac's lock screen after Face ID")
         }
         appsItem
         if shows(.screenSize) { sizeItem }
         if shows(.paste) {
-            item(session.route == .open ? "Type" : "Paste", "document.on.clipboard") { session.pasteToMac() }.disabled(session.isViewOnly)
+            item(session.route == .open ? "Type" : "Paste", BarButton.paste.symbol) { session.pasteToMac() }.disabled(session.isViewOnly)
                 .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
         }
-        if shows(.copy), session.route != .open { item("Copy", "document.on.document") { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
+        if shows(.copy), session.route != .open { item("Copy", BarButton.copy.symbol) { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
         if let canSpeak = session.canSpeak, shows(.microphone) || session.isSpeaking {
             item(canSpeak ? (session.isSpeaking ? "Mic on" : "Mic off") : "Set up\non Mac", canSpeak && session.isSpeaking ? "mic.fill" : "mic.slash", on: session.isSpeaking) { session.toggleMic() }
                 .disabled(!canSpeak)
@@ -249,7 +249,7 @@ private struct ControlBar: View {
                 .accessibilityLabel(session.route == .fast ? "Sound, update the helper on this Mac to use it" : "Sound, needs the Clacks Helper")
         }
         if shows(.lessData), session.route != .fast {
-            item("Less data", "gauge.with.dots.needle.33percent", on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
+            item("Less data", BarButton.lessData.symbol, on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
         }
         if let route = session.route {
             face(nil, route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
@@ -326,7 +326,7 @@ private struct ControlBar: View {
     }
 
     @ViewBuilder private var tuckItem: some View {
-        if shows(.hide) { item("Hide bar", "arrow.down.right.and.arrow.up.left.circle") { isTucked = true } }
+        if shows(.hide) { item("Hide bar", BarButton.hide.symbol) { isTucked = true } }
     }
 
     /// Never scrolls out of sight.

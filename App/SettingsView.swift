@@ -27,11 +27,10 @@ struct SettingsView: View {
                 } header: { Text("Scrolling speed") } footer: { Text(scrollSpeed == 1 ? "Normal: the page keeps up with your finger." : "\(scrollSpeed.formatted(.number)) times normal.") }
                 Section {
                     if let key {
-                        Text(key).font(.footnote.monospaced()).textSelection(.enabled)
                         Button("Copy Key") { UIPasteboard.general.string = key; toast = .success("Key copied") }
                     }
                 } header: { Text("This device's SSH key") } footer: {
-                    Text("Only needed if a Mac does not accept passwords for Remote Login, or for a jump host. The private half stays on this device, in its security chip where it has one. Add this line to the file .ssh/authorized_keys in your home folder on the Mac.")
+                    Text("Only needed if a Mac does not accept passwords for Remote Login, or for a jump host. The private half stays on this device, in its security chip where it has one. Add the copied line to the file .ssh/authorized_keys in your home folder on the Mac.")
                 }
                 OwnShortcutsSection()
                 Section { ButtonChooser() } header: { Text("Control bar buttons") } footer: { Text("The Mac's name, Apps and Close are always there.") }
