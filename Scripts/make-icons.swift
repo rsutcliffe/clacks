@@ -1,7 +1,7 @@
 // Draws both app icons. Run from the repository folder:  swift Scripts/make-icons.swift
 import AppKit
 
-/// An ornamented C carrying the name, on red. The artwork is Art/icon.png, a full square.
+/// A clacks tower in a brass frame. The artwork is Art/icon.png, a full square.
 let artwork = NSImage(contentsOfFile: "Art/icon.png")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
 
 /// The iPad's icon is the whole square. The Mac's is rounded, with room around it.
