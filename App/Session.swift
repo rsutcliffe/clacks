@@ -138,19 +138,39 @@ import UniformTypeIdentifiers
         work?.cancel()
         work = nil
         tearDown()
+        endGrace()
         showsKeyboard = false
     }
 
-    /// iPadOS stops the network soon after the app leaves the screen, so close properly and come back afterwards.
+    /// Stays connected for as long as iPadOS lets an app carry on after it leaves the screen, so a quick look
+    /// elsewhere costs no reconnecting. The network stops soon after that, so then close properly.
     func leaveScreen() {
-        guard work != nil else { return }
+        guard work != nil, grace == .invalid else { return }
         switch phase { case .live, .reconnecting, .connecting: break; default: return }
+        screen.releaseEverything()
+        stopMic()                                          // nothing is heard from a room that was left
+        grace = UIApplication.shared.beginBackgroundTask(withName: "Stay connected") { [weak self] in self?.disconnectForNow() }
+        if grace == .invalid { disconnectForNow() }
+    }
+    func returnToScreen() {
+        endGrace()
+        if isAway { isAway = false; start() }
+    }
+    /// The time allowed has run out: close, and come back when the person does.
+    func disconnectForNow() {
+        let held = grace
+        grace = .invalid
         stop()
         phase = .reconnecting
         isAway = true
+        if held != .invalid { UIApplication.shared.endBackgroundTask(held) }      // last, so that the close is sent
     }
-    func returnToScreen() { if isAway { isAway = false; start() } }
+    private func endGrace() {
+        if grace != .invalid { UIApplication.shared.endBackgroundTask(grace) }
+        grace = .invalid
+    }
     @ObservationIgnored private var isAway = false
+    @ObservationIgnored private var grace = UIBackgroundTaskIdentifier.invalid
 
     func trust(_ identity: HostIdentity, jump: Bool = false) {
         var next = computer
