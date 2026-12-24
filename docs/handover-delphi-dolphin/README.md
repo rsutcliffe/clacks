@@ -53,7 +53,10 @@ reaches the Mac, such as a VPN.
 | `../store/media/ipad/01-1-desktop.jpg` | Mac desktop on the iPad | A Mac desktop shown full screen on an iPad with the Clacks control bar |
 | `../store/media/ipad/02-2-keyboard.jpg` | Keyboard with Mac keys | The iPad keyboard with a row of Mac keys above it |
 | `../store/media/ipad/03-3-screen-size.jpg` | Screen size menu | A menu of screen sizes for the connected Mac |
+| `../store/media/iphone/01-01-desktop.jpg` | Mac screen on an iPhone | An iPhone showing a Mac's screen, with the Clacks control bar |
+| `../store/media/iphone/02-02-keyboard.jpg` | Keyboard on the iPhone | The iPhone keyboard with Mac keys below a Mac's screen |
+| `../store/media/iphone/03-sideways.jpg` | iPhone held sideways, no caption | An iPhone held sideways, controlling a Mac |
 
 ## UAT
 
-Open the preview deployment's Clacks page: the video plays, the three pictures load, and the four links open.
+Open the preview deployment's Clacks page: the video plays, the six pictures load, and the four links open.
