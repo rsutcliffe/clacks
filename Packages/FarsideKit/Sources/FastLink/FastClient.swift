@@ -71,6 +71,11 @@ public final class FastClient: @unchecked Sendable {
     /// Whether the viewer's screen can go brighter than white. Set before connecting.
     public var showsHighRange = false
     private var waitingMove: InputEvent?
+    private let counting = NSLock()
+    private var received = 0
+
+    /// Bytes of messages that have arrived since the last call.
+    public func takeBytes() -> Int { counting.withLock { defer { received = 0 }; return received } }
 
     /// With `quic`, the fingerprint the helper gave on an earlier visit, it connects that way instead.
     public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, quic: Data? = nil, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
@@ -305,6 +310,7 @@ public final class FastClient: @unchecked Sendable {
     private func handle(_ type: UInt8, _ payload: Data) {
         guard result == nil else { return }
         lastHeard = .now()
+        counting.withLock { received += payload.count }
         if let ready { self.ready = nil; ready.resume() }
         do {
             switch MessageType(rawValue: type) {

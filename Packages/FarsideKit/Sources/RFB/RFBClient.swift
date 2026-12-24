@@ -31,6 +31,10 @@ public final class RFBClient: @unchecked Sendable {
     private var wantedDepth: ColourDepth
     private var screen: Framebuffer?
     private var updates = 0, busy: UInt64 = 0, busySince: UInt64?
+    private var received = 0
+
+    /// Bytes that have arrived since the last call.
+    public func takeBytes() -> Int { lock.withLock { defer { received = 0 }; return received } }
 
     /// Since the last call: pictures finished, and seconds spent receiving and decoding them. A still screen costs neither,
     /// so time spent here is what tells a slow link from a quiet one.
@@ -51,6 +55,7 @@ public final class RFBClient: @unchecked Sendable {
         reader = StreamReader(transport)
         input = InputSender(transport)
         wantedDepth = depth
+        reader.onRead = { [weak self] count in if let self { lock.withLock { received += count } } }
     }
 
     // MARK: Input, safe from any thread

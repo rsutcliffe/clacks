@@ -28,6 +28,7 @@ struct ViewerView: View {
                     HStack(spacing: 14) { ProgressView(); Text("Waiting for the first picture").font(.headline) }
                         .padding(22).background(Color.card, in: .rect(cornerRadius: 20))
                 }
+                if session.showsStats { StatsCard(session: session) }
                 ControlBar(session: session, macs: macs, open: open, close: close).padding(.bottom, keyRowHeight)
                 if session.showsKeyboard {
                     KeyRow(session: session)
@@ -56,6 +57,39 @@ private struct ScreenHost: UIViewRepresentable {
     let view: ScreenView
     func makeUIView(context: Context) -> ScreenView { view }
     func updateUIView(_ view: ScreenView, context: Context) {}
+}
+
+// MARK: Connection stats
+
+private struct StatsCard: View {
+    let session: Session
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 16) {
+                Text("Connection").font(.footnote.weight(.semibold))
+                Spacer()
+                Button { session.showsStats = false } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(minWidth: 44, minHeight: 32).contentShape(.rect) }
+                    .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel("Hide connection stats")
+            }
+            row("Route", session.route.map { $0 == .fast ? "Helper, encrypted" : $0 == .secure ? "Screen Sharing, encrypted" : "Screen Sharing, not encrypted" })
+            row("Frames a second", session.framesPerSecond.map(String.init) ?? "0")
+            row("Receiving", session.bytesPerSecond.map { "\(Int64($0).formatted(.byteCount(style: .binary)))/s" })
+            row("Picture", session.size.width > 0 ? "\(Int(session.size.width)) by \(Int(session.size.height))".replacing(",", with: "") : nil)
+            row("Reply time", session.roundTrip.map { "\($0) ms" })
+        }
+        .font(.footnote.monospacedDigit())
+        .padding(14)
+        .frame(width: 280)
+        .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func row(_ name: String, _ value: String?) -> some View {
+        HStack { Text(name).foregroundStyle(.secondary); Spacer(); Text(value ?? "Not known") }
+            .accessibilityElement(children: .combine)
+    }
 }
 
 // MARK: Control bar
@@ -181,22 +215,20 @@ private struct ControlBar: View {
             item("Less data", "gauge.with.dots.needle.33percent", on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
         }
         if let route = session.route {
-            face(session.computer.showsFrameRate == true ? session.framesPerSecond.map { "\($0) fps" } : nil, route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
+            face(nil, route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
                 .foregroundStyle(route == .open ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.75)))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(route == .fast ? "Connected through the Mac helper, encrypted" : route == .secure ? "Connected through Screen Sharing, encrypted" : "Connected through Screen Sharing, not encrypted")
-                .accessibilityValue(session.computer.showsFrameRate == true ? session.framesPerSecond.map { "\($0) frames a second" } ?? "" : "")
         }
     }
 
     /// Which Mac this is. Never scrolls out of sight.
-    @ViewBuilder private var nameItem: some View {
-        let label = face(session.computer.name.onTwoLines, "desktopcomputer")
-        if macs.count > 1 {
-            MacMenu(current: session.computer, macs: macs, open: open) { label.contentShape(.rect) }
-                .buttonStyle(.plain).hoverEffect(.highlight)
-                .accessibilityLabel("\(session.computer.name), switch to another Mac")
-        } else { label.accessibilityElement(children: .ignore).accessibilityLabel(session.computer.name) }
+    private var nameItem: some View {
+        MacMenu(current: session.computer, macs: macs, stats: $session.showsStats, open: open) {
+            face(session.computer.name.onTwoLines, "desktopcomputer").contentShape(.rect)
+        }
+        .buttonStyle(.plain).hoverEffect(.highlight)
+        .accessibilityLabel(macs.count > 1 ? "\(session.computer.name), switch to another Mac" : session.computer.name)
     }
 
     private var sizeItem: some View {
@@ -289,6 +321,7 @@ private struct ControlBar: View {
 private struct MacMenu<Face: View>: View {
     let current: Computer
     let macs: [Computer]
+    var stats: Binding<Bool>?
     let open: (Computer) -> Void
     @ViewBuilder let face: Face
 
@@ -297,6 +330,7 @@ private struct MacMenu<Face: View>: View {
             Picker("Switch to", selection: Binding(get: { current.id }, set: { id in if id != current.id, let next = macs.first(where: { $0.id == id }) { open(next) } })) {
                 ForEach(macs.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }) { Text($0.name).tag($0.id) }
             }.pickerStyle(.inline)
+            if let stats { Toggle("Connection stats", systemImage: "chart.xyaxis.line", isOn: stats) }
         } label: { face }.menuOrder(.fixed)
     }
 }

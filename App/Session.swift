@@ -54,6 +54,17 @@ import UniformTypeIdentifiers
     private(set) var isChangingSize = false
     /// Pictures drawn in the last second. Nil while nothing on the Mac is changing.
     private(set) var framesPerSecond: Int?
+    /// For the connection stats card.
+    private(set) var bytesPerSecond: Int?
+    private(set) var roundTrip: Int?
+    var showsStats: Bool {
+        get { computer.showsFrameRate == true }
+        set {
+            var next = computer
+            next.showsFrameRate = newValue
+            save(next)
+        }
+    }
     var toast: Toast?
     var asksToInstallHelper = false
     @ObservationIgnored private var offeredHelper = false
@@ -76,7 +87,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var sizeBefore = CGSize.zero
     @ObservationIgnored private var everLive = false
     @ObservationIgnored private var acceptsUnencrypted = false
-    @ObservationIgnored private var size = CGSize.zero
+    @ObservationIgnored private(set) var size = CGSize.zero
     @ObservationIgnored private var pasteboardSent = -1
     @ObservationIgnored private var macClipboard: Clip?
     /// The helper takes pictures, links and styled text.
@@ -196,7 +207,7 @@ import UniformTypeIdentifiers
 
     private func tearDown() {
         run += 1
-        meter?.cancel(); meter = nil; video = nil; framesPerSecond = nil
+        meter?.cancel(); meter = nil; video = nil; framesPerSecond = nil; bytesPerSecond = nil; roundTrip = nil
         upgrader?.cancel(); upgrader = nil
         screen.releaseEverything()
         screen.remote = nil
@@ -626,7 +637,7 @@ import UniformTypeIdentifiers
     // MARK: Speed
 
     private func measure() async {
-        var pace = Pace(), last = ContinuousClock.now
+        var pace = Pace(), last = ContinuousClock.now, ticks = 0
         while (try? await Task.sleep(for: .seconds(1))) != nil {
             let now = ContinuousClock.now, seconds = (now - last) / .seconds(1)
             last = now
@@ -636,7 +647,21 @@ import UniformTypeIdentifiers
                 if pace.add(updates: load.updates, busy: load.busy, seconds: seconds) { wasSlow() }
             }
             framesPerSecond = frames == 0 ? nil : Int((Double(frames) / seconds).rounded())
+            let bytes = (fast?.takeBytes() ?? 0) + (standard?.takeBytes() ?? 0)
+            bytesPerSecond = Int(Double(bytes) / seconds)
+            if showsStats, ticks.isMultiple(of: 3) { roundTrip = await timeRoundTrip() }
+            ticks += 1
         }
+    }
+
+    /// How long the Mac takes to answer a new connection, in milliseconds. Not known through a jump host.
+    private func timeRoundTrip() async -> Int? {
+        guard (computer.jumpHost ?? "").isEmpty else { return nil }
+        let port = route == .fast ? Int(Self.helperPort) : route == .secure ? computer.sshPort : computer.screenSharingPort
+        let host = await reachableHost(port: port)
+        let began = ContinuousClock.now
+        guard await Reach.first([host], port: port) != nil else { return nil }
+        return Int((ContinuousClock.now - began) / .milliseconds(1))
     }
 
     private func wasSlow() {
