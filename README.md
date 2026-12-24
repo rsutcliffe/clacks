@@ -140,7 +140,7 @@ Wi-Fi adds its own delay to these.
 
 ## Not included
 
-File transfer, using the iPad as an extra display, and external monitors. Clacks is tested against Macs' protocol only, not Windows or Linux servers.
+Using the iPad as an extra display. Clacks is tested against Macs' protocol only, not Windows or Linux servers.
 
 ## Licence
 
