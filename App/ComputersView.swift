@@ -51,7 +51,8 @@ struct ComputersView: View {
             Text("Use your Mac from here").font(.title.weight(.bold))
             Text("On the Mac, open System Settings, General, Sharing. Turn on Screen Sharing and Remote Login. Then add the Mac here.")
                 .font(.title3).foregroundStyle(.secondary).frame(maxWidth: 620, alignment: .leading)
-            Text("For a faster, smoother picture, tap Install Helper in the Mac's details once you have connected.")
+            Text(HelperSetup.zip != nil ? "For a faster, smoother picture, tap Install Helper in the Mac's details once you have connected."
+                 : "For a faster, smoother picture, get Clacks Helper for the Mac. The link is in the Mac's details.")
                 .font(.title3).foregroundStyle(.secondary).frame(maxWidth: 620, alignment: .leading)
             Button("Add a Mac") { editing = Computer() }.prominent().controlSize(.large)
         }
@@ -60,8 +61,8 @@ struct ComputersView: View {
 
     private var blocked: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Farside cannot look for Macs on this network").font(.headline)
-            Text("Turn on Local Network for Farside in the Settings app.").foregroundStyle(.secondary)
+            Text("Clacks cannot look for Macs on this network").font(.headline)
+            Text("Turn on Local Network for Clacks in the Settings app.").foregroundStyle(.secondary)
             if let url = URL(string: UIApplication.openSettingsURLString) { Link("Open Settings", destination: url).buttonStyle(.bordered) }
         }
     }
@@ -91,7 +92,7 @@ struct ComputersView: View {
     }
 
     private func services(_ found: Discovery.Found) -> String {
-        found.hasHelper && found.hasScreenSharing ? "Farside Helper and Screen Sharing" : found.hasHelper ? "Farside Helper" : "Screen Sharing"
+        found.hasHelper && found.hasScreenSharing ? "Clacks Helper and Screen Sharing" : found.hasHelper ? "Clacks Helper" : "Screen Sharing"
     }
 
     private func add(_ found: Discovery.Found) {

@@ -37,13 +37,13 @@ struct SettingsView: View {
                 Section { ButtonChooser() } header: { Text("Control bar buttons") } footer: { Text("The Mac's name, Apps and Close are always there.") }
                 Section {
                     Toggle("Zoom to what you type in", isOn: $followTyping)
-                } header: { Text("Typing") } footer: { Text("Comes closer to a text box on the Mac when you click in it. Needs the Farside Helper.") }
+                } header: { Text("Typing") } footer: { Text("Comes closer to a text box on the Mac when you click in it. Needs the Clacks Helper.") }
                 Section("Clipboard") {
                     Text("Command-V brings text you copied on this device to the Mac. To stop being asked each time, choose Allow under Paste from Other Apps in the Settings app.")
-                    Link("Open Farside in Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
+                    Link("Open Clacks in Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
                 }
                 Section("Privacy") {
-                    Text("Farside connects only to the Macs you add. It has no account, no analytics and no server, and collects nothing.")
+                    Text("Clacks connects only to the Macs you add. It has no account, no analytics and no server, and collects nothing.")
                 }
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")

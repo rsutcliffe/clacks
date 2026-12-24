@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Farside</string>
+	<string>Clacks</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -32,6 +32,6 @@
 		<string>$(PRODUCT_MODULE_NAME).FilesExtension</string>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Farside shows your Mac's files in the Files app.</string>
+	<string>Clacks shows your Mac's files in the Files app.</string>
 </dict>
 </plist>

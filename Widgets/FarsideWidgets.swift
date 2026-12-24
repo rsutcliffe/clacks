@@ -36,7 +36,7 @@ struct MacsView: View {
     var body: some View {
         VStack(spacing: 8) {
             if macs.isEmpty {
-                Text("Add a Mac in Farside").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text("Add a Mac in Clacks").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             // A small widget has room for two rows, a medium one for three.
             ForEach(macs.prefix(family == .systemSmall ? 2 : 3), id: \.id) { mac in

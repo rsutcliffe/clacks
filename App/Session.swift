@@ -500,7 +500,7 @@ import UniformTypeIdentifiers
         guard canSpeak == true, let fast else { return }
         Task {
             guard await AVAudioApplication.requestRecordPermission() else {
-                toast = .failure("Farside is not allowed to use the microphone. You can allow it in the Settings app.")
+                toast = .failure("Clacks is not allowed to use the microphone. You can allow it in the Settings app.")
                 return
             }
             guard self.fast === fast, !isSpeaking else { return }
@@ -511,7 +511,7 @@ import UniformTypeIdentifiers
                 let capture = MicCapture()
                 try capture.start { [weak fast] data in fast?.speak(data) }
                 mic = capture
-                toast = .success("The Mac can hear you. Choose Farside Microphone there.")
+                toast = .success("The Mac can hear you. Choose Clacks Microphone there.")
             } catch {
                 stopMic(); applySound()
                 toast = .failure("The microphone could not start: \(error.localizedDescription)")
@@ -553,7 +553,7 @@ import UniformTypeIdentifiers
         screen.becomeFirstResponder()
         wakingUntil = nil
         if route != .fast, computer.isPaired, let why = whyNotFast {
-            toast = .failure("Not using the Fast connection. \(why) On the Mac, check that Farside Helper is running and has both permissions.")
+            toast = .failure("Not using the Fast connection. \(why) On the Mac, check that Clacks Helper is running and has both permissions.")
         }
         whyNotFast = nil
         meter = Task { [weak self] in await self?.measure() }
@@ -769,7 +769,7 @@ import UniformTypeIdentifiers
         }
         if !offeredHelper, route == .secure, !computer.isPaired, HelperSetup.zip != nil {
             offeredHelper = true
-            var offer = Toast.success((said.map { $0 + " " } ?? "The picture is slow. ") + "The Farside Helper is much faster.")
+            var offer = Toast.success((said.map { $0 + " " } ?? "The picture is slow. ") + "The Clacks Helper is much faster.")
             offer.action = Toast.Action(title: "Install") { [weak self] in self?.asksToInstallHelper = true }
             toast = offer
         } else if let said { toast = .success(said) }
@@ -786,7 +786,7 @@ import UniformTypeIdentifiers
                 var next = computer
                 next.isPaired = true
                 save(next)
-                toast = .success("Installed. On the Mac, choose Allow, then click the Farside icon in the menu bar and allow both permissions. Then connect again." + hidden)
+                toast = .success("Installed. On the Mac, choose Allow, then click the Clacks icon in the menu bar and allow both permissions. Then connect again." + hidden)
             } catch { toast = .failure(error.localizedDescription) }
         }
     }
@@ -899,7 +899,7 @@ import UniformTypeIdentifiers
         guard !Outbox.shared.files.isEmpty, sending == nil else { return }
         guard !isViewOnly else { toast = .failure("Turn off Look only to send files."); return }
         guard takesFiles, let fast else {
-            if phase == .live { toast = .failure("Sending files needs the Farside Helper, up to date, on this Mac.") }
+            if phase == .live { toast = .failure("Sending files needs the Clacks Helper, up to date, on this Mac.") }
             return
         }
         sending = Task {
@@ -946,7 +946,7 @@ import UniformTypeIdentifiers
 
     /// iPadOS asks before an app reads what another app copied, and the person can say no.
     private struct ClipboardNotAllowed: LocalizedError {
-        var errorDescription: String? { "Farside was not allowed to read the clipboard. You can allow it under Paste from Other Apps in the Settings app." }
+        var errorDescription: String? { "Clacks was not allowed to read the clipboard. You can allow it under Paste from Other Apps in the Settings app." }
     }
 
     private func pasteOnMac() {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Files waiting to go to a Mac: dropped on its screen, or sent to Farside from another app.
+/// Files waiting to go to a Mac: dropped on its screen, or sent to Clacks from another app.
 @MainActor final class Outbox {
     static let shared = Outbox()
     private(set) var files: [URL] = []

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Installs and removes the Farside Microphone driver carried inside the helper.
+/// Installs and removes the Clacks Microphone driver carried inside the helper.
 /// A sound driver lives in a system folder, so macOS asks for an administrator's password each time.
 enum MicDriver {
     private static let destination = "/Library/Audio/Plug-Ins/HAL/FarsideMicrophone.driver"
@@ -10,7 +10,7 @@ enum MicDriver {
 
     /// Returns what went wrong, or nil.
     @MainActor static func install() -> String? {
-        guard let source else { return "This copy of Farside Helper has no microphone driver in it." }
+        guard let source else { return "This copy of Clacks Helper has no microphone driver in it." }
         // Checked first, so a damaged copy is never given to macOS to load.
         return run("/usr/bin/codesign --verify --strict \(quoted(source)) && /bin/mkdir -p /Library/Audio/Plug-Ins/HAL && /bin/rm -rf \(quoted(destination)) && /usr/bin/ditto \(quoted(source)) \(quoted(destination)) && /usr/sbin/chown -R root:wheel \(quoted(destination)) && /usr/bin/killall coreaudiod")
     }

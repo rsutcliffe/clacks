@@ -3,11 +3,13 @@ import Foundation
 import Tunnel
 import UIKit
 
-/// Installing Farside Helper on a Mac from this app.
+/// Installing Clacks Helper on a Mac from this app.
 @MainActor enum HelperSetup {
     /// Nil in a build made without scripts/package-helper.sh, which then offers no install.
     static let zip = Bundle.main.url(forResource: "FarsideHelper", withExtension: "zip").flatMap { try? Data(contentsOf: $0) }
-    static let whatHappens = "Farside copies the helper to the Applications folder in your home folder on the Mac, opens it and pairs it with this device. On the Mac you then choose Allow, and allow Screen Recording and Accessibility."
+    /// Where a Mac gets the helper when the app carries none, as the App Store copy does not.
+    static let download = URL(string: "https://github.com/rsutcliffe/clacks/releases/latest")!
+    static let whatHappens = "Clacks copies the helper to the Applications folder in your home folder on the Mac, opens it and pairs it with this device. On the Mac you then choose Allow, and allow Screen Recording and Accessibility."
 
     static func tunnel(to computer: Computer, password: String?) async throws -> SSHTunnel {
         let signIn: SSHTunnel.SignIn = computer.sshSignIn == .key ? .keys(try Secrets.sshKeys()) : .password(password ?? "")

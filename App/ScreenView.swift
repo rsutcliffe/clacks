@@ -4,7 +4,7 @@ import UIKit
 
 /// The Mac's screen under the person's fingers: picture, pointer, touch, mouse and keyboard.
 final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPointerInteractionDelegate {
-    /// Nothing reaches the Mac through this while Farside is covered.
+    /// Nothing reaches the Mac through this while Clacks is covered.
     var remote: (any Remote)? { get { isBlocked ? nil : connected } set { connected = newValue } }
     private var connected: (any Remote)?
     /// Set while the app's lock or privacy cover is up. A hardware keyboard would otherwise type behind it.

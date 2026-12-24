@@ -239,12 +239,12 @@ private final class Pixels: @unchecked Sendable {
         let work = URL.temporaryDirectory.appending(path: "farside-install-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: work) }
         func zip(_ content: String, identifier: String = HelperInstaller.identifier, signed: Bool = true) throws -> Data {
-            let app = work.appending(path: "\(UUID().uuidString)/Farside Helper.app"), contents = app.appending(path: "Contents")
+            let app = work.appending(path: "\(UUID().uuidString)/Clacks Helper.app"), contents = app.appending(path: "Contents")
             try FileManager.default.createDirectory(at: contents.appending(path: "MacOS"), withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: contents.appending(path: "Resources"), withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: URL(filePath: "/usr/bin/true"), to: contents.appending(path: "MacOS/Farside Helper"))
+            try FileManager.default.copyItem(at: URL(filePath: "/usr/bin/true"), to: contents.appending(path: "MacOS/Clacks Helper"))
             try Data(content.utf8).write(to: contents.appending(path: "Resources/version"))
-            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": identifier, "CFBundleExecutable": "Farside Helper"],
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": identifier, "CFBundleExecutable": "Clacks Helper"],
                                                format: .xml, options: 0).write(to: contents.appending(path: "Info.plist"))
             func tool(_ path: String, _ arguments: [String]) throws {
                 let done = DispatchSemaphore(value: 0)
@@ -261,7 +261,7 @@ private final class Pixels: @unchecked Sendable {
             installer.applications = work.appending(path: "My Applications").path
             installer.support = work.appending(path: "Support Folder").path
             installer.runs = false
-            let version = work.appending(path: "My Applications/Farside Helper.app/Contents/Resources/version")
+            let version = work.appending(path: "My Applications/Clacks Helper.app/Contents/Resources/version")
             let key = PairedKey.make()
 
             try await installer.install(zip: try zip("one"), pairing: (key, "My iPad"))

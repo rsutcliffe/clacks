@@ -43,7 +43,7 @@ struct ViewerView: View {
         .toast($session.toast)
         .onAppear { ExternalDisplay.shared.screen = session.screen }
         .onDisappear { if ExternalDisplay.shared.screen === session.screen { ExternalDisplay.shared.screen = nil } }
-        .confirmationDialog("Install Farside Helper on \(session.computer.name)?", isPresented: $session.asksToInstallHelper, titleVisibility: .visible) {
+        .confirmationDialog("Install Clacks Helper on \(session.computer.name)?", isPresented: $session.asksToInstallHelper, titleVisibility: .visible) {
             Button("Install") { session.installHelper() }
         } message: { Text(HelperSetup.whatHappens) }
         .alert("Password for \(session.computer.name)", isPresented: asking(.password)) {
@@ -54,7 +54,7 @@ struct ViewerView: View {
         .alert("Is \(session.computer.name) locked?", isPresented: asking(.cannotTell)) {
             Button("Cancel", role: .cancel) {}
             Button("Type Password") { session.unlockMac(evenIfUnsure: true) }
-        } message: { Text("Farside cannot tell. Carry on only if you can see the lock screen, or the password could be typed somewhere else. Updating Farside Helper on that Mac lets Farside check.") }
+        } message: { Text("Clacks cannot tell. Carry on only if you can see the lock screen, or the password could be typed somewhere else. Updating Clacks Helper on that Mac lets Clacks check.") }
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
@@ -81,7 +81,7 @@ private struct StillThere: View {
     var body: some View {
         VStack(spacing: 12) {
             Text("Still there?").font(.title3.weight(.bold))
-            Text("Disconnecting in \(seconds) seconds because Farside has not been used.").multilineTextAlignment(.center).monospacedDigit()
+            Text("Disconnecting in \(seconds) seconds because Clacks has not been used.").multilineTextAlignment(.center).monospacedDigit()
             Button("Stay Connected", action: stay).prominent().controlSize(.large)
         }
         .padding(24)
@@ -237,7 +237,7 @@ private struct ControlBar: View {
         if let canSpeak = session.canSpeak, shows(.microphone) || session.isSpeaking {
             item(canSpeak ? (session.isSpeaking ? "Mic on" : "Mic off") : "Set up\non Mac", canSpeak && session.isSpeaking ? "mic.fill" : "mic.slash", on: session.isSpeaking) { session.toggleMic() }
                 .disabled(!canSpeak)
-                .accessibilityLabel(canSpeak ? "Microphone" : "Microphone, install it from Farside Helper on the Mac")
+                .accessibilityLabel(canSpeak ? "Microphone" : "Microphone, install it from Clacks Helper on the Mac")
                 .accessibilityHint("Lets apps on the Mac hear you")
         }
         if !shows(.sound) {
@@ -246,7 +246,7 @@ private struct ControlBar: View {
                 .accessibilityHint("Plays the Mac's sound on this device")
         } else if session.route != nil {
             item(session.route == .fast ? "Update\nhelper" : "Needs\nhelper", "speaker.slash") {}.disabled(true)
-                .accessibilityLabel(session.route == .fast ? "Sound, update the helper on this Mac to use it" : "Sound, needs the Farside Helper")
+                .accessibilityLabel(session.route == .fast ? "Sound, update the helper on this Mac to use it" : "Sound, needs the Clacks Helper")
         }
         if shows(.lessData), session.route != .fast {
             item("Less data", "gauge.with.dots.needle.33percent", on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
@@ -280,7 +280,7 @@ private struct ControlBar: View {
                     ForEach(rest, id: \.self) { Text(name($0)).tag($0) }
                 }.pickerStyle(.inline)
             } else {
-                Text(session.route == .open ? "Needs the secure tunnel or the Farside Helper" : session.sizesProblem ?? "Asking the Mac which sizes it has")
+                Text(session.route == .open ? "Needs the secure tunnel or the Clacks Helper" : session.sizesProblem ?? "Asking the Mac which sizes it has")
             }
         } label: { face(nil, session.isChangingSize ? "hourglass" : "textformat.size").contentShape(.rect) }
             .menuOrder(.fixed)
@@ -299,7 +299,7 @@ private struct ControlBar: View {
                 }.pickerStyle(.inline)
                 Toggle("Show only this app's window", systemImage: "macwindow", isOn: Binding(get: { session.windowApp != 0 }, set: { session.showWindow(app: $0 ? apps.current : 0) }))
             } else {
-                Text(session.route == .fast ? "Update the helper on this Mac to list its apps" : "The list of apps needs the Farside Helper")
+                Text(session.route == .fast ? "Update the helper on this Mac to list its apps" : "The list of apps needs the Clacks Helper")
             }
             if session.takesPrecise {
                 Button("Lock the mouse, for games and 3D", systemImage: "computermouse") {
@@ -488,7 +488,7 @@ private struct StatusCard: View {
             buttons("Try Again") { session.start() }
         case .idle(let minutes):
             title("Disconnected from \(session.computer.name)")
-            detail("Farside was not used for \(minutes) minutes.")
+            detail("Clacks was not used for \(minutes) minutes.")
             buttons("Reconnect") { session.start() }
         case .ended:
             title("The Mac ended the connection")
@@ -496,7 +496,7 @@ private struct StatusCard: View {
             buttons("Connect Again") { session.start() }
         case .unencrypted:
             title("The Mac helper is not reachable")
-            detail("Farside can use Screen Sharing instead, but the secure tunnel is off for this Mac. Others on the network could see your screen and what you type.")
+            detail("Clacks can use Screen Sharing instead, but the secure tunnel is off for this Mac. Others on the network could see your screen and what you type.")
             buttons("Try Again") { session.start() }
             Button("Connect Without Encryption") { session.connectUnencrypted() }.buttonStyle(.bordered).controlSize(.large)
         case .trust(let identity, false, let jump):

@@ -72,7 +72,7 @@ struct PairedDevice: Codable, Identifiable, Equatable {
         if devices.contains(where: { $0.key == file.key }) { return }       // an update: already allowed
         let alert = NSAlert()
         alert.messageText = "Allow \(file.name.isEmpty ? "this device" : file.name) to see and control this Mac?"
-        alert.informativeText = "It asked while installing Farside Helper over Remote Login. Choose Don't Allow if that was not you."
+        alert.informativeText = "It asked while installing Clacks Helper over Remote Login. Choose Don't Allow if that was not you."
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Don't Allow")
         NSApp.activate()

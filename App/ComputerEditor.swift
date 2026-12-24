@@ -84,18 +84,19 @@ struct ComputerEditor: View {
                             if computer.isPaired { Button("Remove Helper From the Mac", role: .destructive) { uninstall() }.disabled(!canInstall) }
                         }
                         if !canInstall { Text("To install it from here, turn on the secure tunnel and connect to this Mac once.").font(.subheadline).foregroundStyle(.secondary) }
-                    } else if !computer.isPaired {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Smoother with the Farside Helper").font(.headline)
-                            Text("Games, videos and pages full of pictures scroll smoothly. On the Mac, open Farside Helper, allow its two permissions, and choose Pair a Device in its menu. Then tap Pair with Helper here.")
+                    } else {
+                        if !computer.isPaired { VStack(alignment: .leading, spacing: 6) {
+                            Text("Smoother with the Clacks Helper").font(.headline)
+                            Text("Games, videos and pages full of pictures scroll smoothly. On the Mac, open Clacks Helper, allow its two permissions, and choose Pair a Device in its menu. Then tap Pair with Helper here.")
                                 .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }.padding(.vertical, 4)
+                        }.padding(.vertical, 4) }
+                        Link("Get Clacks Helper for Your Mac", destination: HelperSetup.download)
                     }
                     helper
-                } header: { Text("Farside Helper") } footer: { Text("Much smoother for games, video and pictures. Always encrypted. Farside uses the helper when it can, and Screen Sharing otherwise.") }
+                } header: { Text("Clacks Helper") } footer: { Text("Much smoother for games, video and pictures. Always encrypted. Clacks uses the helper when it can, and Screen Sharing otherwise.") }
                 if computer.wakesForNetwork == false {
                     Section {
-                        Label { Text("Wake for network access is off on this Mac, so Farside cannot wake it. Turn it on in System Settings, Energy (a laptop: Battery, Options).") } icon: {
+                        Label { Text("Wake for network access is off on this Mac, so Clacks cannot wake it. Turn it on in System Settings, Energy (a laptop: Battery, Options).") } icon: {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                         }
                     } header: { Text("Waking") }
@@ -108,7 +109,7 @@ struct ComputerEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(host.isEmpty) }
             }
-            .confirmationDialog("Install Farside Helper on \(computer.name)?", isPresented: $asksToInstall, titleVisibility: .visible) {
+            .confirmationDialog("Install Clacks Helper on \(computer.name)?", isPresented: $asksToInstall, titleVisibility: .visible) {
                 Button("Install") { install() }
             } message: { Text(HelperSetup.whatHappens) }
             .confirmationDialog("Remove \(computer.name)?", isPresented: $asksToRemove, titleVisibility: .visible) {
@@ -155,7 +156,7 @@ struct ComputerEditor: View {
         overTunnel("Installing the helper") { tunnel in
             try await HelperSetup.install(over: tunnel, for: computer.id)
             try setPaired(true)
-            toast = .success("Installed. Connect to the Mac, choose Allow there, then click the Farside icon in its menu bar and allow both permissions.")
+            toast = .success("Installed. Connect to the Mac, choose Allow there, then click the Clacks icon in its menu bar and allow both permissions.")
         }
     }
 
