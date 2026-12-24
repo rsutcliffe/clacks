@@ -10,7 +10,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "2"
     CODE_SIGN_STYLE: Automatic
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -58,9 +58,9 @@ targets:
           - { CFBundleTypeName: File, LSHandlerRank: Alternate, LSItemContentTypes: [public.data] }
         LSSupportsOpeningDocumentsInPlace: true           # the Mac build allows nothing else; the file is copied at once either way
         CADisableMinimumFrameDurationOnPhone: true
-        NSLocalNetworkUsageDescription: Clacks finds your Macs on this network and connects to them.
+        NSLocalNetworkUsageDescription: Clacks finds the Macs on your network, then connects to them to show and control their screens and to wake them.
         NSBonjourServices: [_rfb._tcp, _farside._tcp]
-        NSMicrophoneUsageDescription: Clacks sends your voice to your Mac only while the Mic button is on.
+        NSMicrophoneUsageDescription: Clacks sends your voice to the Mac you are connected to, so apps on that Mac can hear you, only while the Mic button is on.
         NSFaceIDUsageDescription: Clacks can ask for Face ID before it shows or controls your Macs, or types your password on one.
         ITSAppUsesNonExemptEncryption: false
   FarsideWidgets:
@@ -108,7 +108,7 @@ targets:
         CFBundleDisplayName: Clacks
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NSLocalNetworkUsageDescription: Clacks shows your Mac's files in the Files app.
+        NSLocalNetworkUsageDescription: Clacks connects to your Mac over your network to show and manage its files in the Files app.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.fileprovider-nonui
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FilesExtension

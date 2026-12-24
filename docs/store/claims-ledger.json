@@ -1,0 +1,64 @@
+{
+ "claims": [
+  {
+   "id": "no-account",
+   "phrases": [
+    "no account"
+   ],
+   "evidence": {
+    "file": "App/SettingsView.swift",
+    "contains": "It has no account, no analytics and no server, and collects nothing"
+   }
+  },
+  {
+   "id": "free-helper",
+   "phrases": [
+    "free menu bar app"
+   ],
+   "evidence": {
+    "file": "README.md",
+    "contains": "(?i)helper"
+   }
+  },
+  {
+   "id": "frames",
+   "phrases": [
+    "up to 60 frames"
+   ],
+   "evidence": {
+    "file": "Packages/FarsideKit/Sources/FastLink/FastClient.swift",
+    "contains": "framesPerSecond = 60"
+   }
+  },
+  {
+   "id": "encrypted",
+   "phrases": [
+    "always encrypted"
+   ],
+   "evidence": {
+    "file": "Packages/FarsideKit/Sources/FastLink/Wire.swift",
+    "contains": "sec_protocol_options_add_pre_shared_key"
+   }
+  },
+  {
+   "id": "safe",
+   "phrases": [
+    "SAFE BY DESIGN"
+   ],
+   "evidence": {
+    "file": "PRIVACY.md",
+    "contains": "held in the device Keychain"
+   }
+  },
+  {
+   "id": "no-tracking",
+   "phrases": [
+    "No analytics and no tracking"
+   ],
+   "evidence": {
+    "file": "App/PrivacyInfo.xcprivacy",
+    "contains": "<key>NSPrivacyTracking</key><false/>"
+   }
+  }
+ ]
+}

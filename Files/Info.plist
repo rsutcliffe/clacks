@@ -32,6 +32,6 @@
 		<string>$(PRODUCT_MODULE_NAME).FilesExtension</string>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Clacks shows your Mac's files in the Files app.</string>
+	<string>Clacks connects to your Mac over your network to show and manage its files in the Files app.</string>
 </dict>
 </plist>

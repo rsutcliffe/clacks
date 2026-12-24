@@ -49,9 +49,9 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Clacks can ask for Face ID before it shows or controls your Macs, or types your password on one.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Clacks finds your Macs on this network and connects to them.</string>
+	<string>Clacks finds the Macs on your network, then connects to them to show and control their screens and to wake them.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Clacks sends your voice to your Mac only while the Mic button is on.</string>
+	<string>Clacks sends your voice to the Mac you are connected to, so apps on that Mac can hear you, only while the Mic button is on.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

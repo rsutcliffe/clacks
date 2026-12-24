@@ -34,7 +34,7 @@ struct MacQuery: EntityQuery {
 // Both open Clacks: it is the app that holds the addresses and may use the local network.
 struct ConnectMacIntent: AppIntent {
     static let title: LocalizedStringResource = "Connect to Mac"
-    static let description = IntentDescription("Opens a Mac's screen in Clacks.")
+    static let description = IntentDescription("Opens a computer's screen in Clacks.")
     static let supportedModes: IntentModes = .foreground
     @Parameter(title: "Mac") var mac: MacEntity
 
@@ -49,7 +49,7 @@ struct ConnectMacIntent: AppIntent {
 
 struct WakeMacIntent: AppIntent {
     static let title: LocalizedStringResource = "Wake Mac"
-    static let description = IntentDescription("Asks a sleeping Mac to wake.")
+    static let description = IntentDescription("Asks a sleeping computer to wake.")
     static let supportedModes: IntentModes = .foreground
     @Parameter(title: "Mac") var mac: MacEntity
 

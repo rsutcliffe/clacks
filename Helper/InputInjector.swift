@@ -32,6 +32,7 @@ final class InputInjector: @unchecked Sendable {
         case .scroll(let dx, let dy, let p):
             if position != point(p) { position = point(p); mouse(.mouseMoved, position, .left)?.post(tap: .cghidEventTap) }
             let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)
+            event?.flags = held
             event?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
             event?.post(tap: .cghidEventTap)
         case .key(let code, let down, let modifiers, let isRepeat):
@@ -102,7 +103,25 @@ final class InputInjector: @unchecked Sendable {
     }
 
     private func mouse(_ type: CGEventType, _ p: CGPoint, _ button: PointerButton) -> CGEvent? {
-        CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button == .left ? .left : button == .right ? .right : .center)
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button == .left ? .left : button == .right ? .right : .center)
+        event?.flags = held
+        return event
+    }
+
+    /// The modifiers whose keys the iPad is holding. Without this a click takes whatever the system last saw, and a
+    /// Control left behind by a shortcut turns every click into a right click.
+    private var held: CGEventFlags {
+        var f: CGEventFlags = []
+        for code in keys {
+            switch code {
+            case 54, 55: f.insert(.maskCommand)
+            case 56, 60: f.insert(.maskShift)
+            case 58, 61: f.insert(.maskAlternate)
+            case 59, 62: f.insert(.maskControl)
+            default: break
+            }
+        }
+        return f
     }
 
     private func press(_ button: PointerButton, _ down: Bool, _ clicks: UInt8) {
@@ -136,6 +155,12 @@ final class InputInjector: @unchecked Sendable {
         event.flags = f
         event.setIntegerValueField(.keyboardEventAutorepeat, value: isRepeat ? 1 : 0)
         event.post(tap: .cghidEventTap)
+        // A shortcut's modifiers came with the key, with no key of their own to let go, so the Mac goes on holding them.
+        if !down, !Self.modifierKeys.contains(code), f != held, let release = CGEvent(keyboardEventSource: source, virtualKey: 59, keyDown: false) {
+            release.type = .flagsChanged
+            release.flags = held
+            release.post(tap: .cghidEventTap)
+        }
     }
 
     private func type(_ text: String) {
