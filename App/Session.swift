@@ -18,6 +18,8 @@ import UniformTypeIdentifiers
         case trust(HostIdentity, changed: Bool, jump: Bool = false)
         case signIn(String?)
         case problem(String), ended
+        /// Ended because nobody used it for this many minutes.
+        case idle(minutes: Int)
         /// The helper cannot be reached, and Screen Sharing is set up without the tunnel.
         case unencrypted
     }
@@ -71,6 +73,14 @@ import UniformTypeIdentifiers
             save(next)
         }
     }
+    /// Set in the last minute before an unused connection is ended.
+    private(set) var idleSecondsLeft: Int?
+    /// How long without use before the connection ends. Nil never. Tests set their own.
+    @ObservationIgnored var idleLimit: TimeInterval? = {
+        let minutes = UserDefaults.standard.object(forKey: "idleMinutes") as? Int ?? 15
+        return minutes > 0 ? TimeInterval(minutes * 60) : nil
+    }()
+    @ObservationIgnored private var idleWatch: Task<Void, Never>?
     var toast: Toast?
     var asksToInstallHelper = false
     @ObservationIgnored private var offeredHelper = false
@@ -147,6 +157,13 @@ import UniformTypeIdentifiers
         tearDown()
         isSwitching = false; hasSwitched = false
         work = Task { [weak self] in await self?.stayConnected() }
+        idleWatch?.cancel()
+        idleWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                await self?.checkIdle()
+            }
+        }
     }
 
     func stop() {
@@ -154,6 +171,8 @@ import UniformTypeIdentifiers
         screen.releaseEverything()                         // before the cancel, which closes the connection
         work?.cancel()
         work = nil
+        idleWatch?.cancel(); idleWatch = nil
+        idleSecondsLeft = nil
         tearDown()
         endGrace()
         showsKeyboard = false
@@ -171,7 +190,32 @@ import UniformTypeIdentifiers
     }
     func returnToScreen() {
         endGrace()
-        if isAway { isAway = false; start() }
+        guard isAway else { return }
+        isAway = false
+        // Time spent elsewhere counts, so coming back cannot restart the clock.
+        if let idleLimit, Date.now.timeIntervalSince(screen.lastUse) >= idleLimit { phase = .idle(minutes: Int(idleLimit / 60)) } else { start() }
+    }
+
+    /// The person is still there.
+    func keepOn() { screen.lastUse = .now; idleSecondsLeft = nil }
+
+    private func checkIdle() async {
+        guard let idleLimit, work != nil else { return }
+        switch phase { case .live, .reconnecting, .connecting: break; default: idleSecondsLeft = nil; return }
+        let left = idleLimit - Date.now.timeIntervalSince(screen.lastUse)
+        guard left <= 0 else {
+            let shown = left <= min(60, idleLimit / 2) ? Int(left.rounded(.up)) : nil
+            if idleSecondsLeft != shown { idleSecondsLeft = shown }
+            return
+        }
+        idleSecondsLeft = nil
+        if phase == .live, macIsLocked != true, UserDefaults.standard.object(forKey: "idleLocks") as? Bool ?? true {
+            screen.lockMac()
+            try? await Task.sleep(for: .milliseconds(500))      // closing at once could drop the keys
+            guard !Task.isCancelled else { return }
+        }
+        stop()
+        phase = .idle(minutes: Int(idleLimit / 60))
     }
     /// The time allowed has run out: close, and come back when the person does.
     func disconnectForNow() {

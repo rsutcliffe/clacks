@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @AppStorage("needsUnlock") private var needsUnlock = false
+    @AppStorage("idleMinutes") private var idleMinutes = 15
+    @AppStorage("idleLocks") private var idleLocks = true
     @AppStorage("scrollSpeed") private var scrollSpeed = 1.0
     @AppStorage("followTyping") private var followTyping = false
     @State private var key: String?
@@ -13,7 +15,12 @@ struct SettingsView: View {
             Form {
                 Section {
                     Toggle("Ask for Face ID, Touch ID or passcode", isOn: $needsUnlock)
-                } header: { Text("Opening Farside") } footer: { Text("Asked each time you come back to the app. Your Mac's screen is always hidden in the app switcher.") }
+                    Picker("Disconnect when idle", selection: $idleMinutes) {
+                        ForEach([5, 15, 30, 60], id: \.self) { Text("After \($0) minutes").tag($0) }
+                        Text("Never").tag(0)
+                    }
+                    if idleMinutes > 0 { Toggle("Lock the Mac when idle", isOn: $idleLocks) }
+                } header: { Text("Security") } footer: { Text("Face ID is asked each time you come back to the app; Macs shown in the Files app can be browsed there without it. The idle limit applies to every Mac and takes effect at the next connection. Your Mac's screen is always hidden in the app switcher.") }
                 Section {
                     Slider(value: $scrollSpeed, in: 0.5...4, step: 0.25) { Text("Scrolling speed") } minimumValueLabel: { Text("Slower") } maximumValueLabel: { Text("Faster") }
                         .accessibilityValue(scrollSpeed.formatted(.number) + " times")

@@ -4,7 +4,36 @@ import UIKit
 
 /// The Mac's screen under the person's fingers: picture, pointer, touch, mouse and keyboard.
 final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPointerInteractionDelegate {
-    var remote: (any Remote)?
+    /// Nothing reaches the Mac through this while Farside is covered.
+    var remote: (any Remote)? { get { isBlocked ? nil : connected } set { connected = newValue } }
+    private var connected: (any Remote)?
+    /// Set while the app's lock or privacy cover is up. A hardware keyboard would otherwise type behind it.
+    var isBlocked = false {
+        willSet { if newValue, !isBlocked { releaseEverything() } }
+        didSet {
+            guard isBlocked != oldValue else { return }
+            if isBlocked { _ = resignFirstResponder() } else if window != nil { becomeFirstResponder() }
+        }
+    }
+    /// When the person last did anything, for disconnecting an unattended device.
+    var lastUse = Date.now
+    private func used() { if !isBlocked { lastUse = .now } }
+    private lazy var touchWatcher = TouchWatcher { [weak self] in self?.used() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // On the window, so that the control bar and the key row count as use too.
+        touchWatcher.view?.removeGestureRecognizer(touchWatcher)
+        window?.addGestureRecognizer(touchWatcher)
+    }
+
+    /// Control-Command-Q. Sent even when covered or in Look only: it can only make the Mac safer.
+    func lockMac() {
+        let q = KeyPress(hid: 0x14, characters: "q", plain: "q", modifiers: [.control, .command])
+        connected?.releaseAll()
+        connected?.key(q, down: true, isRepeat: false)
+        connected?.key(q, down: false, isRepeat: false)
+    }
     var usesTrackpad = false { didSet { resetGestures() } }
     /// A monitor's view, while the picture is shown there and this one is the trackpad.
     var away: UIView? {
@@ -158,25 +187,28 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     // MARK: Game controller
 
     func padKey(_ hid: Int, _ character: String, down: Bool) {
+        used()
         guard !isViewOnly else { return }
         remote?.key(KeyPress(hid: hid, characters: character, plain: character), down: down, isRepeat: false)
     }
 
     /// Movements where the helper takes them; otherwise the pointer is pushed along, as by a finger on a trackpad.
     func padMove(dx: CGFloat, dy: CGFloat) {
+        used()
         guard !isViewOnly else { return }
         if remote?.takesPrecise == true { remote?.nudge(dx: dx, dy: dy); onActivity() } else { nudge(by: CGPoint(x: dx, y: dy), speed: 0) }
     }
 
     func padButton(_ button: PointerButton, down: Bool) {
+        used()
         if remote?.takesPrecise == true { pressMac(button, down: down) } else { press(button, down) }
     }
 
     // MARK: Locked mouse
 
-    func nudgeMac(dx: CGFloat, dy: CGFloat) { if !isViewOnly { remote?.nudge(dx: dx, dy: dy) } }
-    func pressMac(_ button: PointerButton, down: Bool) { if !isViewOnly { remote?.press(button, down: down) } }
-    func wheel(dx: CGFloat, dy: CGFloat) { if !isViewOnly { send(scroll: CGPoint(x: dx, y: dy)) } }
+    func nudgeMac(dx: CGFloat, dy: CGFloat) { used(); if !isViewOnly { remote?.nudge(dx: dx, dy: dy) } }
+    func pressMac(_ button: PointerButton, down: Bool) { used(); if !isViewOnly { remote?.press(button, down: down) } }
+    func wheel(dx: CGFloat, dy: CGFloat) { used(); if !isViewOnly { send(scroll: CGPoint(x: dx, y: dy)) } }
 
     private func press(_ button: PointerButton, _ down: Bool, clicks: Int = 1) {
         guard !isViewOnly else { return }
@@ -264,6 +296,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     private var magnified: CGFloat = 1
     @objc private func trackpadPinched(_ g: UIPinchGestureRecognizer) {
+        used()
         if g.state == .began { magnified = 1 }
         magnify(by: g.scale)
         g.scale = 1
@@ -433,6 +466,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? { .hidden() }
 
     @objc private func hovered(_ g: UIHoverGestureRecognizer) {
+        if g.state == .changed { used() }
         let p = viewport.unit(at: g.location(in: self))
         if takesPen, g.zOffset > 0 || hoveringPen {          // a pencil held above the glass
             hoveringPen = g.state == .began || g.state == .changed
@@ -442,6 +476,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     }
 
     @objc private func wheelTurned(_ g: UIPanGestureRecognizer) {
+        used()
         let d = g.translation(in: self)
         g.setTranslation(.zero, in: self)
         if g.state == .began { stopGliding() }
@@ -484,7 +519,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     private var keyboardHeight: CGFloat = 0
     private let nothing = UIView(frame: .zero)
 
-    override var canBecomeFirstResponder: Bool { true }
+    override var canBecomeFirstResponder: Bool { !isBlocked }
     override var inputView: UIView? { showsKeyboard ? nil : nothing }
     override var inputAssistantItem: UITextInputAssistantItem {
         let item = super.inputAssistantItem
@@ -505,6 +540,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     var smartInsertDeleteType: UITextSmartInsertDeleteType { get { .no } set {} }
 
     func insertText(_ text: String) {
+        used()
         guard !isViewOnly else { return }
         let modifiers = stickyModifiers()
         if modifiers.isEmpty || text == "\n" {
@@ -522,6 +558,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     /// Presses and lets go of one key, with whatever modifiers are switched on in the key row.
     func tapKey(_ hid: Int, _ extra: KeyModifiers = [], character: String = "") {
+        used()
         guard !isViewOnly else { return }
         let characters = character.isEmpty && hid == 0x2C ? " " : character
         let press = KeyPress(hid: hid, characters: characters, plain: characters, modifiers: stickyModifiers().union(extra))
@@ -548,6 +585,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
 
     // The system would also type the character if these reached super, so every key would arrive twice.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        used()
         var others = presses
         for p in presses {
             guard let key = p.key else { continue }
@@ -644,4 +682,16 @@ extension ScreenView: UIDropInteractionDelegate {
             }
         }
     }
+}
+
+/// Notices every touch and takes none of them.
+private final class TouchWatcher: UIGestureRecognizer {
+    private let touched: () -> Void
+    init(_ touched: @escaping () -> Void) {
+        self.touched = touched
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { touched(); state = .failed }
 }

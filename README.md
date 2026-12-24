@@ -54,6 +54,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Choose your buttons.** Put away the control bar buttons you do not use.
 - **A quick look elsewhere costs nothing.** Farside stays connected for the short while iPadOS allows after you leave it.
 - **Reconnects by itself** after a network drop or a longer trip to another app.
+- **Not left open.** After 15 minutes without use (your choice in Settings, or never) Farside warns you, then locks the Mac and disconnects. Behind the Face ID cover, nothing you type reaches the Mac. A Mac shown in Files can be browsed there without that cover.
 - **Private.** Passwords and keys stay in the Keychain on the device. There is no account, no analytics and no server. A Mac whose SSH identity has changed is blocked until you decide.
 
 ## Set up the Mac

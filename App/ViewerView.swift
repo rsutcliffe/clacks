@@ -30,6 +30,7 @@ struct ViewerView: View {
                         .padding(22).background(Color.card, in: .rect(cornerRadius: 20))
                 }
                 if session.showsStats { StatsCard(session: session) }
+                if let seconds = session.idleSecondsLeft { StillThere(seconds: seconds, stay: session.keepOn) }
                 ControlBar(session: session, macs: macs, open: open, close: close).padding(.bottom, keyRowHeight)
                 if session.showsKeyboard {
                     KeyRow(session: session)
@@ -71,6 +72,23 @@ private struct ScreenHost: UIViewRepresentable {
     let view: ScreenView
     func makeUIView(context: Context) -> ScreenView { view }
     func updateUIView(_ view: ScreenView, context: Context) {}
+}
+
+private struct StillThere: View {
+    let seconds: Int
+    let stay: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Still there?").font(.title3.weight(.bold))
+            Text("Disconnecting in \(seconds) seconds because Farside has not been used.").multilineTextAlignment(.center).monospacedDigit()
+            Button("Stay Connected", action: stay).prominent().controlSize(.large)
+        }
+        .padding(24)
+        .frame(maxWidth: 340)
+        .background(.regularMaterial, in: .rect(cornerRadius: 20))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 }
 
 // MARK: Connection stats
@@ -468,6 +486,10 @@ private struct StatusCard: View {
             title("Could not connect to \(session.computer.name)")
             detail(text)
             buttons("Try Again") { session.start() }
+        case .idle(let minutes):
+            title("Disconnected from \(session.computer.name)")
+            detail("Farside was not used for \(minutes) minutes.")
+            buttons("Reconnect") { session.start() }
         case .ended:
             title("The Mac ended the connection")
             detail("Someone chose Disconnect there, or another device connected.")
