@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
     AudioObjectID device = ids[0];
     CFStringRef name;
     get(device, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, &name);
-    CHECK(CFEqual(name, CFSTR("Farside Microphone")));
+    CHECK(CFEqual(name, CFSTR("Clacks Microphone")));
     UInt32 yes;
     get(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioObjectPropertyScopeInput, &yes);
     CHECK(yes == 1);
