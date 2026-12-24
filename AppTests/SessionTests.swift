@@ -77,6 +77,28 @@ import UIKit
         #expect(store.computers.first?.lastUsed != nil)
     }
 
+    @Test func aShortTripAwayKeepsTheConnectionAndALongOneMakesItAgain() async throws {
+        let desktop = FakeDesktop(width: 1600, height: 1000), mac = try FakeVNC(desktop: desktop)
+        let port = Int(try await mac.start())
+        defer { mac.stop() }
+        let computer = Computer(name: "Test", host: "127.0.0.1", username: "test", screenSharingPort: port, usesTunnel: false)
+        let (session, _, window) = try visit(computer, password: "test")
+        defer { session.stop(); window.isHidden = true }
+        session.connectUnencrypted()
+        try await eventually("connects") { session.phase == .live }
+
+        session.leaveScreen()
+        #expect(session.phase == .live)                    // still there while iPadOS allows it
+        session.returnToScreen()
+        #expect(session.phase == .live)
+
+        session.leaveScreen()
+        session.disconnectForNow()                         // the time allowed has run out
+        #expect(session.phase == .reconnecting)
+        session.returnToScreen()
+        try await eventually("comes back") { session.phase == .live }
+    }
+
     @Test func aMacsPictureIsKeptUntilItChanges() throws {
         let store = ComputerStore(folder: .temporaryDirectory.appending(path: UUID().uuidString))
         let computer = Computer(name: "Studio", host: "127.0.0.1")

@@ -47,8 +47,9 @@ struct OwnShortcutsSection: View {
                 }
             }
             Button("Add Shortcut") { adding = OwnShortcut() }
+                // On the button, not the section: a section hands it to every row, and they fight over it.
+                .sheet(item: $adding) { first in OwnShortcutEditor(shortcut: first) { saved = OwnShortcut.save(OwnShortcut.load(saved) + [$0]) } }
         } header: { Text("Your keyboard shortcuts") } footer: { Text("They are under Apps on the control bar, in Mac shortcuts.") }
-        .sheet(item: $adding) { first in OwnShortcutEditor(shortcut: first) { saved = OwnShortcut.save(OwnShortcut.load(saved) + [$0]) } }
     }
 }
 
