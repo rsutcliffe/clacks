@@ -10,7 +10,7 @@ import SwiftUI
             Panel(model: model)
         } label: {
             Image(systemName: model.isConnected ? "ipad.landscape.and.arrow.down" : model.isReady ? "ipad.landscape" : "exclamationmark.triangle")
-                .accessibilityLabel(model.isConnected ? "Farside Helper, connected" : "Farside Helper")
+                .accessibilityLabel(model.isConnected ? "Clacks Helper, connected" : "Clacks Helper")
         }
         .menuBarExtraStyle(.window)
     }
@@ -55,13 +55,13 @@ private struct Panel: View {
     private var microphone: some View {
         HStack {
             VStack(alignment: .leading) {
-                Text("Farside Microphone")
+                Text("Clacks Microphone")
                 Text(model.hasMicDriver ? "Apps here can hear your iPad." : "Lets apps here hear your iPad. Sound stops for a moment.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             Button(model.hasMicDriver ? "Remove" : "Install") { model.setMicDriver(!model.hasMicDriver) }
-                .accessibilityLabel(model.hasMicDriver ? "Remove Farside Microphone" : "Install Farside Microphone")
+                .accessibilityLabel(model.hasMicDriver ? "Remove Clacks Microphone" : "Install Clacks Microphone")
         }
     }
 
@@ -78,12 +78,12 @@ private struct Panel: View {
 
     private var title: String {
         if let name = model.status.deviceName { return "\(name) is viewing this Mac" }
-        if !model.isReady { return "Farside needs your permission" }
+        if !model.isReady { return "Clacks needs your permission" }
         return model.devices.isEmpty ? "Pair your iPad to begin" : "Ready for your iPad"
     }
 
     private var detail: String {
-        guard model.isConnected else { return model.isReady ? "Open Farside on your iPad to connect." : "Both are needed before your iPad can use this Mac." }
+        guard model.isConnected else { return model.isReady ? "Open Clacks on your iPad to connect." : "Both are needed before your iPad can use this Mac." }
         guard model.status.framesPerSecond > 0 else { return "The screen is still." }
         return String(format: "%d frames a second, %.0f Mbps, %.0f ms behind", model.status.framesPerSecond, model.status.megabitsPerSecond, model.status.ageMs)
     }

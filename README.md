@@ -1,4 +1,4 @@
-# Farside
+# Clacks
 
 See and control your Mac from an iPad or iPhone. Designed for the iPad first.
 
@@ -8,27 +8,27 @@ See and control your Mac from an iPad or iPhone. Designed for the iPad first.
 
 | | Standard | Fast |
 |---|---|---|
-| The Mac needs | Screen Sharing, and Remote Login for the secure tunnel | Farside Helper |
+| The Mac needs | Screen Sharing, and Remote Login for the secure tunnel | Clacks Helper |
 | Picture | Lossless, updated where it changes | Hardware HEVC video, up to 60 frames a second |
 | Encryption | SSH tunnel. It can be turned off, with a clear warning. | Always, with a key made when you pair |
 | Clipboard | Text, over the tunnel | Text, both ways |
-| At the Mac's login window | Yes | No, so Farside uses Standard |
+| At the Mac's login window | Yes | No, so Clacks uses Standard |
 
-Farside uses Fast when the helper is paired and reachable, and Standard otherwise. If Standard would not be encrypted on a paired Mac, it asks you first. The control bar shows which one is in use.
+Clacks uses Fast when the helper is paired and reachable, and Standard otherwise. If Standard would not be encrypted on a paired Mac, it asks you first. The control bar shows which one is in use.
 
 ## What it does
 
 - **Magic Keyboard, mouse and trackpad.** The Mac's own pointer replaces the iPad's. Right-click, scrolling and Command shortcuts go to the Mac. iPadOS keeps a few for itself, such as Command-Tab, so those have buttons.
 - **Touch.** Tap to click, tap with two fingers to right-click, hold to drag, slide to scroll, pinch to zoom. Apple Pencil is a precise pointer.
-- **Screen size.** Make everything on the Mac larger, with the size that best suits your device suggested first. Farside remembers it, and the Mac goes back to its own size when you leave. Needs the secure tunnel or the helper. Farside checks that the picture really changed, and tells you when another full-screen app is covering the Mac's screen.
-- **Speed on show.** Turn on Show connection stats for a Mac (or tap its name on the control bar) for frames a second, data received and reply time. When Standard stays slow, Farside turns on Less data and offers to install the helper.
+- **Screen size.** Make everything on the Mac larger, with the size that best suits your device suggested first. Clacks remembers it, and the Mac goes back to its own size when you leave. Needs the secure tunnel or the helper. Clacks checks that the picture really changed, and tells you when another full-screen app is covering the Mac's screen.
+- **Speed on show.** Turn on Show connection stats for a Mac (or tap its name on the control bar) for frames a second, data received and reply time. When Standard stays slow, Clacks turns on Less data and offers to install the helper.
 - **Sound** from the Mac, with a mute button, through the helper.
 - **Wakes a sleeping Mac.** The signal goes from your device and from your other Macs that are awake. It needs Wake for network access on, one earlier visit, and the same network. It cannot wake a Mac that is shut down or a laptop with its lid closed.
 - **A screen shaped like your iPad** (helper option, off to start): no black bars, and it works on a Mac with no monitor. A second option blacks out the Mac's own screen while you view it. The first uses a part of macOS that Apple does not publish, so a macOS update could break it.
 - **Sharp text and smooth movement.** With the helper, every pixel keeps its own colour, the Mac's wider colours (and, as a helper option, high dynamic range) come through, and an iPad with a 120 Hz screen gets up to 120 frames a second.
-- **Fast as soon as it can be.** At a Mac's login window the helper is not running yet, so Farside connects through Screen Sharing and moves to the helper once you have logged in.
+- **Fast as soon as it can be.** At a Mac's login window the helper is not running yet, so Clacks connects through Screen Sharing and moves to the helper once you have logged in.
 - **Steady on a poor network.** Where it can, the helper link uses QUIC, so a lost piece of picture does not hold up the pointer or the sound. Where QUIC is blocked it connects as before.
-- **Home and away.** A Mac with the helper tells the iPad its other addresses, a Tailscale one included, and Farside uses whichever answers. There is nothing to set up.
+- **Home and away.** A Mac with the helper tells the iPad its other addresses, a Tailscale one included, and Clacks uses whichever answers. There is nothing to set up.
 - **Typing.** Optionally comes closer to the text box you click in (with the helper).
 - **Pencil, mouse and swipes.** With the helper, Apple Pencil presses, leans and hovers as a tablet's pen does, and a mouse can be locked to the Mac for games and 3D. A three-finger swipe changes desktop or shows Mission Control, and pinching on a trackpad zooms the app on the Mac.
 - **Game controllers.** A controller paired with the iPad can play as the Mac's keyboard and mouse: left stick W A S D, right stick mouse, triggers click (Apps menu).
@@ -37,8 +37,8 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Files.** Switch on Show in Files for a Mac and its home folder appears in the Files app, over SSH.
 - **Vision Pro.** The same app builds natively for visionOS (`-destination 'generic/platform=visionOS'`).
 - **On a Mac too.** The same app builds for the Mac (`-destination 'platform=macOS,variant=Mac Catalyst'`), to view one Mac from another.
-- **Microphone.** Apps on the Mac can hear you. Click Install next to Farside Microphone in the helper (it asks for an administrator's password), tap Mic on the iPad, and choose Farside Microphone as the Mac's microphone. It is Farside's own driver: nothing else to download.
-- **Files.** With the helper, drag a file onto the Mac's screen, or share it to Farside from another app, and it lands in Downloads on the Mac.
+- **Microphone.** Apps on the Mac can hear you. Click Install next to Clacks Microphone in the helper (it asks for an administrator's password), tap Mic on the iPad, and choose Clacks Microphone as the Mac's microphone. It is Clacks's own driver: nothing else to download.
+- **Files.** With the helper, drag a file onto the Mac's screen, or share it to Clacks from another app, and it lands in Downloads on the Mac.
 - **Clipboard.** With the helper, pictures, links and styled text cross as well as plain text, up to 8 MB. What password managers copy stays on the Mac.
 - **A bigger screen.** With a monitor plugged into the iPad, the Mac fills it and the iPad becomes its trackpad, with shortcut buttons you choose.
 - **One window.** Show only the front app's window, filling the screen (with the helper).
@@ -52,27 +52,31 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Unlock with Face ID.** Unlock Mac types your saved password on the lock screen, and only there.
 - **Your own shortcuts.** Make keyboard shortcuts in Settings and send them from the Apps menu.
 - **Choose your buttons.** Put away the control bar buttons you do not use.
-- **A quick look elsewhere costs nothing.** Farside stays connected for the short while iPadOS allows after you leave it.
+- **A quick look elsewhere costs nothing.** Clacks stays connected for the short while iPadOS allows after you leave it.
 - **Reconnects by itself** after a network drop or a longer trip to another app.
-- **Not left open.** After 15 minutes without use (your choice in Settings, or never) Farside warns you, then locks the Mac and disconnects. Behind the Face ID cover, nothing you type reaches the Mac. A Mac shown in Files can be browsed there without that cover.
+- **Not left open.** After 15 minutes without use (your choice in Settings, or never) Clacks warns you, then locks the Mac and disconnects. Behind the Face ID cover, nothing you type reaches the Mac. A Mac shown in Files can be browsed there without that cover.
 - **Private.** Passwords and keys stay in the Keychain on the device. There is no account, no analytics and no server. A Mac whose SSH identity has changed is blocked until you decide.
 
 ## Set up the Mac
 
 1. Open System Settings, General, Sharing.
 2. Turn on **Screen Sharing**, and **Remote Login** for the secure tunnel.
-3. In Farside, add the Mac with your account's short name and password.
+3. In Clacks, add the Mac with your account's short name and password.
 
-### Fast: install the helper from the iPad
+### Fast, with the App Store copy
+
+Download Clacks Helper from [Releases](https://github.com/rsutcliffe/clacks/releases/latest), open it on the Mac, allow Screen Recording and Accessibility, then choose Pair a Device in its menu and Pair with Helper in Clacks.
+
+### Fast: install the helper from the iPad (when you build Clacks yourself)
 
 1. Connect to the Mac once over the secure tunnel.
-2. Open the Mac's details in Farside and tap **Install Helper**. It is copied over the tunnel, checked, opened and paired.
-3. On the Mac, choose **Allow**. Then click the Farside icon in the menu bar and allow **Screen Recording** and **Accessibility**.
+2. Open the Mac's details in Clacks and tap **Install Helper**. It is copied over the tunnel, checked, opened and paired.
+3. On the Mac, choose **Allow**. Then click the Clacks icon in the menu bar and allow **Screen Recording** and **Accessibility**.
 4. Connect again.
 
 Someone must be logged in at the Mac. The helper goes in `~/Applications` and opens at login. **Remove Helper** moves it to the Mac's Trash. If another app is filling the Mac's screen, quit it first, or you will not see the questions.
 
-You can also pair by hand: run the helper, choose Pair a Device in its menu, then Pair with Helper in Farside, and check that both show the same six digits.
+You can also pair by hand: run the helper, choose Pair a Device in its menu, then Pair with Helper in Clacks, and check that both show the same six digits.
 
 Fast is the one to use for games, video and pages full of pictures. Over Standard, pictures that fill a large screen cannot scroll smoothly.
 
@@ -84,10 +88,10 @@ You need Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The app
 echo "DEVELOPMENT_TEAM = YOURTEAMID" > Local.xcconfig
 ./Scripts/package-helper.sh   # optional: puts the helper inside the app
 xcodegen generate
-open Farside.xcodeproj
+open Clacks.xcodeproj
 ```
 
-The **Farside** scheme is the app. The **Farside Helper** scheme is the menu bar app.
+The **Clacks** scheme is the app. The **Clacks Helper** scheme is the menu bar app.
 
 ## Try it without a Mac to control
 
@@ -108,7 +112,7 @@ swift test
 swift test -c release -Xswiftc -enable-testing --filter SpeedTests
 ```
 
-The SSH tests start a private copy of `sshd` on the loopback address and stop it again. The app's own tests run from the Farside scheme. Stop FakeMac first, because they use the same ports.
+The SSH tests start a private copy of `sshd` on the loopback address and stop it again. The app's own tests run from the Clacks scheme. Stop FakeMac first, because they use the same ports.
 
 Measured on an Apple silicon Mac with a 3456 x 2234 desktop, over the loopback address:
 
@@ -136,8 +140,8 @@ Wi-Fi adds its own delay to these.
 
 ## Not included
 
-File transfer, using the iPad as an extra display, and external monitors. Farside is tested against Macs' protocol only, not Windows or Linux servers.
+Using the iPad as an extra display. Clacks is tested against Macs' protocol only, not Windows or Linux servers.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). Farside uses Apple's SwiftNIO, SwiftNIO SSH and SwiftNIO Transport Services under the Apache License 2.0.
+MIT. See [LICENSE](LICENSE). Clacks uses Apple's SwiftNIO, SwiftNIO SSH and SwiftNIO Transport Services under the Apache License 2.0.

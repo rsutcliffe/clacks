@@ -32,7 +32,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress 
         case kAudioObjectPropertyBaseClass: PUT(AudioClassID, kAudioObjectClassID);
         case kAudioObjectPropertyClass: PUT(AudioClassID, kAudioPlugInClassID);
         case kAudioObjectPropertyOwner: PUT(AudioObjectID, kAudioObjectUnknown);
-        case kAudioObjectPropertyManufacturer: PUT(CFStringRef, CFSTR("Farside"));
+        case kAudioObjectPropertyManufacturer: PUT(CFStringRef, CFSTR("Clacks"));
         case kAudioObjectPropertyOwnedObjects:
         case kAudioPlugInPropertyDeviceList: PUT(AudioObjectID, kDevice);
         case kAudioPlugInPropertyBoxList:
@@ -48,8 +48,8 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress 
         case kAudioObjectPropertyBaseClass: PUT(AudioClassID, kAudioObjectClassID);
         case kAudioObjectPropertyClass: PUT(AudioClassID, kAudioDeviceClassID);
         case kAudioObjectPropertyOwner: PUT(AudioObjectID, kAudioObjectPlugInObject);
-        case kAudioObjectPropertyName: PUT(CFStringRef, CFSTR("Farside Microphone"));
-        case kAudioObjectPropertyManufacturer: PUT(CFStringRef, CFSTR("Farside"));
+        case kAudioObjectPropertyName: PUT(CFStringRef, CFSTR("Clacks Microphone"));
+        case kAudioObjectPropertyManufacturer: PUT(CFStringRef, CFSTR("Clacks"));
         case kAudioDevicePropertyDeviceUID: PUT(CFStringRef, CFSTR("FarsideMicrophone"));
         case kAudioDevicePropertyModelUID: PUT(CFStringRef, CFSTR("FarsideMicrophone:1"));
         case kAudioDevicePropertyTransportType: PUT(UInt32, kAudioDeviceTransportTypeVirtual);

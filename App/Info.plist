@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Farside</string>
+	<string>Clacks</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -47,11 +47,11 @@
 		<string>_farside._tcp</string>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Farside can ask for Face ID before it shows or controls your Macs, or types your password on one.</string>
+	<string>Clacks can ask for Face ID before it shows or controls your Macs, or types your password on one.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Farside finds your Macs on this network and connects to them.</string>
+	<string>Clacks finds your Macs on this network and connects to them.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Farside sends your voice to your Mac only while the Mic button is on.</string>
+	<string>Clacks sends your voice to your Mac only while the Mic button is on.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

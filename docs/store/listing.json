@@ -1,0 +1,46 @@
+{
+  "app": {
+    "name": "Clacks: Mac Remote",
+    "company": "",
+    "kids_category": false,
+    "requires_login": false,
+    "declared_modes": [],
+    "trademark_denylist": [],
+    "monetisation": [
+      "free"
+    ],
+    "category": "Utilities",
+    "secondary_category": "Productivity"
+  },
+  "version": {
+    "is_first": true
+  },
+  "locales": {
+    "en-GB": {
+      "name": "Clacks: Mac Remote",
+      "subtitle": "Your Mac on iPad and iPhone",
+      "promotional_text": "See and control your own Mac from your iPad: keyboard, trackpad and touch, over your own network. Free, with no account.",
+      "description": "Use your Mac from your iPad or iPhone. Clacks is designed for the iPad first, with a Magic Keyboard, trackpad or mouse, and works with touch and Apple Pencil too. It is free, with no account, no adverts and no server in the middle.\n\nTWO WAYS TO CONNECT\n- Standard uses the Screen Sharing built into macOS, through an SSH tunnel. Turn on Screen Sharing and Remote Login on the Mac and add it in Clacks.\n- Fast uses Clacks Helper, a free menu bar app for the Mac that you download separately. It sends hardware video at up to 60 frames a second, always encrypted, with sound, files, pictures on the clipboard and more.\n\nWORK AS IF YOU WERE THERE\n- The Mac's own pointer replaces the iPad's, with right-click, scrolling and Command shortcuts.\n- Tap to click, tap with two fingers to right-click, hold to drag, pinch to zoom.\n- Make everything on the Mac larger to suit your screen. The Mac goes back to its own size when you leave.\n- Choose which buttons the control bar shows, and make your own keyboard shortcuts.\n- Wake a sleeping Mac on the same network.\n- See your Mac's home folder in the Files app, over SSH.\n- Connect or wake from Shortcuts, Siri or a Home Screen widget.\n\nWITH CLACKS HELPER\n- Hear the Mac, and let apps on the Mac hear your microphone.\n- Drop files onto the Mac.\n- Switch between the Mac's screens, or show only the front app's window.\n- Play with a game controller as the Mac's keyboard and mouse.\n\nSAFE BY DESIGN\n- Passwords and keys stay in the Keychain on your device.\n- Left unused, Clacks warns you, then locks the Mac and disconnects.\n- Unlock your Mac's lock screen with Face ID.\n- No analytics and no tracking.\n\nWHAT YOU NEED\nA Mac you own or are allowed to use. For Fast, macOS 15 or later on the Mac. Away from home you need a network of your own that reaches the Mac, such as a VPN.",
+      "keywords": "screen,sharing,desktop,control,vnc,ssh,keyboard,trackpad,mouse,wake,viewer,access,computer,share",
+      "support_url": "https://github.com/rsutcliffe/clacks/blob/main/SUPPORT.md",
+      "marketing_url": "https://github.com/rsutcliffe/clacks",
+      "privacy_url": "https://github.com/rsutcliffe/clacks/blob/main/PRIVACY.md",
+      "copyright": "2026 Richard Sutcliffe"
+    }
+  },
+  "review": {
+    "notes": "Clacks lets a person view and control their own Mac from an iPad or iPhone. A Mac is needed to test it. No account or sign-in with the developer exists.\n\nSETUP WITH A TEST MAC (no extra software)\n1. On the Mac: System Settings, General, Sharing. Turn on Screen Sharing and Remote Login.\n2. In Clacks: add a Mac, choose it from the list or type its address, and enter that Mac's user name and password.\n3. Tap the Mac to connect. Allow Local Network when asked.\n\nOPTIONAL FAST CONNECTION\nClacks Helper is a separate, notarised Mac app, downloaded by the user from https://github.com/rsutcliffe/clacks/releases/latest. The iOS app does not contain, download or install it.\n\nPERMISSIONS\nLocal Network: find and reach the user's Macs. Microphone: only while the Mic button is on, sent to the user's Mac. Face ID: cover the screen after idle time and unlock the saved Mac password.\n\nOUTSIDE SERVICES\nNone. Data travels only between the device and the Macs the user adds. A video showing the app with a Mac is attached."
+  },
+  "asset_text": {
+    "screenshot_captions": [
+      "Your whole Mac on your iPad",
+      "All your Macs in one place",
+      "Keyboard, trackpad and touch",
+      "No account and no adverts"
+    ],
+    "header_text": "",
+    "search_text": "",
+    "preview_overlay_text": [],
+    "event_text": []
+  }
+}

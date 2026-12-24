@@ -2,7 +2,7 @@ import CryptoKit
 import FastLink
 import Foundation
 
-/// Puts Farside Helper on a Mac over SSH, using only tools that come with macOS. It goes in the user's own
+/// Puts Clacks Helper on a Mac over SSH, using only tools that come with macOS. It goes in the user's own
 /// Applications folder, so no administrator password is involved.
 public struct HelperInstaller: Sendable {
     public enum Failure: Int, Error, LocalizedError {
@@ -19,7 +19,9 @@ public struct HelperInstaller: Sendable {
         }
     }
 
-    static let app = "Farside Helper.app", process = "Farside Helper", identifier = "com.richardsutcliffe.farside.helper"
+    static let app = "Clacks Helper.app", process = "Clacks Helper", identifier = "com.richardsutcliffe.farside.helper"
+    /// What the helper was called before. An install or removal takes that copy away too.
+    static let formerly = "Farside Helper"
     let tunnel: SSHTunnel
     /// Shell text for the two folders. Tests use temporary ones.
     var applications = "$HOME/Applications"
@@ -48,6 +50,7 @@ public struct HelperInstaller: Sendable {
         mkdir -p "$d" || exit 6
         """
         if runs { script += "\n" + Self.quit }
+        script += "\n[ ! -e \"$d/\(Self.formerly).app\" ] || mv \"$d/\(Self.formerly).app\" \"$t/former\""
         script += """
 
         [ ! -e "$d/\(Self.app)" ] || mv "$d/\(Self.app)" "$t/old" || exit 6
@@ -70,16 +73,17 @@ public struct HelperInstaller: Sendable {
     public func remove() async throws {
         try await run("""
         d="\(applications)"
-        [ -e "$d/\(Self.app)" ] || exit 0
         \(runs ? Self.quit : ":")
-        mv "$d/\(Self.app)" "$HOME/.Trash/Farside Helper $(date +%s).app" || exit 6
+        for n in "\(Self.process)" "\(Self.formerly)"; do
+            [ ! -e "$d/$n.app" ] || mv "$d/$n.app" "$HOME/.Trash/$n $(date +%s).app" || exit 6
+        done
         """)
     }
 
     /// Asks the running helper to stop and waits for it, so it is not replaced while it runs.
     private static let quit = """
-    pkill -U "$(id -u)" -x "\(process)"
-    for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -U "$(id -u)" -x "\(process)" >/dev/null || break; sleep 0.3; done
+    pkill -U "$(id -u)" -x "\(process)|\(formerly)"
+    for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -U "$(id -u)" -x "\(process)|\(formerly)" >/dev/null || break; sleep 0.3; done
     """
 
     private func run(_ script: String, input: Data = Data()) async throws {

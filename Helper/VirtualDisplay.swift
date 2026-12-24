@@ -11,7 +11,7 @@ final class VirtualDisplay {
     init?() {
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.queue = .main
-        descriptor.name = "Farside"
+        descriptor.name = "Clacks"
         descriptor.maxPixelsWide = 4096
         descriptor.maxPixelsHigh = 4096
         descriptor.sizeInMillimeters = CGSize(width: 272, height: 190)      // about the density of a laptop screen, so macOS treats it as sharp

@@ -2,7 +2,7 @@ import AVFAudio
 import CoreAudio
 import FastLink
 
-/// Plays the iPad's microphone into the Farside Microphone device, which apps on the Mac choose as their microphone.
+/// Plays the iPad's microphone into the Clacks Microphone device, which apps on the Mac choose as their microphone.
 final class MicOutput: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let buffer = SoundBuffer()

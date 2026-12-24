@@ -41,7 +41,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Farside
+        CFBundleDisplayName: Clacks
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
@@ -58,10 +58,10 @@ targets:
           - { CFBundleTypeName: File, LSHandlerRank: Alternate, LSItemContentTypes: [public.data] }
         LSSupportsOpeningDocumentsInPlace: true           # the Mac build allows nothing else; the file is copied at once either way
         CADisableMinimumFrameDurationOnPhone: true
-        NSLocalNetworkUsageDescription: Farside finds your Macs on this network and connects to them.
+        NSLocalNetworkUsageDescription: Clacks finds your Macs on this network and connects to them.
         NSBonjourServices: [_rfb._tcp, _farside._tcp]
-        NSMicrophoneUsageDescription: Farside sends your voice to your Mac only while the Mic button is on.
-        NSFaceIDUsageDescription: Farside can ask for Face ID before it shows or controls your Macs, or types your password on one.
+        NSMicrophoneUsageDescription: Clacks sends your voice to your Mac only while the Mic button is on.
+        NSFaceIDUsageDescription: Clacks can ask for Face ID before it shows or controls your Macs, or types your password on one.
         ITSAppUsesNonExemptEncryption: false
   FarsideWidgets:
     type: app-extension
@@ -82,7 +82,7 @@ targets:
     info:
       path: Widgets/Info.plist
       properties:
-        CFBundleDisplayName: Farside
+        CFBundleDisplayName: Clacks
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
@@ -105,10 +105,10 @@ targets:
     info:
       path: Files/Info.plist
       properties:
-        CFBundleDisplayName: Farside
+        CFBundleDisplayName: Clacks
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NSLocalNetworkUsageDescription: Farside shows your Mac's files in the Files app.
+        NSLocalNetworkUsageDescription: Clacks shows your Mac's files in the Files app.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.fileprovider-nonui
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FilesExtension
@@ -133,7 +133,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.helper
-        PRODUCT_NAME: Farside Helper
+        PRODUCT_NAME: Clacks Helper
         ENABLE_HARDENED_RUNTIME: YES
         SWIFT_OBJC_BRIDGING_HEADER: Helper/VirtualDisplay.h
       configs:
@@ -141,12 +141,12 @@ targets:
     info:
       path: Helper/Info.plist
       properties:
-        CFBundleDisplayName: Farside Helper
+        CFBundleDisplayName: Clacks Helper
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
         LSUIElement: true
-        NSLocalNetworkUsageDescription: Farside Helper lets your paired iPad find and use this Mac.
+        NSLocalNetworkUsageDescription: Clacks Helper lets your paired iPad find and use this Mac.
         NSBonjourServices: [_farside._tcp]
   FarsideMicrophone:
     type: bundle

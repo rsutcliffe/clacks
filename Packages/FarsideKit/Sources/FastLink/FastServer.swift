@@ -125,13 +125,13 @@ public final class FastServer: @unchecked Sendable {
                 if let serviceName { next.service = NWListener.Service(name: serviceName, type: FastLinkInfo.serviceType) }
                 next.newConnectionHandler = { [weak self] in self?.accept($0) }
                 next.stateUpdateHandler = { [weak self] state in
-                    if case .failed(let error) = state { self?.report("Farside cannot listen for your iPad: \(error.localizedDescription)") }
+                    if case .failed(let error) = state { self?.report("Clacks cannot listen for your iPad: \(error.localizedDescription)") }
                 }
                 next.start(queue: queue)
                 listener = next
                 self.keys = keys
                 listenForQuic()
-            } catch { report("Farside cannot listen for your iPad: \(error.localizedDescription)") }
+            } catch { report("Clacks cannot listen for your iPad: \(error.localizedDescription)") }
         }
     }
 

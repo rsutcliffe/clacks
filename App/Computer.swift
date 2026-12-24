@@ -23,7 +23,7 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     /// Asked for on each visit. Nil leaves the Mac at its own size.
     var screenSize: ScreenSize?
     // Added after the first release, so optional: Macs saved before must still load.
-    /// Set when the person turns Less data off. Farside then never turns it on by itself.
+    /// Set when the person turns Less data off. Clacks then never turns it on by itself.
     var keepsFullColour: Bool?
     var isMuted: Bool?
     /// Learnt while connected, for waking it later.

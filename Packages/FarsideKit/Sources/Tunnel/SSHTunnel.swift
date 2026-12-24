@@ -84,7 +84,7 @@ public enum TunnelError: Error, Equatable, LocalizedError {
         case .timedOut: "The Mac did not answer the secure tunnel in time. Check that Remote Login is on."
         case .closed: "The secure tunnel closed."
         case .commandFailed: "The Mac could not read or change its clipboard."
-        case .sizesRefused: "This Mac did not let its screen size be changed this way. The Farside Helper can do it."
+        case .sizesRefused: "This Mac did not let its screen size be changed this way. The Clacks Helper can do it."
         }
     }
 }

@@ -51,10 +51,10 @@ struct Root: View {
                 if let computer = store.computers.first(where: { $0.id == id }), computer.hardwareAddresses?.isEmpty == false {
                     Session.wake(computer, among: store.computers)
                     toast = .success("Asked \(computer.name) to wake")
-                } else { toast = .failure("Connect to that Mac once, so that Farside learns how to wake it.") }
+                } else { toast = .failure("Connect to that Mac once, so that Clacks learns how to wake it.") }
             }
         }
-        // Another app's share sheet, "Copy to Farside".
+        // Another app's share sheet, "Copy to Clacks".
         .onOpenURL { url in
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -105,7 +105,7 @@ struct Root: View {
                     Image(systemName: isLocked ? "lock.fill" : "macbook.and.ipad").font(.system(size: 44)).foregroundStyle(.secondary)
                     if isLocked, phase == .active {
                         if let lockProblem { Text(lockProblem).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-                        Button("Unlock Farside", action: unlock).prominent().controlSize(.large)
+                        Button("Unlock Clacks", action: unlock).prominent().controlSize(.large)
                     }
                 }.padding(40)
             }

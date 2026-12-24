@@ -31,10 +31,10 @@ struct MacQuery: EntityQuery {
     var wanted: Wanted?
 }
 
-// Both open Farside: it is the app that holds the addresses and may use the local network.
+// Both open Clacks: it is the app that holds the addresses and may use the local network.
 struct ConnectMacIntent: AppIntent {
     static let title: LocalizedStringResource = "Connect to Mac"
-    static let description = IntentDescription("Opens a Mac's screen in Farside.")
+    static let description = IntentDescription("Opens a Mac's screen in Clacks.")
     static let supportedModes: IntentModes = .foreground
     @Parameter(title: "Mac") var mac: MacEntity
 
