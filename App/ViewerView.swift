@@ -455,12 +455,15 @@ private struct StatusCard: View {
     let close: () -> Void
     @State private var username = ""
     @State private var password = ""
+    @State private var showsFingerprint = false
+
+    private var asksToTrust: Bool { if case .trust = session.phase { true } else { false } }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 content
-                if macs.count > 1 {
+                if macs.count > 1, !asksToTrust {
                     MacMenu(current: session.computer, macs: macs, open: open) { Label("Switch to Another Mac", systemImage: "desktopcomputer") }.buttonStyle(.bordered).controlSize(.large)
                 }
             }
@@ -501,10 +504,15 @@ private struct StatusCard: View {
             Button("Connect Without Encryption") { session.connectUnencrypted() }.buttonStyle(.bordered).controlSize(.large)
         case .trust(let identity, false, let jump):
             title(jump ? "Is this your jump host?" : "Is this your Mac?")
-            detail("This is the first secure connection \(jump ? "through \(session.computer.jump?.host ?? "the jump host")" : "to \(session.computer.name)"). Its fingerprint is:")
-            code(identity.fingerprint)
-            detail("To be certain, run this on \(jump ? "the jump host" : "the Mac") and check that it shows the same:")
-            code("ssh-keygen -lf /etc/ssh/ssh_host_\(kind(identity))_key.pub")
+            detail("This is the first secure connection \(jump ? "through \(session.computer.jump?.host ?? "the jump host")" : "to \(session.computer.name)").")
+            if showsFingerprint {
+                detail("Its fingerprint is:")
+                code(identity.fingerprint)
+                detail("To be certain, run this on \(jump ? "the jump host" : "the Mac") and check that it shows the same:")
+                code("ssh-keygen -lf /etc/ssh/ssh_host_\(kind(identity))_key.pub")
+            } else {
+                Button("Check Fingerprint") { showsFingerprint = true }.buttonStyle(.bordered).controlSize(.large)
+            }
             buttons(jump ? "Trust This Jump Host" : "Trust This Mac") { session.trust(identity, jump: jump) }
         case .trust(let identity, true, let jump):
             title(jump ? "The jump host's identity has changed" : "This Mac's identity has changed")
