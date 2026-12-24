@@ -71,6 +71,8 @@ private struct ControlBar: View {
     @State private var size = CGSize.zero
     /// Tucked away to a small tab, only when the person says so.
     @AppStorage("barTucked") private var isTucked = false
+    @AppStorage("barHidden") private var hidden = ""
+    private func shows(_ button: BarButton) -> Bool { !BarButton.hidden(hidden).contains(button) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Side: String { case top, leading, bottom, trailing }
@@ -141,36 +143,41 @@ private struct ControlBar: View {
     }
 
     @ViewBuilder private var controls: some View {
-        if let displays = session.displays, let next = displays.next, displays.all.count > 1 {
+        if shows(.screen), let displays = session.displays, let next = displays.next, displays.all.count > 1 {
             item("Screen\n\(displays.position) of \(displays.all.count)", "display.2") { session.showScreen(next.id) }
                 .accessibilityHint("Shows \(next.name) instead")
         }
-        item("Keys", "keyboard", on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly)
-        item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.usesTrackpad.toggle() }
-            .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
-        item("Look only", session.isViewOnly ? "eye.fill" : "eye", on: session.isViewOnly) { session.isViewOnly.toggle() }
-        item(session.isZoomed ? "Fit" : "Zoom", session.isZoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass") {
-            if session.isZoomed { session.screen.showAll() } else { session.screen.zoom(by: 2) }
+        if shows(.keys) || session.showsKeyboard { item("Keys", "keyboard", on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
+        if shows(.pointer) {
+            item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.usesTrackpad.toggle() }
+                .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
         }
+        if shows(.lookOnly) || session.isViewOnly { item("Look only", session.isViewOnly ? "eye.fill" : "eye", on: session.isViewOnly) { session.isViewOnly.toggle() } }
+        if shows(.zoom) { item(session.isZoomed ? "Fit" : "Zoom", session.isZoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass") {
+            if session.isZoomed { session.screen.showAll() } else { session.screen.zoom(by: 2) }
+        } }
         appsItem
-        sizeItem
-        item(session.route == .open ? "Type" : "Paste", "document.on.clipboard") { session.pasteToMac() }.disabled(session.isViewOnly)
-            .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
-        if session.route != .open { item("Copy", "document.on.document") { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
-        if let canSpeak = session.canSpeak {
+        if shows(.screenSize) { sizeItem }
+        if shows(.paste) {
+            item(session.route == .open ? "Type" : "Paste", "document.on.clipboard") { session.pasteToMac() }.disabled(session.isViewOnly)
+                .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
+        }
+        if shows(.copy), session.route != .open { item("Copy", "document.on.document") { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
+        if let canSpeak = session.canSpeak, shows(.microphone) || session.isSpeaking {
             item(canSpeak ? (session.isSpeaking ? "Mic on" : "Mic off") : "Set up\non Mac", canSpeak && session.isSpeaking ? "mic.fill" : "mic.slash", on: session.isSpeaking) { session.toggleMic() }
                 .disabled(!canSpeak)
                 .accessibilityLabel(canSpeak ? "Microphone" : "Microphone, install it from Farside Helper on the Mac")
                 .accessibilityHint("Lets apps on the Mac hear you")
         }
-        if session.route == .fast && session.canSound {
+        if !shows(.sound) {
+        } else if session.route == .fast && session.canSound {
             item(session.usesSound ? "Sound" : "Muted", session.usesSound ? "speaker.wave.2" : "speaker.slash") { session.usesSound.toggle() }
                 .accessibilityHint("Plays the Mac's sound on this device")
         } else if session.route != nil {
             item(session.route == .fast ? "Update\nhelper" : "Needs\nhelper", "speaker.slash") {}.disabled(true)
                 .accessibilityLabel(session.route == .fast ? "Sound, update the helper on this Mac to use it" : "Sound, needs the Farside Helper")
         }
-        if session.route != .fast {
+        if shows(.lessData), session.route != .fast {
             item("Less data", "gauge.with.dots.needle.33percent", on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
         }
         if let route = session.route {
@@ -231,6 +238,8 @@ private struct ControlBar: View {
                 }
             }
             Toggle("Game controller as keys and mouse", systemImage: "gamecontroller", isOn: Binding(get: { session.padIsOn }, set: { _ in session.togglePad() }))
+            Menu("Choose buttons", systemImage: "slider.horizontal.3") { ButtonChooser() }
+                .menuActionDismissBehavior(.disabled)
             Section("Mac shortcuts") {
                 Button("Spotlight", systemImage: "magnifyingglass") { session.screen.tapKey(0x2C, .command) }
                 Button("Mission Control", systemImage: "rectangle.3.group") { session.screen.tapKey(0x52, .control) }
@@ -244,7 +253,9 @@ private struct ControlBar: View {
             .disabled(session.isViewOnly)
     }
 
-    private var tuckItem: some View { item("Hide bar", "arrow.down.right.and.arrow.up.left.circle") { isTucked = true } }
+    @ViewBuilder private var tuckItem: some View {
+        if shows(.hide) { item("Hide bar", "arrow.down.right.and.arrow.up.left.circle") { isTucked = true } }
+    }
 
     /// Never scrolls out of sight.
     private var closeItem: some View { item("Close", "xmark", action: close) }
