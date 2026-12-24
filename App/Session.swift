@@ -2,6 +2,7 @@ import AVFoundation
 import AVFAudio
 import FastLink
 import GameController
+import LocalAuthentication
 import Network
 import Observation
 import RFB
@@ -50,6 +51,11 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var wakingUntil: Date?
     /// The app filling the Mac's screen, when one is. Changing size would not help then.
     private(set) var coveredBy: String?
+    /// As the helper last said. Nil with an older helper, or without one.
+    private(set) var macIsLocked: Bool?
+    /// Something to ask before the password can be typed.
+    var unlockQuestion: UnlockQuestion?
+    enum UnlockQuestion { case password, cannotTell }
     private(set) var sizesProblem: String?
     private(set) var isChangingSize = false
     /// Pictures drawn in the last second. Nil while nothing on the Mac is changing.
@@ -207,7 +213,7 @@ import UniformTypeIdentifiers
 
     private func tearDown() {
         run += 1
-        meter?.cancel(); meter = nil; video = nil; framesPerSecond = nil; bytesPerSecond = nil; roundTrip = nil
+        meter?.cancel(); meter = nil; video = nil; framesPerSecond = nil; bytesPerSecond = nil; roundTrip = nil; macIsLocked = nil; unlockQuestion = nil
         upgrader?.cancel(); upgrader = nil
         screen.releaseEverything()
         screen.remote = nil
@@ -366,6 +372,49 @@ import UniformTypeIdentifiers
         next.wakesForNetwork = info.wakes
         if fromHelper { next.helperWakes = true }
         if next != computer { save(next) }
+    }
+
+    // MARK: Unlocking the Mac
+
+    private func lockState() async -> Bool? {
+        switch route {
+        case .fast: macIsLocked
+        case .secure: await tunnel?.isScreenLocked()
+        default: nil
+        }
+    }
+
+    /// Types the saved password and Return, once the person has been recognised. Never into a Mac that says
+    /// it is unlocked, where it could land in a message.
+    func unlockMac(evenIfUnsure: Bool = false) {
+        guard !isViewOnly, phase == .live, route == .fast || route == .secure else { return }
+        let asked = run
+        Task {
+            let locked = await lockState()
+            guard run == asked else { return }
+            if locked == false { toast = .failure("This Mac is not locked, so nothing was typed."); return }
+            if locked == nil, !evenIfUnsure { unlockQuestion = .cannotTell; return }
+            do {
+                guard let password = try Secrets.password(computer.id), !password.isEmpty else { unlockQuestion = .password; return }
+                guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Type your password on \(computer.name)") else { return }
+                // Face ID takes a moment, and the Mac may have been unlocked or the connection replaced meanwhile.
+                let still = await lockState()
+                guard run == asked, phase == .live, !isViewOnly, still != false, still != nil || evenIfUnsure else {
+                    toast = .failure("Something changed, so nothing was typed.")
+                    return
+                }
+                screen.releaseEverything()
+                screen.remote?.type(password, modifiers: [])
+                for down in [true, false] { screen.remote?.key(KeyPress(hid: 0x28), down: down, isRepeat: false) }
+            } catch LAError.userCancel, LAError.systemCancel, LAError.appCancel {
+            } catch { toast = .failure(error.localizedDescription) }
+        }
+    }
+
+    func savePassword(_ password: String) {
+        guard !password.isEmpty else { return }
+        do { try Secrets.setPassword(password, computer.id) } catch { toast = .failure(error.localizedDescription); return }
+        unlockMac()
     }
 
     // MARK: Screens
@@ -551,6 +600,7 @@ import UniformTypeIdentifiers
         case .preciseReady: takesPrecise = true; (screen.remote as? FastRemote)?.takesPrecise = true
         case .sizes(let s): took(s)
         case .covered(let name): covered(name)
+        case .locked(let locked): macIsLocked = locked
         case .soundReady: canSound = true; applySound()
         case .wakeInfo(let info): learn(info, fromHelper: true)
         case .displays(let found): displays = found

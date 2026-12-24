@@ -22,6 +22,8 @@ public enum FastEvent: Sendable {
     case sizes(ScreenSizes)
     /// The app now filling the Mac's screen over everything else, or nil when nothing is.
     case covered(String?)
+    /// Whether the Mac is at its lock screen. An older helper never sends it.
+    case locked(Bool)
     /// This helper can send the Mac's sound.
     case soundReady
     /// Arrives only while asked for with `useSound`.
@@ -343,6 +345,7 @@ public final class FastClient: @unchecked Sendable {
             case .clip: onEvent(.clip(try Clip.decode(payload)))
             case .screenSizes: onEvent(.sizes(try ScreenSizes.decode(payload)))
             case .covered: onEvent(.covered(try cleanName(payload).isEmpty ? nil : cleanName(payload)))
+            case .locked: onEvent(.locked(payload.first == 1))
             case .soundReady: onEvent(.soundReady)
             case .sound: onEvent(.sound(payload))
             case .capabilities:

@@ -49,6 +49,7 @@ Farside uses Fast when the helper is paired and reachable, and Standard otherwis
 - **Scrolling** glides after a flick and keeps up with your finger. Its speed is in Settings.
 - **Trackpad mode.** Slide anywhere to move the pointer. This is how iPhone starts.
 - **Key row.** Command, Option, Control and Shift apply to the next key. Tap again to keep one held.
+- **Unlock with Face ID.** Unlock Mac types your saved password on the lock screen, and only there.
 - **Your own shortcuts.** Make keyboard shortcuts in Settings and send them from the Apps menu.
 - **Choose your buttons.** Put away the control bar buttons you do not use.
 - **A quick look elsewhere costs nothing.** Farside stays connected for the short while iPadOS allows after you leave it.

@@ -37,6 +37,9 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     }
 
     public func coveredBy() -> String? { cover }
+    /// Pretends to be at the lock screen.
+    public var locked = false
+    public func isLocked() -> Bool? { locked }
 
     /// A steady tone, in place of a Mac's sound.
     public var hasSound: Bool { true }

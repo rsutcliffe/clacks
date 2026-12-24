@@ -1,5 +1,5 @@
 // fakemac: a pretend Mac for trying the app without touching a real one.
-//   swift run fakemac [--port 5999] [--password-only] [--animate] [--size 3024x1964] [--fast] [--lan]
+//   swift run fakemac [--port 5999] [--password-only] [--animate] [--size 3024x1964] [--fast] [--lan] [--locked]
 // Sign in as "test" with the password "test". With --fast it also pairs and streams like the helper, and agrees
 // to every pairing code by itself, so never use --lan with --fast on a network you do not trust.
 
@@ -25,7 +25,11 @@ print("Screen Sharing on port \(try await vnc.start()), user test, password test
 @MainActor final class Fast {
     var keys: [PairedKey] = []
     var host: PairingHost?
-    let server = FastServer(serviceName: "FakeMac") { FakeScreen(desktop: desktop) }
+    let server = FastServer(serviceName: "FakeMac") {
+        let screen = FakeScreen(desktop: desktop)
+        screen.locked = CommandLine.arguments.contains("--locked")
+        return screen
+    }
 
     func pair() {
         let host = PairingHost()

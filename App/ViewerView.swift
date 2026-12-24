@@ -12,6 +12,7 @@ struct ViewerView: View {
     let open: (Computer) -> Void
     let close: () -> Void
     @State private var keyRowHeight: CGFloat = 0
+    @State private var password = ""
 
     var body: some View {
         ZStack {
@@ -44,12 +45,25 @@ struct ViewerView: View {
         .confirmationDialog("Install Farside Helper on \(session.computer.name)?", isPresented: $session.asksToInstallHelper, titleVisibility: .visible) {
             Button("Install") { session.installHelper() }
         } message: { Text(HelperSetup.whatHappens) }
+        .alert("Password for \(session.computer.name)", isPresented: asking(.password)) {
+            SecureField("Mac password", text: $password)
+            Button("Cancel", role: .cancel) { password = "" }
+            Button("Save and Unlock") { session.savePassword(password); password = "" }
+        } message: { Text("Kept in this device's Keychain, and typed only after Face ID, Touch ID or your passcode.") }
+        .alert("Is \(session.computer.name) locked?", isPresented: asking(.cannotTell)) {
+            Button("Cancel", role: .cancel) {}
+            Button("Type Password") { session.unlockMac(evenIfUnsure: true) }
+        } message: { Text("Farside cannot tell. Carry on only if you can see the lock screen, or the password could be typed somewhere else. Updating Farside Helper on that Mac lets Farside check.") }
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         #if !os(visionOS)
         .defersSystemGestures(on: .all)
         #endif
+    }
+
+    private func asking(_ question: Session.UnlockQuestion) -> Binding<Bool> {
+        Binding(get: { session.unlockQuestion == question }, set: { if !$0 && session.unlockQuestion == question { session.unlockQuestion = nil } })
     }
 }
 
@@ -191,6 +205,10 @@ private struct ControlBar: View {
         if shows(.zoom) { item(session.isZoomed ? "Fit" : "Zoom", session.isZoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass") {
             if session.isZoomed { session.screen.showAll() } else { session.screen.zoom(by: 2) }
         } }
+        if shows(.unlockMac), session.route == .fast || session.route == .secure {
+            item("Unlock Mac", "lock.open.rotation", on: session.macIsLocked == true) { session.unlockMac() }.disabled(session.isViewOnly)
+                .accessibilityHint("Types your password on the Mac's lock screen after Face ID")
+        }
         appsItem
         if shows(.screenSize) { sizeItem }
         if shows(.paste) {

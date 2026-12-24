@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The control bar's buttons that can be put away. The Mac's name, Apps and Close always stay.
 enum BarButton: String, CaseIterable, Identifiable {
-    case screen, keys, pointer, lookOnly, zoom, screenSize, paste, copy, microphone, sound, lessData, hide
+    case screen, keys, pointer, lookOnly, zoom, screenSize, paste, copy, microphone, sound, lessData, unlockMac, hide
 
     var id: Self { self }
     var title: String {
@@ -18,6 +18,7 @@ enum BarButton: String, CaseIterable, Identifiable {
         case .microphone: "Microphone"
         case .sound: "Sound"
         case .lessData: "Less data"
+        case .unlockMac: "Unlock Mac"
         case .hide: "Hide bar"
         }
     }

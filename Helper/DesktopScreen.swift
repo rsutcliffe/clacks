@@ -176,8 +176,13 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     /// A locked Mac sleeps its display after a few seconds whatever else is asked, which ends the capture
     /// halfway through the password. Every few seconds, say someone is there.
     @MainActor private func holdLockScreen() {
-        guard (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true else { return }
+        guard isLocked() == true else { return }
         IOPMAssertionDeclareUserActivity("An iPad is viewing the lock screen" as CFString, kIOPMUserActiveLocal, &userActive)
+    }
+
+    /// The session is marked only while it is locked.
+    func isLocked() -> Bool? {
+        (CGSessionCopyCurrentDictionary() as? [String: Any]).map { $0["CGSSessionScreenIsLocked"] as? Bool == true }
     }
 
     func pointer() -> PointerPosition {

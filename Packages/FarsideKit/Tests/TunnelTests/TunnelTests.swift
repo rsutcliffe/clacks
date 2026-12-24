@@ -205,6 +205,15 @@ private final class Pixels: @unchecked Sendable {
         }
     }
 
+    @Test func theLockScreenIsReadFromWhatTheMacLists() throws {
+        func listed(_ users: [[String: Any]]) throws -> Data { try PropertyListSerialization.data(fromPropertyList: ["IOConsoleUsers": users], format: .xml, options: 0) }
+        let away: [String: Any] = ["kCGSSessionOnConsoleKey": false, "CGSSessionScreenIsLocked": true]
+        #expect(SSHTunnel.screenLocked(try listed([away, ["kCGSSessionOnConsoleKey": true, "CGSSessionScreenIsLocked": true]])) == true)
+        #expect(SSHTunnel.screenLocked(try listed([away, ["kCGSSessionOnConsoleKey": true]])) == false)
+        #expect(SSHTunnel.screenLocked(try listed([away])) == nil)
+        #expect(SSHTunnel.screenLocked(Data("nonsense".utf8)) == nil)
+    }
+
     @Test func aWakeSignalIsSentFromTheMacOverSSH() async throws {
         let socket = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
         defer { close(socket) }
