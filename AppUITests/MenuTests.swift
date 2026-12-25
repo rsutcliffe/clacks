@@ -47,8 +47,9 @@ import XCTest
         XCTAssert(top.waitForExistence(timeout: 5))
         let start = top.frame
         // A quick swipe lets go on a row and chooses it. A slower drag only scrolls.
-        let grab = app.buttons["Spotlight"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        grab.press(forDuration: 0.05, thenDragTo: grab.withOffset(CGVector(dx: 0, dy: -220)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        // A row near the top: on a shorter screen the lower ones start out of sight.
+        let grab = app.buttons["Show only this app's window"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grab.press(forDuration: 0.05, thenDragTo: grab.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.3)
         try await Task.sleep(for: .seconds(1))
         XCTAssertFalse(top.exists && top.isHittable && top.frame == start, "the Apps menu did not scroll")
         XCTAssert(late.exists)
@@ -70,6 +71,8 @@ import XCTest
         XCTAssert(search.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("calc")
+        // The list moves up as the keyboard arrives; a tap before it settles misses.
+        try await Task.sleep(for: .seconds(1))
         app.buttons["Calculator"].tap()
         for _ in 0..<50 where launched.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(launched.withLock { $0 }, ["com.example.Calculator"])

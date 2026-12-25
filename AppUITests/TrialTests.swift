@@ -113,10 +113,10 @@ import XCTest
     }
 
     func testPointerFollowsTheSetting() {
-        var app = launch(["-usesTrackpad", "YES"])
+        var app = launch(["-usesTrackpad", "<true/>"])
         XCTAssert(app.buttons["Trackpad"].waitForExistence(timeout: 10))
         app.terminate()
-        app = launch(["-usesTrackpad", "NO"])
+        app = launch(["-usesTrackpad", "<false/>"])
         XCTAssert(app.buttons["Touch"].waitForExistence(timeout: 10))
     }
 
