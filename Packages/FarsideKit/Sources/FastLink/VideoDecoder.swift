@@ -8,11 +8,12 @@ public final class VideoDecoder: @unchecked Sendable {
     private var session: VTDecompressionSession?
     private let lock = NSLock()
     private var failed = false
-    private let onPicture: @Sendable (CVPixelBuffer) -> Void
+    /// The picture, and when its frame arrived.
+    private let onPicture: @Sendable (CVPixelBuffer, Double) -> Void
     /// A frame could not be decoded, so the next one needs to stand on its own.
     private let onLost: @Sendable () -> Void
 
-    public init(onPicture: @escaping @Sendable (CVPixelBuffer) -> Void, onLost: @escaping @Sendable () -> Void) {
+    public init(onPicture: @escaping @Sendable (CVPixelBuffer, Double) -> Void, onLost: @escaping @Sendable () -> Void) {
         self.onPicture = onPicture; self.onLost = onLost
     }
 
@@ -36,9 +37,10 @@ public final class VideoDecoder: @unchecked Sendable {
                                          imageBufferAttributes: wanted as CFDictionary, decompressionSessionOut: &session)
         }
         guard let session else { onLost(); return }
+        let arrived = sample.arrived
         let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample.buffer, flags: [._EnableAsynchronousDecompression], infoFlagsOut: nil) { [weak self] status, _, image, _, _ in
             guard let self else { return }
-            if status == noErr, let image { onPicture(image) } else { lose() }
+            if status == noErr, let image { onPicture(image, arrived) } else { lose() }
         }
         if status != noErr { lose() }
     }

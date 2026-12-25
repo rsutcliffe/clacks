@@ -109,6 +109,11 @@ private struct StatsCard: View {
             row("Receiving", session.bytesPerSecond.map { "\(Int64($0).formatted(.byteCount(style: .binary)))/s" })
             row("Picture", session.size.width > 0 ? "\(Int(session.size.width)) by \(Int(session.size.height))".replacing(",", with: "") : nil)
             row("Reply time", session.roundTrip.map { "\($0) ms" })
+            if session.route == .fast {
+                // From the moment the Mac captured the frame, so the Mac's own screen refresh is not in it.
+                row("Delay from capture", session.macDelay.flatMap { mac in session.deviceDelay.map { "\(mac + $0) ms" } })
+                row("Of it, on this device", session.deviceDelay.map { "\($0) ms" })
+            }
         }
         .font(.footnote.monospacedDigit())
         .padding(14)

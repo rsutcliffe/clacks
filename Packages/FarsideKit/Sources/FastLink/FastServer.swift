@@ -383,7 +383,7 @@ final class FastSession: @unchecked Sendable {
                 confirmed(try r.u32())
             case .keyframeRequest:
                 encoder?.needsKeyframe = true
-                if let lastFrame { captured(lastFrame) }       // a still screen sends nothing new by itself
+                resend()                                       // a still screen sends nothing new by itself
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
                 screen.setClipboard(Clip(text: String(decoding: payload, as: UTF8.self)))
@@ -442,7 +442,7 @@ final class FastSession: @unchecked Sendable {
                 frameRate = min(rate, 120)
                 fullColour = flags & 1 != 0
                 screen.tune(framesPerSecond: frameRate, fullColour: fullColour, highRange: flags & 2 != 0)
-                if let lastFrame { captured(lastFrame) }       // a still screen would keep the old picture
+                resend()                                       // a still screen would keep the old picture
             case .window:
                 var r = ByteReader(payload)
                 screen.showWindow(app: try r.u32())
@@ -506,6 +506,11 @@ final class FastSession: @unchecked Sendable {
         guard !closed else { return }
         lastFrame = frame
         if let now = pacer.offer(frame) { encode(now) }
+    }
+
+    /// The last frame again, timed from now, so that how long the screen sat still does not count as delay.
+    private func resend() {
+        if let lastFrame { captured(Captured(image: lastFrame.image, time: CMClockGetTime(CMClockGetHostTimeClock()))) }
     }
 
     private func encode(_ captured: Captured) {
@@ -651,6 +656,11 @@ final class FastSession: @unchecked Sendable {
         if let next = bitrate.update(averageMs: roundTrips.average, fastestMs: roundTrips.fastest, frames: roundTrips.count,
                                      sentBitsPerSecond: Double(bytesThisSecond) * 8) { encoder?.setBitrate(next) }
         pacer.limit = FramePacer<Captured>.window(roundTripMs: bitrate.bestRoundTrip, framesPerSecond: frameRate)
+        // The confirmation's own way back is taken off, leaving capture to arrival.
+        if theirs.contains(.timing), ages.count > 0, bitrate.bestRoundTrip.isFinite {
+            var w = ByteWriter(); w.u16(UInt16(min(max(ages.percentile(0.5) - bitrate.bestRoundTrip / 2, 0), 60_000).rounded()))
+            send(.timing, w.data)
+        }
         roundTrips.reset(); ages.reset(); encodes.reset()
         bytesThisSecond = 0
     }

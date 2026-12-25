@@ -1,4 +1,5 @@
 import CoreVideo
+import FastLink
 import Metal
 import QuartzCore
 import RFB
@@ -15,14 +16,17 @@ final class PictureView: UIView {
         private var changed: [PixelRect] = []
         private var signalled = false
         private var video: CVPixelBuffer?
+        private var arrived: Double?
+        private var delays = LatencyStats()
         var wake: (@Sendable () -> Void)?
 
         func set(_ next: Framebuffer) { lock.withLock { buffer = next; changed = []; video = nil } }
 
         /// The newest video frame replaces any not yet drawn.
-        func show(_ frame: CVPixelBuffer) {
+        func show(_ frame: CVPixelBuffer, arrived when: Double) {
             let wake = lock.withLock {
                 video = frame
+                arrived = when
                 buffer = nil
                 defer { signalled = true }
                 return signalled ? nil : self.wake
@@ -30,6 +34,11 @@ final class PictureView: UIView {
             wake?()
         }
         var videoFrame: CVPixelBuffer? { lock.withLock { video } }
+        /// When the frame about to be drawn arrived, once: drawing it again is not timed.
+        func takeArrival() -> Double? { lock.withLock { defer { arrived = nil }; return arrived } }
+        func presented(arrived: Double, at time: Double) { lock.withLock { delays.add((time - arrived) * 1000) } }
+        /// Milliseconds from arrival to the screen since the last call, nil when nothing was measured.
+        func takeDelay() -> Double? { lock.withLock { defer { delays.reset() }; return delays.count > 0 ? delays.percentile(0.5) : nil } }
 
         func update(_ rects: [PixelRect]) {
             let wake = lock.withLock {
@@ -204,6 +213,12 @@ final class PictureView: UIView {
         encoder.setFragmentTexture(texture, index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.endEncoding()
+        #if !targetEnvironment(simulator)
+        if keeping != nil, let arrived = source.takeArrival() {
+            let source = source
+            drawable.addPresentedHandler { if $0.presentedTime > 0 { source.presented(arrived: arrived, at: $0.presentedTime) } }
+        }
+        #endif
         commands.present(drawable)
         nonisolated(unsafe) let held = keeping
         commands.addCompletedHandler { _ in _ = held }

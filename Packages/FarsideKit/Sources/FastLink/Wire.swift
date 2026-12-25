@@ -51,6 +51,7 @@ enum MessageType: UInt8 {
     case fileStart, fileData, fileEnd, fileDone    // a file from the iPad, and what became of it
     case micReady, mic                        // whether the Mac can be spoken to, and the iPad's microphone, compressed
     case locked                               // whether the Mac is at its lock screen
+    case timing                               // how long a frame takes from capture to reaching the iPad, in ms
 }
 
 struct ByteWriter {
@@ -230,7 +231,8 @@ struct Capabilities: OptionSet, Equatable {
     static let microphone = Capabilities(rawValue: 1 << 11)
     static let precise = Capabilities(rawValue: 1 << 12)          // mouse movements and a pencil
     static let lockState = Capabilities(rawValue: 1 << 13)
-    static let mine: Capabilities = [.compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState]
+    static let timing = Capabilities(rawValue: 1 << 14)
+    static let mine: Capabilities = [.compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }

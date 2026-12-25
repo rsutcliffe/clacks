@@ -1,6 +1,7 @@
 import CoreMedia
 import Foundation
 import Network
+import QuartzCore
 
 public enum FastEvent: Sendable {
     case size(width: Int, height: Int)
@@ -38,11 +39,15 @@ public enum FastEvent: Sendable {
     case typingAt(CGRect?)
     /// The fingerprint to come back with over QUIC.
     case quic(Data)
+    /// Milliseconds from capture on the Mac to a frame reaching here. An older helper never sends it.
+    case timing(Int)
 }
 
 public struct VideoSample: @unchecked Sendable {
     public let buffer: CMSampleBuffer
     public let isKeyframe: Bool
+    /// When it came off the network, on the media clock.
+    public let arrived: Double
 }
 
 /// The iPad's end of the fast link.
@@ -331,7 +336,7 @@ public final class FastClient: @unchecked Sendable {
                 if waitingForKeyframe, !isKeyframe { return }
                 guard let format, let sample = Self.sample(r.remaining, format) else { askForKeyframe(); return }
                 waitingForKeyframe = false
-                onEvent(.frame(VideoSample(buffer: sample, isKeyframe: isKeyframe)))
+                onEvent(.frame(VideoSample(buffer: sample, isKeyframe: isKeyframe, arrived: CACurrentMediaTime())))
             case .pointer: onEvent(.pointer(try PointerPosition.decode(payload)))
             case .pointerShape: onEvent(.pointerShape(try PointerShape.decode(payload)))
             case .clipboard:
@@ -373,6 +378,9 @@ public final class FastClient: @unchecked Sendable {
                 guard payload.count == 32 else { throw LinkError.unexpected }
                 onEvent(.quic(Data(payload)))
             case .focus: onEvent(.typingAt(try FieldArea.decode(payload)))
+            case .timing:
+                var r = ByteReader(payload)
+                onEvent(.timing(Int(try r.u16())))
             case .window:
                 var r = ByteReader(payload)
                 onEvent(.window(try r.u32()))

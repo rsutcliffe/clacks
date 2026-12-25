@@ -198,6 +198,16 @@ private final class Decoder: @unchecked Sendable {
         return (server, client, key)
     }
 
+    @Test func theViewerHearsHowLongAFrameTakesToArrive() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), heard = Box<Int?>(nil)
+        let (server, client, _) = try await pair(48_061, desktop) { if case .timing(let ms) = $0 { heard.set(ms) } }
+        defer { server.stop(); client.close() }
+        try await client.connect(timeout: 20)
+        // Something has to move, or there is no frame to time.
+        for i in 0..<600 where heard.now == nil { desktop.move(to: CGPoint(x: i % 600, y: 100)); desktop.type("a"); try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try #require(heard.now) < 1000)
+    }
+
     @Test func theDesktopArrivesAndInputGoesBack() async throws {
         let desktop = FakeDesktop(width: 1600, height: 1000), decoder = Decoder()
         let frames = Box(0), keyframes = Box(0), clipboard = Box(""), pointers = Box(0), shapes = Box(0)
@@ -536,10 +546,10 @@ private final class Decoder: @unchecked Sendable {
         let picture = try #require(made)
         let encoded: EncodedFrame? = await withCheckedContinuation { done in encoder.encode(picture, at: CMTime(value: 1, timescale: 60)) { done.resume(returning: $0) } }
         let frame = try #require(encoded), config = try #require(frame.config), format = try #require(FastClient.format(config))
-        let sample = VideoSample(buffer: try #require(FastClient.sample(frame.data, format)), isKeyframe: true)
+        let sample = VideoSample(buffer: try #require(FastClient.sample(frame.data, format)), isKeyframe: true, arrived: 0)
         struct Picture: @unchecked Sendable { let buffer: CVPixelBuffer? }
         let arrived = AsyncStream.makeStream(of: Picture.self)
-        let decoder = VideoDecoder(onPicture: { arrived.continuation.yield(Picture(buffer: $0)) }, onLost: { arrived.continuation.yield(Picture(buffer: nil)) })
+        let decoder = VideoDecoder(onPicture: { buffer, _ in arrived.continuation.yield(Picture(buffer: buffer)) }, onLost: { arrived.continuation.yield(Picture(buffer: nil)) })
         decoder.decode(sample)
         var shown: CVPixelBuffer?
         for await picture in arrived.stream { shown = picture.buffer; break }

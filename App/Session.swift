@@ -65,6 +65,9 @@ import UniformTypeIdentifiers
     /// For the connection stats card.
     private(set) var bytesPerSecond: Int?
     private(set) var roundTrip: Int?
+    /// Milliseconds from capture on the Mac to a frame arriving, and from arriving to the screen.
+    private(set) var macDelay: Int?
+    private(set) var deviceDelay: Int?
     var showsStats: Bool {
         get { computer.showsFrameRate == true }
         set {
@@ -257,7 +260,7 @@ import UniformTypeIdentifiers
 
     private func tearDown() {
         run += 1
-        meter?.cancel(); meter = nil; video = nil; framesPerSecond = nil; bytesPerSecond = nil; roundTrip = nil; macIsLocked = nil; unlockQuestion = nil
+        meter?.cancel(); meter = nil; video = nil; macDelay = nil; deviceDelay = nil; framesPerSecond = nil; bytesPerSecond = nil; roundTrip = nil; macIsLocked = nil; unlockQuestion = nil
         upgrader?.cancel(); upgrader = nil
         screen.releaseEverything()
         screen.remote = nil
@@ -650,6 +653,7 @@ import UniformTypeIdentifiers
         case .displays(let found): displays = found
         case .apps(let found): apps = found
         case .window(let app): windowApp = app
+        case .timing(let ms): macDelay = ms
         case .typingAt(let area): if let area { screen.follow(area) }
         case .quic(let fingerprint):
             var next = computer
@@ -736,6 +740,7 @@ import UniformTypeIdentifiers
             let now = ContinuousClock.now, seconds = (now - last) / .seconds(1)
             last = now
             var frames = video?.take() ?? 0
+            if let delay = screen.picture?.source.takeDelay() { deviceDelay = Int(delay.rounded()) }
             if let load = standard?.takeLoad() {
                 frames = load.updates
                 if pace.add(updates: load.updates, busy: load.busy, seconds: seconds) { wasSlow() }
@@ -1047,10 +1052,10 @@ private final class VideoFeed: @unchecked Sendable {
     func take() -> Int { lock.withLock { defer { frames = 0 }; return frames } }
     init(_ source: PictureView.Source?) { self.source = source }
 
-    private(set) lazy var decoder = VideoDecoder(onPicture: { [weak self] in self?.show($0) }, onLost: { [weak self] in self?.onLost?() })
+    private(set) lazy var decoder = VideoDecoder(onPicture: { [weak self] in self?.show($0, $1) }, onLost: { [weak self] in self?.onLost?() })
 
-    private func show(_ frame: CVPixelBuffer) {
-        source?.show(frame)
+    private func show(_ frame: CVPixelBuffer, _ arrived: Double) {
+        source?.show(frame, arrived: arrived)
         let first = lock.withLock { frames += 1; defer { onFirst = nil }; return onFirst }
         first?()
     }
