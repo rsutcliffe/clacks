@@ -14,7 +14,7 @@ project's README, not of its code, and none of them was run.
 | Homebrew cask for the helper | Sill, Snug | Built: [homebrew-clacks](https://github.com/rsutcliffe/homebrew-clacks) |
 | Screen size remembered for each Mac app | Snug | Built, off by default |
 | Tight and continuous updates on the Standard route | [RoyalVNC](https://github.com/royalapplications/royalvnc) | Not built. Tested on 25 December 2026 against a Mac mini M4: offered both, Screen Sharing sent plain pictures (encoding 0), with no continuous updates or fences. Probe: `swift run -c release --package-path Packages/FarsideKit rfbprobe <address> <account>` |
-| Control of the Mac before anyone logs in | [MirageKit](https://github.com/EthanLipnik/MirageKit) | Test written (`Scripts/login-window-spike`). Built only if macOS allows capture and input there |
+| Control of the Mac before anyone logs in | [MirageKit](https://github.com/EthanLipnik/MirageKit) | Dropped on 25 December 2026, untested. Screen Sharing already reaches the login window, so the only gain was speed there, and testing it needed an administrator password and a log-out |
 
 Moonlight, Apollo, Weylus and Mirador had nothing further worth taking.
 
