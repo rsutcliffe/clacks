@@ -3,7 +3,11 @@ import SwiftUI
 
 @main struct FarsideApp: App {
     /// One list of Macs for every window, so that none saves over another's changes.
+    #if DEBUG
+    @State private var store = TestLaunch.store()
+    #else
     @State private var store = ComputerStore()
+    #endif
     @UIApplicationDelegateAdaptor private var menuBar: MenuBarDelegate
 
     var body: some Scene {

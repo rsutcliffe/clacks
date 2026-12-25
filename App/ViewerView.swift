@@ -42,6 +42,9 @@ struct ViewerView: View {
             } else { StatusCard(session: session, macs: macs, open: open, close: close) }
         }
         .toast($session.toast)
+        #if DEBUG
+        .overlay(alignment: .topTrailing) { if TestLaunch.isTesting { BarBuildCount() } }
+        #endif
         .onAppear { ExternalDisplay.shared.screen = session.screen }
         .onAppear { session.followKeyboard() }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in session.followKeyboard() }
@@ -261,6 +264,9 @@ private struct ControlBar: View {
     }
 
     private func bar(_ isVertical: Bool, in area: CGSize) -> some View {
+        #if DEBUG
+        let _ = { TestLaunch.barBuilds += 1 }()
+        #endif
         let layout = isVertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         if isTucked {
             return AnyView(Button { isTucked = false } label: {
@@ -399,7 +405,10 @@ private struct AppsMenu: View, Equatable {
     @AppStorage("ownShortcuts") private var ownShortcuts = ""
 
     var body: some View {
-        Menu {
+        #if DEBUG
+        let _ = { TestLaunch.barBuilds += 1 }()
+        #endif
+        return Menu {
             if let apps = session.apps {
                 Picker("Open on the Mac", selection: Binding(get: { apps.current }, set: { session.showApp($0) })) {
                     ForEach(apps.all) { Text($0.name).tag($0.id) }
@@ -430,6 +439,7 @@ private struct AppsMenu: View, Equatable {
             .menuOrder(.fixed)
             .buttonStyle(.plain).hoverEffect(.highlight)
             .disabled(session.isViewOnly)
+            .accessibilityLabel("Apps")
     }
 }
 
@@ -438,7 +448,10 @@ private struct SizeMenu: View, Equatable {
     nonisolated static func == (a: Self, b: Self) -> Bool { a.session === b.session }
 
     var body: some View {
-        Menu {
+        #if DEBUG
+        let _ = { TestLaunch.barBuilds += 1 }()
+        #endif
+        return Menu {
             if let cover = session.coveredBy {
                 Text("\(cover) is filling this Mac's screen. Quit it on the Mac to change the size.")
             } else if let sizes = session.sizes {
@@ -697,3 +710,14 @@ private extension View {
         #endif
     }
 }
+
+#if DEBUG
+/// Read by the UI test. It redraws only itself.
+private struct BarBuildCount: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            Text("\(TestLaunch.barBuilds)").font(.caption2).opacity(0.02).allowsHitTesting(false).accessibilityIdentifier("barBuilds")
+        }
+    }
+}
+#endif

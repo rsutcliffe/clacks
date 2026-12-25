@@ -935,7 +935,7 @@ import UniformTypeIdentifiers
     private func took(_ next: ScreenSizes) {
         let isFirst = sizes == nil
         let before = sizes?.now
-        sizes = next
+        if sizes != next { sizes = next }
         screen.pixelsPerPoint = CGFloat(next.now.pixelWidth) / CGFloat(max(next.now.width, 1))
         if let asked = sizeAsked {
             sizeAsked = nil
