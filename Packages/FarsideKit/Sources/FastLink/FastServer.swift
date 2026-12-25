@@ -109,6 +109,8 @@ public final class FastServer: @unchecked Sendable {
     private var fingerprint: Data?
     /// With one, QUIC is offered too, on the same port number. Set before `start`.
     public var identity: QuicIdentity?
+    /// Also reachable straight over wireless, with no shared network. Takes effect at the next `start`.
+    public var peerToPeer = false
     private var current: FastSession?
     /// Oldest first. These have not shown a key yet.
     private var pending: [(link: any Link, address: String)] = []
@@ -130,6 +132,7 @@ public final class FastServer: @unchecked Sendable {
             do {
                 let parameters = linkParameters(keys: keys)
                 parameters.allowLocalEndpointReuse = true
+                parameters.includePeerToPeer = peerToPeer
                 let next = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!)
                 if let serviceName { next.service = NWListener.Service(name: serviceName, type: FastLinkInfo.serviceType) }
                 next.newConnectionHandler = { [weak self] in self?.accept($0) }

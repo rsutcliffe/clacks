@@ -30,7 +30,9 @@ import Observation
     func start() {
         guard browsers.isEmpty else { return }
         for type in ["_rfb._tcp", FastLinkInfo.serviceType] {
-            let browser = NWBrowser(for: .bonjour(type: type, domain: nil), using: .tcp)
+            let parameters = NWParameters.tcp
+            parameters.includePeerToPeer = UserDefaults.standard.bool(forKey: "directWireless")
+            let browser = NWBrowser(for: .bonjour(type: type, domain: nil), using: parameters)
             browser.browseResultsChangedHandler = { [weak self] results, _ in
                 let seen = Set(results.compactMap { if case .service(let name, _, _, _) = $0.endpoint { name } else { nil } })
                 MainActor.assumeIsolated { self?.update(type, seen) }

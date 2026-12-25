@@ -61,6 +61,8 @@ public final class FastClient: @unchecked Sendable {
     private let host: String, port: UInt16, key: PairedKey
     /// Set when this client comes in over QUIC.
     private let pin: Data?
+    /// Set when the Mac was found by looking nearby, and is reached through its announcement and not an address.
+    private let nearby: NWEndpoint?
     private let deviceName: String
     private let queue = DispatchQueue(label: "farside.client", qos: .userInteractive)
     private let onEvent: @Sendable (FastEvent) -> Void
@@ -89,8 +91,8 @@ public final class FastClient: @unchecked Sendable {
     public func takeBytes() -> Int { counting.withLock { defer { received = 0 }; return received } }
 
     /// With `quic`, the fingerprint the helper gave on an earlier visit, it connects that way instead.
-    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, quic: Data? = nil, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
-        self.host = host; self.port = port; self.key = key; pin = quic
+    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, quic: Data? = nil, nearby: NWEndpoint? = nil, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
+        self.host = host; self.port = port; self.key = key; pin = quic; self.nearby = nearby
         self.deviceName = deviceName
         self.onEvent = onEvent
     }
@@ -262,7 +264,9 @@ public final class FastClient: @unchecked Sendable {
     }
 
     private func beginTCP() {
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: linkParameters(keys: [key]))
+        let parameters = linkParameters(keys: [key])
+        parameters.includePeerToPeer = nearby != nil
+        let connection = NWConnection(to: nearby ?? .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!), using: parameters)
         self.connection = connection
         link = connection
         connection.stateUpdateHandler = { [weak self] state in
@@ -444,7 +448,34 @@ public final class FastClient: @unchecked Sendable {
 extension FastClient {
     /// Whether a paired helper is listening there. No visit starts, and whoever is viewing is left alone.
     public static func answers(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, timeout: Double = 2) async -> Bool {
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: linkParameters(keys: [key]))
+        await answers(.hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!), key: key, timeout: timeout)
+    }
+
+    /// The paired Mac among the helpers announcing themselves here, direct wireless included. Only the right Mac
+    /// accepts the key, so no name has to match. Nil when none does within `timeout`.
+    public static func nearby(key: PairedKey, timeout: Double = 6) async -> NWEndpoint? {
+        let parameters = NWParameters.tcp
+        parameters.includePeerToPeer = true
+        let browser = NWBrowser(for: .bonjour(type: FastLinkInfo.serviceType, domain: nil), using: parameters)
+        let accepted = AsyncStream.makeStream(of: NWEndpoint.self)
+        let queue = DispatchQueue(label: "farside.nearby")
+        nonisolated(unsafe) var seen: Set<NWEndpoint> = []          // only touched on the queue
+        browser.browseResultsChangedHandler = { results, _ in
+            for endpoint in results.map(\.endpoint) where seen.insert(endpoint).inserted {
+                Task { if await answers(endpoint, key: key, timeout: 4) { accepted.continuation.yield(endpoint) } }
+            }
+        }
+        browser.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + timeout) { accepted.continuation.finish() }
+        defer { browser.cancel() }
+        for await endpoint in accepted.stream { return endpoint }
+        return nil
+    }
+
+    private static func answers(_ endpoint: NWEndpoint, key: PairedKey, timeout: Double) async -> Bool {
+        let parameters = linkParameters(keys: [key])
+        parameters.includePeerToPeer = true
+        let connection = NWConnection(to: endpoint, using: parameters)
         let queue = DispatchQueue(label: "farside.answers")
         return await withCheckedContinuation { continuation in
             nonisolated(unsafe) var done = false                 // every callback is on the queue

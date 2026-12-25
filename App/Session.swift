@@ -631,10 +631,11 @@ import UniformTypeIdentifiers
         let host = await reachableHost(port: Self.helperPort)
         // QUIC first where the helper has offered it, then the first way in: some networks let nothing else through.
         var ways: [Data?] = computer.quicPin.map { [$0, nil] } ?? [nil]
+        var nearby: NWEndpoint?, looksNearby = UserDefaults.standard.bool(forKey: "directWireless")
         while true {
             guard self.run == run else { throw CancellationError() }
-            let pin = ways.removeFirst()
-            let client = FastClient(host: host, port: Self.helperPort, key: key, quic: pin, deviceName: UIDevice.current.name) { [weak self] event in
+            let pin = ways.isEmpty ? nil : ways.removeFirst()
+            let client = FastClient(host: host, port: Self.helperPort, key: key, quic: pin, nearby: nearby, deviceName: UIDevice.current.name) { [weak self] event in
                 if case .frame(let sample) = event { video.decoder.decode(sample); return }        // straight to the decoder, never through the main thread
                 if case .sound(let data) = event { sound.add(data); return }
                 DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
@@ -651,10 +652,16 @@ import UniformTypeIdentifiers
             #endif
             fast = client
             do {
-                try await client.connect(timeout: pin == nil ? 3 : 1.5)
+                try await client.connect(timeout: nearby != nil ? 8 : pin == nil ? 3 : 1.5)
                 break
             } catch where !ways.isEmpty && !Task.isCancelled {
                 client.close()
+            } catch where looksNearby && !Task.isCancelled {
+                // No address answered. Last, look for the Mac itself, over direct wireless too.
+                looksNearby = false
+                client.close()
+                guard let found = await FastClient.nearby(key: key) else { throw error }
+                nearby = found
             }
         }
         guard let client = fast else { throw CancellationError() }

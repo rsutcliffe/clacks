@@ -216,6 +216,20 @@ private final class Decoder: @unchecked Sendable {
         return (server, client, key)
     }
 
+    @Test func aPairedMacIsFoundByLookingNearby() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make(), heard = Box(false)
+        let server = FastServer(port: 48_065, serviceName: "Nearby test") { FakeScreen(desktop: desktop) }
+        server.peerToPeer = true
+        server.start(keys: [key])
+        defer { server.stop() }
+        #expect(await FastClient.nearby(key: .make(), timeout: 2) == nil)           // another pair's Mac is not offered
+        let found = try #require(await FastClient.nearby(key: key, timeout: 10))
+        let client = FastClient(host: "192.0.2.1", port: 1, key: key, nearby: found, deviceName: "iPad") { if case .size = $0 { heard.set(true) } }
+        defer { client.close() }
+        try await client.connect(timeout: 20)
+        try await eventually("a picture") { heard.now }
+    }
+
     @Test func theViewerReadsTheMacsMenusAndPicksFromThem() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         let server = FastServer(port: 48_063, serviceName: nil) {

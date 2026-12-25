@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage("scrollSpeed") private var scrollSpeed = 1.0
     @AppStorage("followTyping") private var followTyping = false
     @AppStorage("smoothMotion") private var smoothMotion = false
+    @AppStorage("directWireless") private var directWireless = false
     @State private var key: String?
     @State private var toast: Toast?
     @Environment(\.dismiss) private var dismiss
@@ -36,6 +37,9 @@ struct SettingsView: View {
                 Section {
                     Toggle("Smooth motion", isOn: $smoothMotion)
                 } header: { Text("Picture") } footer: { Text("Holds a picture for one screen refresh when they arrive bunched, so movement looks steadier at the cost of a little delay. Takes effect at the next connection. Needs the Clacks Helper.") }
+                Section {
+                    Toggle("Direct wireless", isOn: $directWireless)
+                } header: { Text("Away from a network") } footer: { Text("Reaches a paired Mac straight over wireless when no address answers. Turn it on in Clacks Helper too. It can slow ordinary Wi-Fi, so leave it off unless you need it.") }
                 OwnShortcutsSection()
                 Section { ButtonChooser() } header: { Text("Control bar buttons") } footer: { Text("The Mac's name, Apps and Close are always there.") }
                 Section {

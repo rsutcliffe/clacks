@@ -59,6 +59,7 @@ struct PairedDevice: Codable, Identifiable, Equatable {
         server.onStatus = { [weak self] in self?.status = $0; if $0.framesPerSecond > 0 { self?.problem = nil } }
         server.onProblem = { [weak self] in self?.problem = $0 }
         server.identity = Self.identity()
+        server.peerToPeer = directWireless
         try? load()
         refresh()
         restart()
@@ -87,6 +88,10 @@ struct PairedDevice: Codable, Identifiable, Equatable {
     var fitsViewer = UserDefaults.standard.bool(forKey: "fitsViewer") { didSet { UserDefaults.standard.set(fitsViewer, forKey: "fitsViewer") } }
     var highRange = UserDefaults.standard.bool(forKey: "highRange") { didSet { UserDefaults.standard.set(highRange, forKey: "highRange") } }
     var hidesScreen = UserDefaults.standard.bool(forKey: "hidesScreen") { didSet { UserDefaults.standard.set(hidesScreen, forKey: "hidesScreen") } }
+
+    var directWireless = UserDefaults.standard.bool(forKey: "directWireless") {
+        didSet { UserDefaults.standard.set(directWireless, forKey: "directWireless"); server.peerToPeer = directWireless; restart() }
+    }
 
     var isReady: Bool { canSee && canControl }
     var isConnected: Bool { status.deviceName != nil }
