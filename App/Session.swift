@@ -119,7 +119,7 @@ import UniformTypeIdentifiers
     var asksToInstallHelper = false
     @ObservationIgnored private var offeredHelper = false
 
-    var usesTrackpad: Bool { didSet { screen.usesTrackpad = usesTrackpad; UserDefaults.standard.set(usesTrackpad, forKey: "usesTrackpad") } }
+    private(set) var usesTrackpad: Bool { didSet { screen.usesTrackpad = usesTrackpad } }
     var isViewOnly = false { didSet { screen.isViewOnly = isViewOnly; if isViewOnly { showsKeyboard = false }; UIMenuSystem.main.setNeedsRebuild() } }
     var showsKeyboard = false { didSet { screen.showsKeyboard = showsKeyboard } }
     enum Hold { case once, locked }
@@ -169,7 +169,7 @@ import UniformTypeIdentifiers
     init(_ computer: Computer, store: ComputerStore) {
         self.computer = computer
         self.store = store
-        usesTrackpad = UserDefaults.standard.object(forKey: "usesTrackpad") as? Bool ?? (UIDevice.current.userInterfaceIdiom == .phone)
+        usesTrackpad = PointerChoice.saved.usesTrackpad()
         screen.usesTrackpad = usesTrackpad
         screen.onFiles = { [weak self] files in
             files.forEach(Outbox.shared.add)
@@ -182,6 +182,18 @@ import UniformTypeIdentifiers
         }
         screen.intercept = { [weak self] in self?.intercept($0) ?? false }
         screen.onViewport = { [weak self] v in if let self, isZoomed != v.isZoomed { isZoomed = v.isZoomed } }
+    }
+
+    /// The bar button: this way from now on, keyboard or not.
+    func togglePointer() {
+        PointerChoice.save(usesTrackpad ? .touch : .trackpad)
+        usesTrackpad.toggle()
+    }
+
+    /// After a keyboard is attached or removed, or the choice changes in Settings.
+    func followKeyboard() {
+        let now = PointerChoice.saved.usesTrackpad()
+        if usesTrackpad != now { usesTrackpad = now }
     }
 
     // MARK: Connecting

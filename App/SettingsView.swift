@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("followTyping") private var followTyping = false
     @AppStorage("smoothMotion") private var smoothMotion = false
     @AppStorage("directWireless") private var directWireless = false
+    @State private var pointer = PointerChoice.saved
     @State private var key: String?
     @State private var toast: Toast?
     @Environment(\.dismiss) private var dismiss
@@ -23,6 +24,14 @@ struct SettingsView: View {
                     }
                     if idleMinutes > 0 { Toggle("Lock the Mac when idle", isOn: $idleLocks) }
                 } header: { Text("Security") } footer: { Text("Face ID is asked each time you come back to the app; Macs shown in the Files app can be browsed there without it. The idle limit applies to every Mac and takes effect at the next connection. Your Mac's screen is always hidden in the app switcher.") }
+                Section {
+                    Picker("Fingers on the screen", selection: $pointer) {
+                        Text("Automatic").tag(PointerChoice.automatic)
+                        Text("Touch").tag(PointerChoice.touch)
+                        Text("Trackpad").tag(PointerChoice.trackpad)
+                    }
+                    .onChange(of: pointer) { PointerChoice.save(pointer) }
+                } header: { Text("Pointer") } footer: { Text("Automatic moves the pointer like a trackpad on a phone or when a keyboard is attached, and taps where you touch otherwise. The control bar button changes this setting too.") }
                 Section {
                     Slider(value: $scrollSpeed, in: 0.5...4, step: 0.25) { Text("Scrolling speed") } minimumValueLabel: { Text("Slower") } maximumValueLabel: { Text("Faster") }
                         .accessibilityValue(scrollSpeed.formatted(.number) + " times")

@@ -1,4 +1,5 @@
 import FastLink
+import GameController
 import SwiftUI
 import Tunnel
 
@@ -42,6 +43,9 @@ struct ViewerView: View {
         }
         .toast($session.toast)
         .onAppear { ExternalDisplay.shared.screen = session.screen }
+        .onAppear { session.followKeyboard() }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in session.followKeyboard() }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in session.followKeyboard() }
         .onDisappear { if ExternalDisplay.shared.screen === session.screen { ExternalDisplay.shared.screen = nil } }
         .confirmationDialog("Install Clacks Helper on \(session.computer.name)?", isPresented: $session.asksToInstallHelper, titleVisibility: .visible) {
             Button("Install") { session.installHelper() }
@@ -284,7 +288,7 @@ private struct ControlBar: View {
         }
         if shows(.keys) || session.showsKeyboard { item("Keys", BarButton.keys.symbol, on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
         if shows(.pointer) {
-            item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.usesTrackpad.toggle() }
+            item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.togglePointer() }
                 .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
         }
         if shows(.lookOnly) || session.isViewOnly { item("Look only", session.isViewOnly ? "eye.fill" : "eye", on: session.isViewOnly) { session.isViewOnly.toggle() } }
