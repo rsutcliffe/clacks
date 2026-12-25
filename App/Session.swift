@@ -301,6 +301,9 @@ import UniformTypeIdentifiers
     func connectUnencrypted() { acceptsUnencrypted = true; start() }
 
     private func save(_ next: Computer) {
+        var next = next
+        // Changed on the Computers screen, maybe in another window during this visit. A stale copy must not unblur it.
+        next.blursPicture = store.computers.first { $0.id == next.id }?.blursPicture
         computer = next
         do { try store.save(next) } catch { toast = .failure("This change could not be saved: \(error.localizedDescription)") }
     }

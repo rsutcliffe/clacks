@@ -43,6 +43,8 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     var showsFrameRate: Bool?
     /// The size picked while each app was in front, by the app's name.
     var appSizes: [String: ScreenSize]?
+    /// Its picture on the Computers screen is blurred, for when someone else may see it.
+    var blursPicture: Bool?
 
     /// The jump host taken apart. The name and port may be left out.
     var jump: (username: String, host: String, port: Int)? {

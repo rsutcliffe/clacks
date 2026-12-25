@@ -368,6 +368,12 @@ import UIKit
         session.choose(small)                                        // while Notes is in front
         try await eventually("changes") { session.sizes?.now == small && !session.isChangingSize }
         #expect(store.computers.first?.appSizes == ["Notes": small])
+        // A blur set from the Computers screen during the visit survives what the visit saves.
+        var blurred = try #require(store.computers.first)
+        blurred.blursPicture = true
+        try store.save(blurred)
+        session.choose(small)
+        #expect(store.computers.first?.blursPicture == true)
         #expect(store.computers.first?.screenSize == nil)
         session.showApp(2)
         try await eventually("Terminal has no size of its own") { desktop.width == 1800 && !session.isChangingSize }

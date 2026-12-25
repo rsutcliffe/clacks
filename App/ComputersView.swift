@@ -22,7 +22,7 @@ struct ComputersView: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 420), spacing: 24)], spacing: 28) {
                             ForEach(store.computers) { computer in
                                 Card(computer: computer, picture: store.lastScreen(computer.id), status: Discovery.status(of: computer, in: discovery.found),
-                                     connect: { connect(computer) }, edit: { editing = computer }) {
+                                     connect: { connect(computer) }, edit: { editing = computer }, blur: { toggleBlur(computer) }) {
                                     Session.wake(computer, among: store.computers)
                                     toast = .success("Asked \(computer.name) to wake")
                                 }
@@ -44,6 +44,12 @@ struct ComputersView: View {
         .sheet(item: $editing) { ComputerEditor(store: store, computer: $0) }
         .sheet(isPresented: $showsSettings) { SettingsView() }
         .toast($toast)
+    }
+
+    private func toggleBlur(_ computer: Computer) {
+        var next = computer
+        next.blursPicture = computer.blursPicture == true ? nil : true
+        do { try store.save(next) } catch { toast = .failure("This change could not be saved: \(error.localizedDescription)") }
     }
 
     private var welcome: some View {
@@ -112,6 +118,7 @@ private struct Card: View {
     let status: Discovery.Status?
     let connect: () -> Void
     let edit: () -> Void
+    let blur: () -> Void
     let wake: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.supportsMultipleWindows) private var hasWindows
@@ -123,7 +130,9 @@ private struct Card: View {
                 Color(red: 0.08, green: 0.09, blue: 0.11)
                     .aspectRatio(1.54, contentMode: .fit)
                     .overlay {
-                        if let picture { Image(uiImage: picture).resizable().scaledToFill() } else {
+                        if let picture {
+                            Image(uiImage: picture).resizable().scaledToFill().blur(radius: isBlurred ? 24 : 0, opaque: true)
+                        } else {
                             Image(systemName: "desktopcomputer").font(.system(size: 52, weight: .light)).foregroundStyle(.white.opacity(0.45))
                         }
                     }
@@ -135,6 +144,17 @@ private struct Card: View {
             .hoverEffect(.lift)
             .accessibilityLabel("Connect to \(computer.name)")
             .contextMenu { if hasWindows { Button("Open in New Window", systemImage: "macwindow.badge.plus") { openWindow(value: computer.id) } } }
+            // Over the picture and not inside its button, so hiding it never connects.
+            .overlay(alignment: .topTrailing) {
+                if picture != nil {
+                    Button(action: blur) {
+                        Image(systemName: isBlurred ? "eye.slash.fill" : "eye.fill").font(.body)
+                            .frame(width: 44, height: 44).background(.regularMaterial, in: .circle)
+                    }
+                    .buttonStyle(.plain).hoverEffect(.highlight).padding(8)
+                    .accessibilityLabel(isBlurred ? "Show the picture of \(computer.name)" : "Blur the picture of \(computer.name)")
+                }
+            }
             RowOrStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(computer.name).font(.headline).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
@@ -153,6 +173,8 @@ private struct Card: View {
             }
         }
     }
+
+    private var isBlurred: Bool { computer.blursPicture == true }
 
     private var detail: String {
         guard let last = computer.lastUsed else { return computer.host }
