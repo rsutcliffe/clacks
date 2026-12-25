@@ -93,7 +93,7 @@ struct ComputerEditor: View {
                         Link("Get Clacks Helper for Your Mac", destination: HelperSetup.download)
                     }
                     helper
-                } header: { Text("Clacks Helper") } footer: { Text("Much smoother for games, video and pictures. Always encrypted. Clacks uses the helper when it can, and Screen Sharing otherwise.") }
+                } header: { Text("Clacks Helper") } footer: { Text("Much smoother for games, video and pictures. Always encrypted. Clacks uses the helper when it can, and Screen Sharing otherwise.\n\nThe Mac may hold back its notifications while its screen is being viewed. To see them, turn on Allow notifications when mirroring or sharing the display, in System Settings, Notifications, on the Mac.") }
                 if computer.wakesForNetwork == false {
                     Section {
                         Label { Text("Wake for network access is off on this Mac, so Clacks cannot wake it. Turn it on in System Settings, Energy (a laptop: Battery, Options).") } icon: {

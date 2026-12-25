@@ -41,6 +41,7 @@ private struct Panel: View {
                 Toggle("Black out this screen while viewed", isOn: $model.hidesScreen)
                 if model.hidesScreen { Text("The keyboard and mouse here still work.").font(.caption).foregroundStyle(.secondary) }
             }
+            notifications
             HStack {
                 Toggle("Open at login", isOn: $model.opensAtLogin)
                 Spacer()
@@ -63,6 +64,16 @@ private struct Panel: View {
             Spacer()
             Button(model.hasMicDriver ? "Remove" : "Install") { model.setMicDriver(!model.hasMicDriver) }
                 .accessibilityLabel(model.hasMicDriver ? "Remove Clacks Microphone" : "Install Clacks Microphone")
+        }
+    }
+
+    private var notifications: some View {
+        HStack {
+            Text("This Mac may hold back notifications while viewed. To see them, turn on Allow notifications when mirroring or sharing the display.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Open") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) }
+                .accessibilityLabel("Open notification settings")
         }
     }
 
