@@ -112,17 +112,17 @@ private struct StatsCard: View {
                     .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel("Hide connection stats")
             }
             row("Route", session.route.map { $0 == .fast ? "Helper, encrypted" : $0 == .secure ? "Screen Sharing, encrypted" : "Screen Sharing, not encrypted" })
-            row("Frames a second", session.framesPerSecond.map(String.init) ?? "0")
-            row("Receiving", session.bytesPerSecond.map { "\(Int64($0).formatted(.byteCount(style: .binary)))/s" })
+            row("Frames a second", session.figures.framesPerSecond.map(String.init) ?? "0")
+            row("Receiving", session.figures.bytesPerSecond.map { "\(Int64($0).formatted(.byteCount(style: .binary)))/s" })
             row("Picture", session.size.width > 0 ? "\(Int(session.size.width)) by \(Int(session.size.height))".replacing(",", with: "") : nil)
-            row("Reply time", session.roundTrip.map { "\($0) ms" })
+            row("Reply time", session.figures.roundTrip.map { "\($0) ms" })
             if session.route == .fast {
-                row("Shown a second", session.shownPerSecond.map(String.init))
-                row("Skipped a second", session.skippedPerSecond.map(String.init))
-                row("Late a second", session.stuttersPerSecond.map(String.init))
+                row("Shown a second", session.figures.shownPerSecond.map(String.init))
+                row("Skipped a second", session.figures.skippedPerSecond.map(String.init))
+                row("Late a second", session.figures.stuttersPerSecond.map(String.init))
                 // From the moment the Mac captured the frame, so the Mac's own screen refresh is not in it.
-                row("Delay from capture", session.macDelay.flatMap { mac in session.deviceDelay.map { "\(mac + $0) ms" } })
-                row("Of it, on this device", session.deviceDelay.map { "\($0) ms" })
+                row("Delay from capture", session.figures.macDelay.flatMap { mac in session.figures.deviceDelay.map { "\(mac + $0) ms" } })
+                row("Of it, on this device", session.figures.deviceDelay.map { "\($0) ms" })
             }
         }
         .font(.footnote.monospacedDigit())
