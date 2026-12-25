@@ -224,7 +224,6 @@ private struct ControlBar: View {
     /// Tucked away to a small tab, only when the person says so.
     @AppStorage("barTucked") private var isTucked = false
     @AppStorage("barHidden") private var hidden = ""
-    @AppStorage("ownShortcuts") private var ownShortcuts = ""
     private func shows(_ button: BarButton) -> Bool { !BarButton.hidden(hidden).contains(button) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -324,8 +323,8 @@ private struct ControlBar: View {
             item("Unlock Mac", BarButton.unlockMac.symbol, on: session.macIsLocked == true) { session.unlockMac() }.disabled(session.isViewOnly)
                 .accessibilityHint("Types your password on the Mac's lock screen after Face ID")
         }
-        appsItem
-        if shows(.screenSize) { sizeItem }
+        AppsMenu(session: session).equatable()
+        if shows(.screenSize) { SizeMenu(session: session).equatable() }
         if shows(.paste) {
             item(session.route == .open ? "Type" : "Paste", BarButton.paste.symbol) { session.pasteToMac() }.disabled(session.isViewOnly)
                 .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
@@ -370,30 +369,36 @@ private struct ControlBar: View {
         .accessibilityLabel(macs.count > 1 ? "\(session.computer.name), switch to another Mac" : session.computer.name)
     }
 
-    private var sizeItem: some View {
-        Menu {
-            if let cover = session.coveredBy {
-                Text("\(cover) is filling this Mac's screen. Quit it on the Mac to change the size.")
-            } else if let sizes = session.sizes {
-                let best = session.bestSize, rest = sizes.choices.filter { $0 != best && $0 != sizes.own }
-                Picker("Screen size", selection: Binding(get: { sizes.now }, set: { session.choose($0) })) {
-                    if let best, best != sizes.own { Text("Best for this \(UIDevice.current.model), \(name(best))").tag(best) }
-                    Text("The Mac's own size, \(name(sizes.own))").tag(sizes.own)
-                    ForEach(rest, id: \.self) { Text(name($0)).tag($0) }
-                }.pickerStyle(.inline)
-            } else {
-                Text(session.route == .open ? "Needs the secure tunnel or the Clacks Helper" : session.sizesProblem ?? "Asking the Mac which sizes it has")
-            }
-        } label: { face(nil, session.isChangingSize ? "hourglass" : "textformat.size").contentShape(.rect) }
-            .menuOrder(.fixed)
-            .buttonStyle(.plain).hoverEffect(.highlight)
-            .disabled(session.isChangingSize)
-            .accessibilityLabel("Screen size")
-            .accessibilityHint("Makes everything on the Mac larger or smaller while you are connected")
+    @ViewBuilder private var tuckItem: some View {
+        if shows(.hide) { item("Hide bar", BarButton.hide.symbol) { isTucked = true } }
     }
-    private func name(_ s: ScreenSize) -> String { "\(s.width) by \(s.height)".replacing(",", with: "") }
 
-    private var appsItem: some View {
+    /// Never scrolls out of sight.
+    private var closeItem: some View { item("Close", "xmark", action: close) }
+
+    private func item(_ title: String, _ symbol: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            face(nil, symbol)
+                .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .background(on ? AnyShapeStyle(Color.coral) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 16))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityLabel(title.replacing("\n", with: " "))
+        .help(title.replacing("\n", with: " "))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The bar's menus are views of their own: a menu rebuilt while it is open jumps back to the top,
+/// so only what a menu shows may redraw it.
+private struct AppsMenu: View, Equatable {
+    let session: Session
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.session === b.session }
+    @AppStorage("ownShortcuts") private var ownShortcuts = ""
+
+    var body: some View {
         Menu {
             if let apps = session.apps {
                 Picker("Open on the Mac", selection: Binding(get: { apps.current }, set: { session.showApp($0) })) {
@@ -426,37 +431,45 @@ private struct ControlBar: View {
             .buttonStyle(.plain).hoverEffect(.highlight)
             .disabled(session.isViewOnly)
     }
+}
 
-    @ViewBuilder private var tuckItem: some View {
-        if shows(.hide) { item("Hide bar", BarButton.hide.symbol) { isTucked = true } }
+private struct SizeMenu: View, Equatable {
+    let session: Session
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.session === b.session }
+
+    var body: some View {
+        Menu {
+            if let cover = session.coveredBy {
+                Text("\(cover) is filling this Mac's screen. Quit it on the Mac to change the size.")
+            } else if let sizes = session.sizes {
+                let best = session.bestSize, rest = sizes.choices.filter { $0 != best && $0 != sizes.own }
+                Picker("Screen size", selection: Binding(get: { sizes.now }, set: { session.choose($0) })) {
+                    if let best, best != sizes.own { Text("Best for this \(UIDevice.current.model), \(name(best))").tag(best) }
+                    Text("The Mac's own size, \(name(sizes.own))").tag(sizes.own)
+                    ForEach(rest, id: \.self) { Text(name($0)).tag($0) }
+                }.pickerStyle(.inline)
+            } else {
+                Text(session.route == .open ? "Needs the secure tunnel or the Clacks Helper" : session.sizesProblem ?? "Asking the Mac which sizes it has")
+            }
+        } label: { face(nil, session.isChangingSize ? "hourglass" : "textformat.size").contentShape(.rect) }
+            .menuOrder(.fixed)
+            .buttonStyle(.plain).hoverEffect(.highlight)
+            .disabled(session.isChangingSize)
+            .accessibilityLabel("Screen size")
+            .accessibilityHint("Makes everything on the Mac larger or smaller while you are connected")
     }
+    private func name(_ s: ScreenSize) -> String { "\(s.width) by \(s.height)".replacing(",", with: "") }
+}
 
-    /// Never scrolls out of sight.
-    private var closeItem: some View { item("Close", "xmark", action: close) }
-
-    private func item(_ title: String, _ symbol: String, on: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            face(nil, symbol)
-                .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                .background(on ? AnyShapeStyle(Color.coral) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 16))
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
-        .accessibilityLabel(title.replacing("\n", with: " "))
-        .help(title.replacing("\n", with: " "))
-        .accessibilityAddTraits(on ? .isSelected : [])
+/// A button on the control bar.
+@MainActor private func face(_ title: String?, _ symbol: String) -> some View {
+    VStack(spacing: 3) {
+        Image(systemName: symbol).font(.system(size: 18, weight: .medium)).frame(height: 22)
+        if let title { Text(title).font(.caption2.weight(.medium)).lineLimit(3).multilineTextAlignment(.center) }
     }
-
-    private func face(_ title: String?, _ symbol: String) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 18, weight: .medium)).frame(height: 22)
-            if let title { Text(title).font(.caption2.weight(.medium)).lineLimit(3).multilineTextAlignment(.center) }
-        }
-        .frame(minWidth: 48, minHeight: 48)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: 76)
-    }
+    .frame(minWidth: 48, minHeight: 48)
+    .fixedSize(horizontal: false, vertical: true)
+    .frame(maxWidth: 76)
 }
 
 /// The saved Macs, the last used first, with this one ticked.
