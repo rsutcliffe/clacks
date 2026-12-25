@@ -31,6 +31,8 @@ print("Screen Sharing on port \(try await vnc.start()), user test, password test
         screen.menus = FakeScreen.sampleMenus
         screen.apps = RunningApps(current: 1, all: [.init(id: 1, name: "Notes"), .init(id: 2, name: "Safari"), .init(id: 3, name: "Terminal")])
         screen.pictures = [1: FakeScreen.samplePicture(red: 0.9, green: 0.8, blue: 0.3), 2: FakeScreen.samplePicture(red: 0.2, green: 0.5, blue: 0.9)]
+        screen.installed = ["Calculator", "Calendar", "Notes", "Preview", "Safari", "Terminal"].map { MacApplication(id: "com.example." + $0, name: $0) }
+        screen.onLaunch = { print("open \($0)") }
         return screen
     }
 

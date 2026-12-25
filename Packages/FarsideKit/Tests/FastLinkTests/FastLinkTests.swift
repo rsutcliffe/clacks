@@ -257,6 +257,42 @@ private final class Decoder: @unchecked Sendable {
         #expect(got.now.count == 1)
     }
 
+    @Test func onlyAListedAppIsOpened() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let ready = Box(false), listed = Box([MacApplication]()), opened = Box([String]())
+        let notes = MacApplication(id: "com.apple.Notes", name: "Notes")
+        let server = FastServer(port: 48_071, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.installed = [notes]
+            screen.onLaunch = { id in opened.change { $0.append(id) } }
+            return screen
+        }
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(200))
+        let client = FastClient(host: "127.0.0.1", port: 48_071, key: key, deviceName: "iPad") { event in
+            if case .launcherReady = event { ready.set(true) }
+            if case .applications(let all) = event { listed.set(all) }
+        }
+        defer { client.close() }
+        try await client.connect()
+        try await eventually("the helper says it can") { ready.now }
+        try await Task.sleep(for: .milliseconds(100))
+        client.launch(application: notes.id)                     // not listed yet
+        client.askForApplications()
+        try await eventually("the list") { listed.now == [notes] }
+        client.launch(application: "com.example.NotThere")
+        client.launch(application: notes.id)
+        try await eventually("the app opening") { opened.now == [notes.id] }
+    }
+
+    @Test func aDamagedListOfAppsIsRefused() {
+        let good = ApplicationsWire.encode([MacApplication(id: "a.b", name: "A"), MacApplication(id: "", name: "No identifier")])
+        #expect(try! ApplicationsWire.decode(good) == [MacApplication(id: "a.b", name: "A")])
+        #expect(throws: LinkError.self) { try ApplicationsWire.decode(good.dropLast()) }
+        #expect(throws: LinkError.self) { try ApplicationsWire.identifier(Data(count: ApplicationsWire.maxIdentifier + 1)) }
+    }
+
     @Test func aRecordingPlaysBack() async throws {
         let desktop = FakeDesktop(width: 640, height: 400, animating: true), key = PairedKey.make()
         let server = FastServer(port: 48_069, serviceName: nil) { FakeScreen(desktop: desktop) }

@@ -41,6 +41,9 @@ import UniformTypeIdentifiers
     private(set) var takesPictures = false
     private(set) var isRecording = false
     private(set) var windowPictures: [UInt32: UIImage] = [:]
+    /// The helper can list and open installed apps, and what it listed.
+    private(set) var canLaunch = false
+    private(set) var applications: [MacApplication] = []
     /// A game controller is being sent as keys and mouse. Off at the start of every visit.
     private(set) var padIsOn = false
     @ObservationIgnored private var pad: PadControl?
@@ -349,6 +352,8 @@ import UniformTypeIdentifiers
         takesPrecise = false
         takesPictures = false
         windowPictures = [:]
+        canLaunch = false
+        applications = []
         stopPad()
         sending?.cancel()
         sending = nil
@@ -552,6 +557,8 @@ import UniformTypeIdentifiers
 
     func showApp(_ id: UInt32) { fast?.activate(app: id) }
     func askForPictures() { fast?.askForPictures() }
+    func askForApplications() { if canLaunch { fast?.askForApplications() } }
+    func launch(_ application: MacApplication) { fast?.launch(application: application.id) }
     func showWindow(app id: UInt32) { fast?.showWindow(app: id) }
 
     // MARK: Sound
@@ -733,6 +740,8 @@ import UniformTypeIdentifiers
         case .filesReady: takesFiles = true; sendWaiting()
         case .micReady(let has): canSpeak = has
         case .picturesReady: takesPictures = true
+        case .launcherReady: canLaunch = true
+        case .applications(let found): applications = found
         case .picture(let app, let jpeg): windowPictures[app] = UIImage(data: jpeg)
         case .preciseReady: takesPrecise = true; (screen.remote as? FastRemote)?.takesPrecise = true
         case .sizes(let s): took(s)

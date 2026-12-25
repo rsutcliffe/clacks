@@ -55,6 +55,10 @@ public protocol SharedScreen: AnyObject, Sendable {
     func chooseMenu(app: String, path: [Int], title: String)
     /// A small JPEG of each open app's front window, one call an app, then `done`.
     func windowPictures(_ each: @escaping @Sendable (UInt32, Data) -> Void, done: @escaping @Sendable () -> Void)
+    /// Every installed app. May take a moment, and is not called on the server's queue.
+    func applications() -> [MacApplication]
+    /// Opens one, or brings it forward.
+    func launch(application: String)
     /// The app whose window is being shown on its own, 0 for none. It can end by itself, when the window closes.
     func windowShown() -> UInt32
     /// The box being typed in, in the screen shown, 0 to 1 from the top left. Nil for none. Called often, so it must be quick.
@@ -85,6 +89,8 @@ extension SharedScreen {
     public func chooseMenu(app: String, path: [Int], title: String) {}
     public func windowPictures(_ each: @escaping @Sendable (UInt32, Data) -> Void, done: @escaping @Sendable () -> Void) { done() }
     public func windowShown() -> UInt32 { 0 }
+    public func applications() -> [MacApplication] { [] }
+    public func launch(application: String) {}
     public func typingArea() -> CGRect? { nil }
     public func fit(width: Int, height: Int) {}
     public func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool) {}
@@ -314,6 +320,9 @@ final class FastSession: @unchecked Sendable {
     private let menuQueue = DispatchQueue(label: "farside.menus", qos: .userInitiated)
     private var sentWindow: UInt32 = 0
     private var sendingPictures = false
+    /// What was last listed for this iPad. Nothing else is opened.
+    private var listed: Set<String> = []
+    private var isListing = false
     private var incoming: FileTransfer.Incoming?
     private var micDecoder: SoundCodec.Decoder?
     private var sentArea = Data()
@@ -476,6 +485,21 @@ final class FastSession: @unchecked Sendable {
                         var w = ByteWriter(); w.u32(app); self.send(.picture, w.data + jpeg)
                     }
                 }, done: { [weak self, queue] in queue.async { self?.sendingPictures = false } })
+            case .wantApplications:
+                guard !isListing else { break }
+                isListing = true
+                menuQueue.async { [weak self, screen, queue] in
+                    let found = Array(screen.applications().prefix(ApplicationsWire.limit))
+                    queue.async {
+                        guard let self, !self.closed, !self.ending else { return }
+                        self.isListing = false
+                        self.listed = Set(found.map(\.id))
+                        self.send(.applications, ApplicationsWire.encode(found))
+                    }
+                }
+            case .launch:
+                let wanted = try ApplicationsWire.identifier(payload)
+                if listed.contains(wanted) { screen.launch(application: wanted) }
             case .openMenu:
                 let wanted = try MenuWire.path(payload)
                 menuQueue.async { [weak self, screen, queue] in
