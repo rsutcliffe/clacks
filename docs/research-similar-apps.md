@@ -3,18 +3,18 @@
 Looked at on 25 December 2026, after [Sill](https://github.com/Saffsanity/sill). This is a reading of each
 project's README, not of its code, and none of them was run.
 
-## Ideas not built
+## Ideas taken up
 
-| Idea | Seen in | Note |
+| Idea | Seen in | What happened |
 |---|---|---|
-| The helper updates itself | [Sill](https://github.com/Saffsanity/sill), [Snug](https://github.com/zephyr4123/snug), [Side Screen](https://github.com/tranvuongquocdat/SideScreen) | Strongest candidate: Clacks Helper has no updater |
-| Launch any Mac app, with search | Snug, [VeynDesk](https://github.com/AAgg08/VeynDesk), Sill | Clacks lists only open apps |
-| Touch or trackpad chosen by whether a keyboard is attached | Snug | Small |
-| Say that macOS hides notifications while the screen is captured, and where to change it | [OpenDisplay](https://github.com/peetzweg/opendisplay) | A help line |
-| Homebrew cask for the helper | Sill, Snug | Small, after a 1.1 release |
-| Tight/JPEG and continuous updates on the Standard route | [RoyalVNC](https://github.com/royalapplications/royalvnc) | Only if Apple's server offers them; needs a test first |
-| Text size remembered for each Mac app | Snug | Niche |
-| Control of the Mac before anyone logs in | [MirageKit](https://github.com/EthanLipnik/MirageKit) | Large; Screen Sharing already covers the login window |
+| The helper updates itself | [Sill](https://github.com/Saffsanity/sill), [Snug](https://github.com/zephyr4123/snug), [Side Screen](https://github.com/tranvuongquocdat/SideScreen) | Built |
+| Launch any Mac app, with search | Snug, [VeynDesk](https://github.com/AAgg08/VeynDesk), Sill | Built |
+| Touch or trackpad chosen by whether a keyboard is attached | Snug | Built |
+| Say that macOS may hold back notifications while the screen is captured | [OpenDisplay](https://github.com/peetzweg/opendisplay) | Built |
+| Homebrew cask for the helper | Sill, Snug | Built: [homebrew-clacks](https://github.com/rsutcliffe/homebrew-clacks) |
+| Screen size remembered for each Mac app | Snug | Built, off by default |
+| Tight and continuous updates on the Standard route | [RoyalVNC](https://github.com/royalapplications/royalvnc) | Probe written (`swift run --package-path Packages/FarsideKit rfbprobe <address> <account>`). Built only if Apple's server offers them |
+| Control of the Mac before anyone logs in | [MirageKit](https://github.com/EthanLipnik/MirageKit) | Test written (`Scripts/login-window-spike`). Built only if macOS allows capture and input there |
 
 Moonlight, Apollo, Weylus and Mirador had nothing further worth taking.
 
