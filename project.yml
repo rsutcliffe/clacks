@@ -124,6 +124,16 @@ targets:
       - { package: FarsideKit, product: FakeMac }
     settings:
       base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.tests, SUPPORTS_MACCATALYST: YES }
+  FarsideUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [AppUITests]
+    dependencies:
+      - target: Farside
+      - { package: FarsideKit, product: FakeMac }
+      - { package: FarsideKit, product: FastLink }
+    settings:
+      base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.uitests, TEST_TARGET_NAME: Farside, TARGETED_DEVICE_FAMILY: "1,2" }
   Farside Helper:
     type: application
     platform: macOS
@@ -164,6 +174,6 @@ targets:
 schemes:
   Farside:
     build: { targets: { Farside: all } }
-    test: { targets: [FarsideTests] }
+    test: { targets: [FarsideTests, FarsideUITests] }
   Farside Helper:
     build: { targets: { Farside Helper: all } }

@@ -66,14 +66,8 @@ import UniformTypeIdentifiers
     enum UnlockQuestion { case password, cannotTell }
     private(set) var sizesProblem: String?
     private(set) var isChangingSize = false
-    /// Pictures drawn in the last second. Nil while nothing on the Mac is changing.
-    private(set) var framesPerSecond: Int?
-    /// For the connection stats card.
-    private(set) var bytesPerSecond: Int?
-    private(set) var roundTrip: Int?
-    /// Milliseconds from capture on the Mac to a frame arriving, and from arriving to the screen.
-    private(set) var macDelay: Int?
-    private(set) var deviceDelay: Int?
+    /// What changes every second, apart from the rest so that only the stats card is redrawn for it.
+    let figures = ConnectionFigures()
     /// The front Mac app's menus. An older helper gives none.
     private(set) var menuBar: MacMenuBar? { didSet { if menuBar != oldValue { UIMenuSystem.main.setNeedsRebuild() } } }
     /// The visit whose menus belong in the menu bar.
@@ -98,10 +92,6 @@ import UniformTypeIdentifiers
         screen.lastUse = .now
         fast?.chooseMenu(app: app, path: path, title: title)
     }
-    /// Frames that reached the screen, that were never shown, and that were late.
-    private(set) var shownPerSecond: Int?
-    private(set) var skippedPerSecond: Int?
-    private(set) var stuttersPerSecond: Int?
     var showsStats: Bool {
         get { computer.showsFrameRate == true }
         set {
@@ -340,7 +330,7 @@ import UniformTypeIdentifiers
     private func tearDown() {
         stopRecording()
         run += 1
-        meter?.cancel(); meter = nil; video = nil; macDelay = nil; deviceDelay = nil; shownPerSecond = nil; skippedPerSecond = nil; stuttersPerSecond = nil; framesPerSecond = nil; bytesPerSecond = nil; roundTrip = nil; macIsLocked = nil; unlockQuestion = nil
+        meter?.cancel(); meter = nil; video = nil; figures.clear(); macIsLocked = nil; unlockQuestion = nil
         upgrader?.cancel(); upgrader = nil
         screen.releaseEverything()
         screen.remote = nil
@@ -761,7 +751,7 @@ import UniformTypeIdentifiers
         case .displays(let found): displays = found
         case .apps(let found): apps = found
         case .window(let app): windowApp = app
-        case .timing(let ms): macDelay = ms
+        case .timing(let ms): figures.macDelay = ms
         case .menus(let found): menuBar = found
         case .menuItems(let path, let found): answerMenu(path, found)
         case .typingAt(let area): if let area { screen.follow(area) }
@@ -851,19 +841,19 @@ import UniformTypeIdentifiers
             last = now
             var frames = video?.take() ?? 0
             if route == .fast, let drawn = screen.picture?.source.takeStats() {
-                if let delay = drawn.delay { deviceDelay = Int(delay.rounded()) }
-                shownPerSecond = Int((Double(drawn.shown) / seconds).rounded())
-                skippedPerSecond = Int((Double(drawn.skipped) / seconds).rounded())
-                stuttersPerSecond = Int((Double(drawn.stutters) / seconds).rounded())
+                if let delay = drawn.delay { figures.deviceDelay = Int(delay.rounded()) }
+                figures.shownPerSecond = Int((Double(drawn.shown) / seconds).rounded())
+                figures.skippedPerSecond = Int((Double(drawn.skipped) / seconds).rounded())
+                figures.stuttersPerSecond = Int((Double(drawn.stutters) / seconds).rounded())
             }
             if let load = standard?.takeLoad() {
                 frames = load.updates
                 if pace.add(updates: load.updates, busy: load.busy, seconds: seconds) { wasSlow() }
             }
-            framesPerSecond = frames == 0 ? nil : Int((Double(frames) / seconds).rounded())
+            figures.framesPerSecond = frames == 0 ? nil : Int((Double(frames) / seconds).rounded())
             let bytes = (fast?.takeBytes() ?? 0) + (standard?.takeBytes() ?? 0)
-            bytesPerSecond = Int(Double(bytes) / seconds)
-            if showsStats, ticks.isMultiple(of: 3) { roundTrip = await timeRoundTrip() }
+            figures.bytesPerSecond = Int(Double(bytes) / seconds)
+            if showsStats, ticks.isMultiple(of: 3) { figures.roundTrip = await timeRoundTrip() }
             ticks += 1
         }
     }
@@ -935,7 +925,7 @@ import UniformTypeIdentifiers
     private func took(_ next: ScreenSizes) {
         let isFirst = sizes == nil
         let before = sizes?.now
-        sizes = next
+        if sizes != next { sizes = next }
         screen.pixelsPerPoint = CGFloat(next.now.pixelWidth) / CGFloat(max(next.now.width, 1))
         if let asked = sizeAsked {
             sizeAsked = nil

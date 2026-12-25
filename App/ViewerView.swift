@@ -42,6 +42,9 @@ struct ViewerView: View {
             } else { StatusCard(session: session, macs: macs, open: open, close: close) }
         }
         .toast($session.toast)
+        #if DEBUG
+        .overlay(alignment: .topTrailing) { if TestLaunch.isTesting { BarBuildCount() } }
+        #endif
         .onAppear { ExternalDisplay.shared.screen = session.screen }
         .onAppear { session.followKeyboard() }
         .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in session.followKeyboard() }
@@ -109,17 +112,17 @@ private struct StatsCard: View {
                     .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel("Hide connection stats")
             }
             row("Route", session.route.map { $0 == .fast ? "Helper, encrypted" : $0 == .secure ? "Screen Sharing, encrypted" : "Screen Sharing, not encrypted" })
-            row("Frames a second", session.framesPerSecond.map(String.init) ?? "0")
-            row("Receiving", session.bytesPerSecond.map { "\(Int64($0).formatted(.byteCount(style: .binary)))/s" })
+            row("Frames a second", session.figures.framesPerSecond.map(String.init) ?? "0")
+            row("Receiving", session.figures.bytesPerSecond.map { "\(Int64($0).formatted(.byteCount(style: .binary)))/s" })
             row("Picture", session.size.width > 0 ? "\(Int(session.size.width)) by \(Int(session.size.height))".replacing(",", with: "") : nil)
-            row("Reply time", session.roundTrip.map { "\($0) ms" })
+            row("Reply time", session.figures.roundTrip.map { "\($0) ms" })
             if session.route == .fast {
-                row("Shown a second", session.shownPerSecond.map(String.init))
-                row("Skipped a second", session.skippedPerSecond.map(String.init))
-                row("Late a second", session.stuttersPerSecond.map(String.init))
+                row("Shown a second", session.figures.shownPerSecond.map(String.init))
+                row("Skipped a second", session.figures.skippedPerSecond.map(String.init))
+                row("Late a second", session.figures.stuttersPerSecond.map(String.init))
                 // From the moment the Mac captured the frame, so the Mac's own screen refresh is not in it.
-                row("Delay from capture", session.macDelay.flatMap { mac in session.deviceDelay.map { "\(mac + $0) ms" } })
-                row("Of it, on this device", session.deviceDelay.map { "\($0) ms" })
+                row("Delay from capture", session.figures.macDelay.flatMap { mac in session.figures.deviceDelay.map { "\(mac + $0) ms" } })
+                row("Of it, on this device", session.figures.deviceDelay.map { "\($0) ms" })
             }
         }
         .font(.footnote.monospacedDigit())
@@ -261,6 +264,9 @@ private struct ControlBar: View {
     }
 
     private func bar(_ isVertical: Bool, in area: CGSize) -> some View {
+        #if DEBUG
+        let _ = { TestLaunch.barBuilds += 1 }()
+        #endif
         let layout = isVertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         if isTucked {
             return AnyView(Button { isTucked = false } label: {
@@ -399,7 +405,10 @@ private struct AppsMenu: View, Equatable {
     @AppStorage("ownShortcuts") private var ownShortcuts = ""
 
     var body: some View {
-        Menu {
+        #if DEBUG
+        let _ = { TestLaunch.barBuilds += 1 }()
+        #endif
+        return Menu {
             if let apps = session.apps {
                 Picker("Open on the Mac", selection: Binding(get: { apps.current }, set: { session.showApp($0) })) {
                     ForEach(apps.all) { Text($0.name).tag($0.id) }
@@ -430,6 +439,7 @@ private struct AppsMenu: View, Equatable {
             .menuOrder(.fixed)
             .buttonStyle(.plain).hoverEffect(.highlight)
             .disabled(session.isViewOnly)
+            .accessibilityLabel("Apps")
     }
 }
 
@@ -438,7 +448,10 @@ private struct SizeMenu: View, Equatable {
     nonisolated static func == (a: Self, b: Self) -> Bool { a.session === b.session }
 
     var body: some View {
-        Menu {
+        #if DEBUG
+        let _ = { TestLaunch.barBuilds += 1 }()
+        #endif
+        return Menu {
             if let cover = session.coveredBy {
                 Text("\(cover) is filling this Mac's screen. Quit it on the Mac to change the size.")
             } else if let sizes = session.sizes {
@@ -697,3 +710,14 @@ private extension View {
         #endif
     }
 }
+
+#if DEBUG
+/// Read by the UI test. It redraws only itself.
+private struct BarBuildCount: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            Text("\(TestLaunch.barBuilds)").font(.caption2).opacity(0.02).allowsHitTesting(false).accessibilityIdentifier("barBuilds")
+        }
+    }
+}
+#endif

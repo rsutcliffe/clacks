@@ -29,7 +29,8 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
 
     public func sizes() -> ScreenSizes? {
         ScreenSizes(own: own, now: claimed ?? ScreenSize(width: desktop.width / 2, height: desktop.height / 2, pixelWidth: desktop.width / 2 * 2),
-                    all: desktop.sizes.map { ScreenSize(width: $0.0, height: $0.1, pixelWidth: $0.0 * 2) })
+                    // In no order, as a real Mac lists them.
+                    all: desktop.sizes.shuffled().map { ScreenSize(width: $0.0, height: $0.1, pixelWidth: $0.0 * 2) })
     }
 
     public func use(_ size: ScreenSize) {

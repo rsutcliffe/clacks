@@ -3,6 +3,11 @@ import FastLink
 import SwiftUI
 
 @main struct HelperApp: App {
+    init() {
+        let arguments = CommandLine.arguments
+        if arguments.contains("--check-display") { VirtualDisplay.check(makingOne: !arguments.contains("--names-only")) }
+    }
+
     @State private var model = HelperModel()
     @State private var updater = Updater()
 
@@ -38,7 +43,8 @@ private struct Panel: View {
             }
             microphone
             VStack(alignment: .leading) {
-                Toggle("Match the iPad's screen shape", isOn: $model.fitsViewer)
+                Toggle("Match the iPad's screen shape", isOn: $model.fitsViewer).disabled(VirtualDisplay.missing != nil)
+                if VirtualDisplay.missing != nil { Text("This version of macOS no longer supports it.").font(.caption).foregroundStyle(.secondary) }
                 Toggle("Send high dynamic range", isOn: $model.highRange)
                 Toggle("Direct wireless, with no network", isOn: $model.directWireless)
                 Toggle("Black out this screen while viewed", isOn: $model.hidesScreen)

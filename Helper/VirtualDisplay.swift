@@ -1,4 +1,5 @@
 import CoreGraphics
+import FastLink
 import Foundation
 
 /// A screen that exists only in software, shaped like the iPad. While someone is viewing, the Mac's own screens
@@ -8,7 +9,39 @@ final class VirtualDisplay {
     private let screen: CGVirtualDisplay
     var id: CGDirectDisplayID { screen.displayID }
 
+    /// Every class and method used here that Apple does not publish.
+    private static let needed = [
+        "CGVirtualDisplayMode": ["initWithWidth:height:refreshRate:"],
+        "CGVirtualDisplaySettings": ["setModes:", "setHiDPI:"],
+        "CGVirtualDisplayDescriptor": ["setQueue:", "setName:", "setMaxPixelsWide:", "setMaxPixelsHigh:", "setSizeInMillimeters:",
+                                       "setSerialNum:", "setProductID:", "setVendorID:"],
+        "CGVirtualDisplay": ["displayID", "initWithDescriptor:", "applySettings:"],
+    ]
+
+    /// The first of them that this version of macOS does not have, nil when all are there.
+    static var missing: String? {
+        for (name, methods) in needed.sorted(by: { $0.key < $1.key }) {
+            guard let type = NSClassFromString(name) else { return name }
+            if let method = methods.first(where: { !type.instancesRespond(to: NSSelectorFromString($0)) }) { return "\(name) \(method)" }
+        }
+        return nil
+    }
+
+    /// `--check-display`, to run on each macOS beta. `--names-only` looks without making a screen.
+    static func check(makingOne: Bool) -> Never {
+        func end(_ text: String, _ code: Int32) -> Never { print(text); exit(code) }
+        if let missing { end("This version of macOS no longer has \(missing). The iPad-shaped screen will not work.", 1) }
+        guard makingOne else { end("The display classes and methods are all present.", 0) }
+        guard let display = VirtualDisplay(), display.shape(FittedScreen.sizes(width: 1194, height: 834)) else {
+            end("The classes are present, but macOS would not make a screen.", 1)
+        }
+        for _ in 0..<50 where !online().contains(display.id) { RunLoop.main.run(until: .now + 0.1) }
+        guard online().contains(display.id) else { end("A screen was made, but it never appeared.", 1) }
+        end("A screen was made and appeared. It goes away as this command ends.", 0)
+    }
+
     init?() {
+        guard Self.missing == nil else { return nil }
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.queue = .main
         descriptor.name = "Clacks"
