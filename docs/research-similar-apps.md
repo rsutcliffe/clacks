@@ -13,7 +13,7 @@ project's README, not of its code, and none of them was run.
 | Say that macOS may hold back notifications while the screen is captured | [OpenDisplay](https://github.com/peetzweg/opendisplay) | Built |
 | Homebrew cask for the helper | Sill, Snug | Built: [homebrew-clacks](https://github.com/rsutcliffe/homebrew-clacks) |
 | Screen size remembered for each Mac app | Snug | Built, off by default |
-| Tight and continuous updates on the Standard route | [RoyalVNC](https://github.com/royalapplications/royalvnc) | Probe written (`swift run --package-path Packages/FarsideKit rfbprobe <address> <account>`). Built only if Apple's server offers them |
+| Tight and continuous updates on the Standard route | [RoyalVNC](https://github.com/royalapplications/royalvnc) | Not built. Tested on 25 December 2026 against a Mac mini M4: offered both, Screen Sharing sent plain pictures (encoding 0), with no continuous updates or fences. Probe: `swift run -c release --package-path Packages/FarsideKit rfbprobe <address> <account>` |
 | Control of the Mac before anyone logs in | [MirageKit](https://github.com/EthanLipnik/MirageKit) | Test written (`Scripts/login-window-spike`). Built only if macOS allows capture and input there |
 
 Moonlight, Apollo, Weylus and Mirador had nothing further worth taking.
