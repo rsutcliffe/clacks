@@ -1081,3 +1081,10 @@ private final class Decoder: @unchecked Sendable {
     }
 }
 #endif
+
+/// A Mac lists its sizes in no order. An unchanged list sent as a new one redrew the iPad's controls every second.
+@Test func sizeListsInAnyOrderAreEqual() {
+    let all = (1...8).map { ScreenSize(width: 320 * $0, height: 200 * $0, pixelWidth: 640 * $0) }
+    let one = ScreenSizes(own: all[0], now: all[0], all: all)
+    #expect(one == ScreenSizes(own: all[0], now: all[0], all: all.reversed()))
+}

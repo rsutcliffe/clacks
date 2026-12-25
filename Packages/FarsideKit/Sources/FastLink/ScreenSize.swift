@@ -14,7 +14,11 @@ public struct ScreenSizes: Equatable, Sendable {
     public var own: ScreenSize
     public var now: ScreenSize
     public var all: [ScreenSize]
-    public init(own: ScreenSize, now: ScreenSize, all: [ScreenSize]) { self.own = own; self.now = now; self.all = all }
+    /// Kept in one order. macOS gives its sizes in none, and an unchanged list must compare equal to the last.
+    public init(own: ScreenSize, now: ScreenSize, all: [ScreenSize]) {
+        self.own = own; self.now = now
+        self.all = all.sorted { ($0.width, $0.height, $0.pixelWidth) < ($1.width, $1.height, $1.pixelWidth) }
+    }
 
     /// What to offer, largest text first. A display with no sharp sizes offers its plain ones.
     public var choices: [ScreenSize] {
