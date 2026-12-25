@@ -41,6 +41,10 @@ public enum FastEvent: Sendable {
     case quic(Data)
     /// Milliseconds from capture on the Mac to a frame reaching here. An older helper never sends it.
     case timing(Int)
+    /// The menus of the app at the front. An older helper never sends them.
+    case menus(MacMenuBar)
+    /// In answer to `openMenu`.
+    case menuItems(path: [Int], [MacMenuItem])
 }
 
 public struct VideoSample: @unchecked Sendable {
@@ -200,6 +204,14 @@ public final class FastClient: @unchecked Sendable {
 
     /// Only after `apps`. 0 shows the whole screen again.
     public func showWindow(app: UInt32) { queue.async { var w = ByteWriter(); w.u32(app); self.send(.window, w.data) } }
+
+    /// Only after `menus`. Answered with `menuItems`.
+    public func openMenu(_ path: [Int]) { queue.async { if let data = MenuWire.encode(MenuPath(path: path)) { self.send(.openMenu, data) } } }
+
+    /// Only after `menus`.
+    public func chooseMenu(app: String, path: [Int], title: String) {
+        queue.async { if let data = MenuWire.encode(MenuPath(path: path, app: app, title: title)) { self.send(.chooseMenu, data) } }
+    }
 
     /// Only after `soundReady`.
     public func useSound(_ on: Bool) { queue.async { self.send(.setSound, Data([on ? 1 : 0])) } }
@@ -378,6 +390,10 @@ public final class FastClient: @unchecked Sendable {
                 guard payload.count == 32 else { throw LinkError.unexpected }
                 onEvent(.quic(Data(payload)))
             case .focus: onEvent(.typingAt(try FieldArea.decode(payload)))
+            case .menus: onEvent(.menus(try MenuWire.bar(payload)))
+            case .menuItems:
+                let found = try MenuWire.contents(payload)
+                onEvent(.menuItems(path: found.path, found.items))
             case .timing:
                 var r = ByteReader(payload)
                 onEvent(.timing(Int(try r.u16())))

@@ -132,6 +132,24 @@ private struct StatsCard: View {
     }
 }
 
+/// A menu that is put together when it is opened, which SwiftUI's own cannot be.
+private struct MenusButton: UIViewRepresentable {
+    let session: Session
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.showsMenuAsPrimaryAction = true
+        button.preferredMenuElementOrder = .fixed      // the Mac's order, even when the menu opens upwards
+        button.accessibilityLabel = "Mac menus"
+        button.isPointerInteractionEnabled = true
+        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak session] done in
+            done(session.map { MacMenuElements.top($0) } ?? [])
+        }])
+        return button
+    }
+    func updateUIView(_ button: UIButton, context: Context) { button.isEnabled = context.environment.isEnabled }
+}
+
 // MARK: Control bar
 
 private struct ControlBar: View {
@@ -221,6 +239,12 @@ private struct ControlBar: View {
         if shows(.screen), let displays = session.displays, let next = displays.next, displays.all.count > 1 {
             item("Screen\n\(displays.position) of \(displays.all.count)", BarButton.screen.symbol) { session.showScreen(next.id) }
                 .accessibilityHint("Shows \(next.name) instead")
+        }
+        if shows(.menus), session.menuBar != nil {
+            face("Menus", BarButton.menus.symbol).contentShape(.rect)
+                .accessibilityHidden(true)
+                .overlay { MenusButton(session: session) }
+                .opacity(session.isViewOnly ? 0.4 : 1).disabled(session.isViewOnly)
         }
         if shows(.keys) || session.showsKeyboard { item("Keys", BarButton.keys.symbol, on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
         if shows(.pointer) {

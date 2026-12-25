@@ -28,6 +28,7 @@ print("Screen Sharing on port \(try await vnc.start()), user test, password test
     let server = FastServer(serviceName: "FakeMac") {
         let screen = FakeScreen(desktop: desktop)
         screen.locked = CommandLine.arguments.contains("--locked")
+        screen.menus = FakeScreen.sampleMenus
         return screen
     }
 

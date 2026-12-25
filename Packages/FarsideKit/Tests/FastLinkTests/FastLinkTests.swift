@@ -216,6 +216,42 @@ private final class Decoder: @unchecked Sendable {
         return (server, client, key)
     }
 
+    @Test func theViewerReadsTheMacsMenusAndPicksFromThem() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let server = FastServer(port: 48_063, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.menus = FakeScreen.sampleMenus
+            return screen
+        }
+        server.start(keys: [key])
+        let bar = Box<MacMenuBar?>(nil), lines = Box<[MacMenuItem]>([]), noted = Box<[String]>([])
+        desktop.onLog = { line in noted.change { $0.append(line) } }
+        let client = FastClient(host: "127.0.0.1", port: 48_063, key: key, deviceName: "iPad") {
+            if case .menus(let found) = $0 { bar.set(found) }
+            if case .menuItems([0, 1], let found) = $0 { lines.set(found) }
+        }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(200))
+        try await client.connect(timeout: 20)
+        try await eventually("menu titles") { bar.now?.titles == ["File", "Edit", "View"] }
+        client.openMenu([0, 1])
+        try await eventually("a submenu") { lines.now.map(\.title) == ["PDF", "Markdown"] }
+        client.chooseMenu(app: "Another app", path: [0, 1, 0], title: "PDF")      // the menus have since changed
+        client.chooseMenu(app: "Notes", path: [0, 1, 0], title: "PDF")
+        try await eventually("chosen") { noted.now.contains { $0.contains("menu chose PDF") } }
+        #expect(noted.now.filter { $0.contains("menu chose") }.count == 1)
+    }
+
+    @Test func damagedMenuMessagesAreRefused() throws {
+        #expect(throws: LinkError.self) { try MenuWire.path(Data("{\"path\":[]}".utf8)) }
+        #expect(throws: LinkError.self) { try MenuWire.path(Data("{\"path\":[-1]}".utf8)) }
+        #expect(throws: LinkError.self) { try MenuWire.bar(Data("nonsense".utf8)) }
+        let long = MacMenuBar(app: "A", titles: Array(repeating: "t", count: 65))
+        #expect(throws: LinkError.self) { try MenuWire.bar(#require(MenuWire.encode(long))) }
+        let contents = MenuContents(path: [1], items: [.separator, MacMenuItem("Undo", shortcut: "\u{2318}Z")])
+        #expect(try MenuWire.contents(#require(MenuWire.encode(contents))) == contents)
+    }
+
     @Test func theViewerHearsHowLongAFrameTakesToArrive() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), heard = Box<Int?>(nil)
         let (server, client, _) = try await pair(48_061, desktop) { if case .timing(let ms) = $0 { heard.set(ms) } }

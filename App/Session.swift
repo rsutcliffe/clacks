@@ -68,6 +68,30 @@ import UniformTypeIdentifiers
     /// Milliseconds from capture on the Mac to a frame arriving, and from arriving to the screen.
     private(set) var macDelay: Int?
     private(set) var deviceDelay: Int?
+    /// The front Mac app's menus. An older helper gives none.
+    private(set) var menuBar: MacMenuBar? { didSet { if menuBar != oldValue { UIMenuSystem.main.setNeedsRebuild() } } }
+    /// The visit whose menus belong in the menu bar.
+    static weak var frontmost: Session? { didSet { if frontmost !== oldValue { UIMenuSystem.main.setNeedsRebuild() } } }
+    @ObservationIgnored private var menuWaiters: [[Int]: [CheckedContinuation<[MacMenuItem], Never>]] = [:]
+
+    /// One menu's lines, or none if the Mac takes more than three seconds.
+    func menuItems(_ path: [Int]) async -> [MacMenuItem] {
+        guard let fast else { return [] }
+        return await withCheckedContinuation { waiter in
+            menuWaiters[path, default: []].append(waiter)
+            fast.openMenu(path)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                self?.answerMenu(path, [])
+            }
+        }
+    }
+    private func answerMenu(_ path: [Int], _ items: [MacMenuItem]) { menuWaiters.removeValue(forKey: path)?.forEach { $0.resume(returning: items) } }
+    func chooseMenu(app: String, path: [Int], title: String) {
+        guard !isViewOnly else { return }
+        screen.lastUse = .now
+        fast?.chooseMenu(app: app, path: path, title: title)
+    }
     /// Frames that reached the screen, that were never shown, and that were late.
     private(set) var shownPerSecond: Int?
     private(set) var skippedPerSecond: Int?
@@ -93,7 +117,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var offeredHelper = false
 
     var usesTrackpad: Bool { didSet { screen.usesTrackpad = usesTrackpad; UserDefaults.standard.set(usesTrackpad, forKey: "usesTrackpad") } }
-    var isViewOnly = false { didSet { screen.isViewOnly = isViewOnly; if isViewOnly { showsKeyboard = false } } }
+    var isViewOnly = false { didSet { screen.isViewOnly = isViewOnly; if isViewOnly { showsKeyboard = false }; UIMenuSystem.main.setNeedsRebuild() } }
     var showsKeyboard = false { didSet { screen.showsKeyboard = showsKeyboard } }
     enum Hold { case once, locked }
     private(set) var modifiers: [KeyModifiers: Hold] = [:]
@@ -272,6 +296,8 @@ import UniformTypeIdentifiers
         sizer = nil; fast = nil; standard = nil; tunnel = nil
         displays = nil
         apps = nil
+        menuBar = nil
+        Array(menuWaiters.keys).forEach { answerMenu($0, []) }
         takesClips = false
         takesFiles = false
         takesPrecise = false
@@ -556,6 +582,7 @@ import UniformTypeIdentifiers
         screen.isViewOnly = isViewOnly
         everLive = true
         phase = .live
+        Self.frontmost = self
         Self.keepAwake(self, true)
         screen.becomeFirstResponder()
         wakingUntil = nil
@@ -659,6 +686,8 @@ import UniformTypeIdentifiers
         case .apps(let found): apps = found
         case .window(let app): windowApp = app
         case .timing(let ms): macDelay = ms
+        case .menus(let found): menuBar = found
+        case .menuItems(let path, let found): answerMenu(path, found)
         case .typingAt(let area): if let area { screen.follow(area) }
         case .quic(let fingerprint):
             var next = computer

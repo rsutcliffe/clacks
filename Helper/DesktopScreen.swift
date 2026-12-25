@@ -36,6 +36,8 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var screens: [Displays.One] = []
     private var open = RunningApps(current: 0, all: [])
     private var field: CGRect?
+    private var menus: MacMenuBar?
+    private let menuReader = DispatchQueue(label: "farside.menubar", qos: .utility)
     /// Set while one app's window is shown on its own.
     private var alone: (app: UInt32, window: CGWindowID, frame: CGRect)?
     private var tuned = (rate: 60, fullColour: false, highRange: false)
@@ -159,6 +161,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         guard !stopped else { return }
         readScreens()
         readApps()
+        readMenus()
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self else { return }
             MainActor.assumeIsolated {
@@ -167,6 +170,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
                 if self.tick.isMultiple(of: 80) { self.holdLockScreen() }
                 if self.tick.isMultiple(of: 5) { self.readField(); self.followWindow() }
                 if self.tick.isMultiple(of: 10) { self.readPasteboard(); self.readScreens(); self.readApps(); self.followResolution() }
+                if self.tick.isMultiple(of: 20) { self.readMenus() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -405,6 +409,25 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             guard let url = NSRunningApplication(processIdentifier: pid_t(bitPattern: id))?.bundleURL else { return }
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
+    }
+
+    // MARK: Menus
+
+    private var frontApp: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
+
+    @MainActor private func readMenus() {
+        guard let app = frontApp else { return }
+        menuReader.async { [weak self] in
+            let found = MacMenus.bar(of: app)
+            self?.lock.withLock { self?.menus = found }
+        }
+    }
+
+    func menuBar() -> MacMenuBar? { lock.withLock { menus } }
+    func menuItems(_ path: [Int]) -> [MacMenuItem] { frontApp.map { MacMenus.items(of: $0, at: path) } ?? [] }
+    func chooseMenu(app name: String, path: [Int], title: String) {
+        guard let app = frontApp, app.localizedName.map({ String($0.prefix(200)) }) == name else { return }
+        MacMenus.press(in: app, at: path, saying: title)
     }
 
     // MARK: Size

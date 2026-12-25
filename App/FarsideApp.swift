@@ -4,6 +4,7 @@ import SwiftUI
 @main struct FarsideApp: App {
     /// One list of Macs for every window, so that none saves over another's changes.
     @State private var store = ComputerStore()
+    @UIApplicationDelegateAdaptor private var menuBar: MenuBarDelegate
 
     var body: some Scene {
         WindowGroup(for: UUID.self) { $mac in Root(store: store, mac: mac) }

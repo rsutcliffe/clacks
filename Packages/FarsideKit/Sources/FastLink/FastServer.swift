@@ -47,6 +47,12 @@ public protocol SharedScreen: AnyObject, Sendable {
     func activate(app: UInt32)
     /// Shows only that app's window, or the whole screen again for 0.
     func showWindow(app: UInt32)
+    /// The front app's menus, nil where they cannot be read. Called every second, so it must be quick.
+    func menuBar() -> MacMenuBar?
+    /// The lines of one menu. May take a moment, and is not called on the server's queue.
+    func menuItems(_ path: [Int]) -> [MacMenuItem]
+    /// Picks a line, if that app is still in front and the line still says that.
+    func chooseMenu(app: String, path: [Int], title: String)
     /// The app whose window is being shown on its own, 0 for none. It can end by itself, when the window closes.
     func windowShown() -> UInt32
     /// The box being typed in, in the screen shown, 0 to 1 from the top left. Nil for none. Called often, so it must be quick.
@@ -72,6 +78,9 @@ extension SharedScreen {
     public var hasMicrophone: Bool { false }
     public func speak(_ data: Data?) {}
     public func showWindow(app: UInt32) {}
+    public func menuBar() -> MacMenuBar? { nil }
+    public func menuItems(_ path: [Int]) -> [MacMenuItem] { [] }
+    public func chooseMenu(app: String, path: [Int], title: String) {}
     public func windowShown() -> UInt32 { 0 }
     public func typingArea() -> CGRect? { nil }
     public func fit(width: Int, height: Int) {}
@@ -294,6 +303,9 @@ final class FastSession: @unchecked Sendable {
     private var sentSizes: ScreenSizes?
     private var sentDisplays: Displays?
     private var sentApps: RunningApps?
+    private var sentMenus: MacMenuBar?
+    /// Reading a busy app's menus can take a second, which must not hold up the picture.
+    private let menuQueue = DispatchQueue(label: "farside.menus", qos: .userInitiated)
     private var sentWindow: UInt32 = 0
     private var incoming: FileTransfer.Incoming?
     private var micDecoder: SoundCodec.Decoder?
@@ -421,6 +433,7 @@ final class FastSession: @unchecked Sendable {
                 sendLocked()
                 sendDisplays()
                 sendApps()
+                sendMenus()
                 if theirs.contains(.microphone) { send(.micReady, Data([screen.hasMicrophone ? 1 : 0])) }
                 if theirs.contains(.quic), let fingerprint { send(.quic, fingerprint) }
                 if theirs.contains(.addresses) {
@@ -446,6 +459,19 @@ final class FastSession: @unchecked Sendable {
             case .window:
                 var r = ByteReader(payload)
                 screen.showWindow(app: try r.u32())
+            case .openMenu:
+                let wanted = try MenuWire.path(payload)
+                menuQueue.async { [weak self, screen, queue] in
+                    let items = Array(screen.menuItems(wanted.path).prefix(MenuWire.maxItems))
+                    queue.async {
+                        guard let self, !self.closed, !self.ending, let data = MenuWire.encode(MenuContents(path: wanted.path, items: items)) else { return }
+                        self.send(.menuItems, data)
+                    }
+                }
+            case .chooseMenu:
+                let wanted = try MenuWire.path(payload)
+                guard let app = wanted.app, let title = wanted.title else { throw LinkError.unexpected }
+                menuQueue.async { [screen] in screen.chooseMenu(app: app, path: wanted.path, title: title) }
             case .useApp:
                 var r = ByteReader(payload)
                 screen.activate(app: try r.u32())
@@ -612,6 +638,12 @@ final class FastSession: @unchecked Sendable {
         send(.apps, apps.encode())
     }
 
+    private func sendMenus() {
+        guard theirs.contains(.menus), let menus = screen.menuBar(), menus != sentMenus, let data = MenuWire.encode(menus) else { return }
+        sentMenus = menus
+        send(.menus, data)
+    }
+
     /// An iPad that knows only text is given the text, or the link.
     private func send(_ clip: Clip) {
         if theirs.contains(.clips), clip.isRich, clip.size <= Clip.limit { return send(.clip, clip.encode()) }
@@ -645,6 +677,7 @@ final class FastSession: @unchecked Sendable {
         sendLocked()
         sendDisplays()
         sendApps()
+        sendMenus()
         sendSizes()
         var status = FastServerStatus()
         status.deviceName = name
