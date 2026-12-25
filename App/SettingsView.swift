@@ -6,6 +6,7 @@ struct SettingsView: View {
     @AppStorage("idleLocks") private var idleLocks = true
     @AppStorage("scrollSpeed") private var scrollSpeed = 1.0
     @AppStorage("followTyping") private var followTyping = false
+    @AppStorage("smoothMotion") private var smoothMotion = false
     @State private var key: String?
     @State private var toast: Toast?
     @Environment(\.dismiss) private var dismiss
@@ -32,6 +33,9 @@ struct SettingsView: View {
                 } header: { Text("This device's SSH key") } footer: {
                     Text("Only needed if a Mac does not accept passwords for Remote Login, or for a jump host. The private half stays on this device, in its security chip where it has one. Add the copied line to the file .ssh/authorized_keys in your home folder on the Mac.")
                 }
+                Section {
+                    Toggle("Smooth motion", isOn: $smoothMotion)
+                } header: { Text("Picture") } footer: { Text("Holds a picture for one screen refresh when they arrive bunched, so movement looks steadier at the cost of a little delay. Takes effect at the next connection. Needs the Clacks Helper.") }
                 OwnShortcutsSection()
                 Section { ButtonChooser() } header: { Text("Control bar buttons") } footer: { Text("The Mac's name, Apps and Close are always there.") }
                 Section {

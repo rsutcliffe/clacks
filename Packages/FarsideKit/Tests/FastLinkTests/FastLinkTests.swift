@@ -76,6 +76,24 @@ struct SizeTests {
 }
 
 struct PacingTests {
+    @Test func oneFrameWaitsForEachRefreshOnlyWhenSmoothing() {
+        var newest = FrameQueue<Int>()
+        newest.push(1); newest.push(2)
+        #expect(newest.pop() == 2 && newest.pop() == nil && newest.skipped == 1)
+        var smooth = FrameQueue<Int>()
+        smooth.limit = 2
+        smooth.push(1); smooth.push(2); smooth.push(3)
+        #expect(smooth.pop() == 2 && smooth.pop() == 3 && smooth.pop() == nil && smooth.skipped == 1)
+    }
+
+    @Test func aLateFrameIsCountedAndAStillScreenIsNot() {
+        var timing = FrameTiming()
+        for time in [0.0, 0.016, 0.033, 0.050, 0.083, 0.100, 0.600] { timing.shown(at: time) }
+        let first = timing.take()
+        #expect(first.shown == 6 && first.stutters == 1)
+        #expect(timing.take() == (0, 0))
+    }
+
     @Test func onlyTheNewestFrameWaits() {
         var pacer = FramePacer<Int>()
         #expect(pacer.offer(1) == 1)

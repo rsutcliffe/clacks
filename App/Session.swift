@@ -68,6 +68,10 @@ import UniformTypeIdentifiers
     /// Milliseconds from capture on the Mac to a frame arriving, and from arriving to the screen.
     private(set) var macDelay: Int?
     private(set) var deviceDelay: Int?
+    /// Frames that reached the screen, that were never shown, and that were late.
+    private(set) var shownPerSecond: Int?
+    private(set) var skippedPerSecond: Int?
+    private(set) var stuttersPerSecond: Int?
     var showsStats: Bool {
         get { computer.showsFrameRate == true }
         set {
@@ -260,7 +264,7 @@ import UniformTypeIdentifiers
 
     private func tearDown() {
         run += 1
-        meter?.cancel(); meter = nil; video = nil; macDelay = nil; deviceDelay = nil; framesPerSecond = nil; bytesPerSecond = nil; roundTrip = nil; macIsLocked = nil; unlockQuestion = nil
+        meter?.cancel(); meter = nil; video = nil; macDelay = nil; deviceDelay = nil; shownPerSecond = nil; skippedPerSecond = nil; stuttersPerSecond = nil; framesPerSecond = nil; bytesPerSecond = nil; roundTrip = nil; macIsLocked = nil; unlockQuestion = nil
         upgrader?.cancel(); upgrader = nil
         screen.releaseEverything()
         screen.remote = nil
@@ -591,6 +595,7 @@ import UniformTypeIdentifiers
 
     private func connectFast(_ key: PairedKey) async throws {
         let run = run
+        screen.picture?.source.smooths = UserDefaults.standard.bool(forKey: "smoothMotion")
         let video = VideoFeed(screen.picture?.source)
         self.video = video
         let sound = SoundBuffer()
@@ -740,7 +745,12 @@ import UniformTypeIdentifiers
             let now = ContinuousClock.now, seconds = (now - last) / .seconds(1)
             last = now
             var frames = video?.take() ?? 0
-            if let delay = screen.picture?.source.takeDelay() { deviceDelay = Int(delay.rounded()) }
+            if route == .fast, let drawn = screen.picture?.source.takeStats() {
+                if let delay = drawn.delay { deviceDelay = Int(delay.rounded()) }
+                shownPerSecond = Int((Double(drawn.shown) / seconds).rounded())
+                skippedPerSecond = Int((Double(drawn.skipped) / seconds).rounded())
+                stuttersPerSecond = Int((Double(drawn.stutters) / seconds).rounded())
+            }
             if let load = standard?.takeLoad() {
                 frames = load.updates
                 if pace.add(updates: load.updates, busy: load.busy, seconds: seconds) { wasSlow() }
