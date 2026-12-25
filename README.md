@@ -21,7 +21,7 @@ Clacks uses Fast when the helper is paired and reachable, and Standard otherwise
 - **Magic Keyboard, mouse and trackpad.** The Mac's own pointer replaces the iPad's. Right-click, scrolling and Command shortcuts go to the Mac. iPadOS keeps a few for itself, such as Command-Tab, so those have buttons.
 - **Touch.** Tap to click, tap with two fingers to right-click, hold to drag, slide to scroll, pinch to zoom. Apple Pencil is a precise pointer.
 - **Screen size.** Make everything on the Mac larger, with the size that best suits your device suggested first. Clacks remembers it, and the Mac goes back to its own size when you leave. Needs the secure tunnel or the helper. Clacks checks that the picture really changed, and tells you when another full-screen app is covering the Mac's screen.
-- **Speed on show.** Turn on Show connection stats for a Mac (or tap its name on the control bar) for frames a second, data received and reply time. When Standard stays slow, Clacks turns on Less data and offers to install the helper.
+- **Speed on show.** Turn on Show connection stats for a Mac (or tap its name on the control bar) for frames a second, data received, reply time, how long a frame takes from the Mac's capture to your screen, and how many frames are skipped or late. Smooth motion (in Settings) holds one frame back to even out movement. When Standard stays slow, Clacks turns on Less data and offers to install the helper.
 - **Sound** from the Mac, with a mute button, through the helper.
 - **Wakes a sleeping Mac.** The signal goes from your device and from your other Macs that are awake. It needs Wake for network access on, one earlier visit, and the same network. It cannot wake a Mac that is shut down or a laptop with its lid closed.
 - **A screen shaped like your iPad** (helper option, off to start): no black bars, and it works on a Mac with no monitor. A second option blacks out the Mac's own screen while you view it. The first uses a part of macOS that Apple does not publish, so a macOS update could break it.
@@ -41,6 +41,10 @@ Clacks uses Fast when the helper is paired and reachable, and Standard otherwise
 - **Files.** With the helper, drag a file onto the Mac's screen, or share it to Clacks from another app, and it lands in Downloads on the Mac.
 - **Clipboard.** With the helper, pictures, links and styled text cross as well as plain text, up to 8 MB. What password managers copy stays on the Mac.
 - **A bigger screen.** With a monitor plugged into the iPad, the Mac fills it and the iPad becomes its trackpad, with shortcut buttons you choose.
+- **The Mac's menus.** A Menus button holds the front app's menu bar, so a command is a tap, not a hunt for a small target (with the helper).
+- **Windows at a glance.** A Windows button shows a picture of each open app's front window; tap one to bring it forward (with the helper).
+- **Record.** Save the Mac's screen, and its sound, to Files under On My iPad › Clacks › Recordings (with the helper).
+- **Direct wireless** (off to start): reach a paired Mac with no shared network. Turn it on in Settings and in the helper.
 - **One window.** Show only the front app's window, filling the screen (with the helper).
 - **The Mac's apps.** An Apps button lists what is open (with the helper) and gives Spotlight, Mission Control and desktop switching. The side bar can be tucked into a small tab.
 - **More than one screen.** With the helper, a button in the side bar (or ⌘⌥ and a number) shows each of the Mac's screens in turn.
