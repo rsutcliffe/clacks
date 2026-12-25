@@ -39,6 +39,7 @@ import UniformTypeIdentifiers
     /// The helper takes a pencil and mouse movements.
     private(set) var takesPrecise = false
     private(set) var takesPictures = false
+    private(set) var isRecording = false
     private(set) var windowPictures: [UInt32: UIImage] = [:]
     /// A game controller is being sent as keys and mouse. Off at the start of every visit.
     private(set) var padIsOn = false
@@ -218,6 +219,7 @@ import UniformTypeIdentifiers
         switch phase { case .live, .reconnecting, .connecting: break; default: return }
         screen.releaseEverything()
         stopMic()                                          // nothing is heard from a room that was left
+        stopRecording()
         grace = UIApplication.shared.beginBackgroundTask(withName: "Stay connected") { [weak self] in self?.disconnectForNow() }
         if grace == .invalid { disconnectForNow() }
     }
@@ -288,7 +290,37 @@ import UniformTypeIdentifiers
         do { try store.save(next) } catch { toast = .failure("This change could not be saved: \(error.localizedDescription)") }
     }
 
+    /// Saves the picture, and the sound when it is playing, to Files. Only over the helper.
+    func toggleRecording() {
+        if isRecording { return stopRecording() }
+        guard route == .fast, let fast, let video else { return }
+        let folder = URL.documentsDirectory.appending(path: "Recordings")
+        let day = Date.now.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)",
+                                                locale: Locale(identifier: "en_US_POSIX"), timeZone: .current, calendar: Calendar(identifier: .gregorian)))
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        catch { toast = .failure("Recording could not start: \(error.localizedDescription)"); return }
+        video.recorder = Recorder(folder: folder, name: "\(computer.name.replacing("/", with: "-")) \(day)", withSound: canSound && usesSound) { [weak self] why in
+            DispatchQueue.main.async { self?.stopRecording(); self?.toast = .failure("Recording stopped: \(why)") }
+        }
+        isRecording = true
+        fast.requestKeyframe()                         // a film has to start with a whole picture
+    }
+
+    private func stopRecording() {
+        isRecording = false
+        guard let recorder = video?.recorder else { return }
+        video?.recorder = nil
+        // Time to close the file, when the app is on its way to the background.
+        let time = UIApplication.shared.beginBackgroundTask(withName: "Save recording")
+        Task {
+            let saved = await recorder.finish()
+            if !saved.isEmpty { toast = .success("Recording saved in Files, under Clacks › Recordings") }
+            UIApplication.shared.endBackgroundTask(time)
+        }
+    }
+
     private func tearDown() {
+        stopRecording()
         run += 1
         meter?.cancel(); meter = nil; video = nil; macDelay = nil; deviceDelay = nil; shownPerSecond = nil; skippedPerSecond = nil; stuttersPerSecond = nil; framesPerSecond = nil; bytesPerSecond = nil; roundTrip = nil; macIsLocked = nil; unlockQuestion = nil
         upgrader?.cancel(); upgrader = nil
@@ -641,8 +673,8 @@ import UniformTypeIdentifiers
             guard self.run == run else { throw CancellationError() }
             let pin = ways.isEmpty ? nil : ways.removeFirst()
             let client = FastClient(host: host, port: Self.helperPort, key: key, quic: pin, nearby: nearby, deviceName: UIDevice.current.name) { [weak self] event in
-                if case .frame(let sample) = event { video.decoder.decode(sample); return }        // straight to the decoder, never through the main thread
-                if case .sound(let data) = event { sound.add(data); return }
+                if case .frame(let sample) = event { video.recorder?.add(sample); video.decoder.decode(sample); return }        // straight to the decoder, never through the main thread
+                if case .sound(let data) = event { video.recorder?.add(sound: data); sound.add(data); return }
                 DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
             }
             video.onLost = { [weak client] in client?.requestKeyframe() }
@@ -1103,6 +1135,8 @@ private final class VideoFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var frames = 0
     func take() -> Int { lock.withLock { defer { frames = 0 }; return frames } }
+    private var saving: Recorder?
+    var recorder: Recorder? { get { lock.withLock { saving } } set { lock.withLock { saving = newValue } } }
     init(_ source: PictureView.Source?) { self.source = source }
 
     private(set) lazy var decoder = VideoDecoder(onPicture: { [weak self] in self?.show($0, $1) }, onLost: { [weak self] in self?.onLost?() })

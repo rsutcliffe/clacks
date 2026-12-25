@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import FakeMac
 import Foundation
@@ -254,6 +255,49 @@ private final class Decoder: @unchecked Sendable {
         client.askForPictures()
         try await eventually("the picture") { got.now[7] == picture }
         #expect(got.now.count == 1)
+    }
+
+    @Test func aRecordingPlaysBack() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400, animating: true), key = PairedKey.make()
+        let server = FastServer(port: 48_069, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(200))
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let failed = Box([String]()), recorder = Box<Recorder?>(nil)
+        let client = FastClient(host: "127.0.0.1", port: 48_069, key: key, deviceName: "iPad") { event in
+            if case .frame(let sample) = event { recorder.now?.add(sample) }
+        }
+        defer { client.close() }
+        try await client.connect()
+        try await Task.sleep(for: .milliseconds(300))
+        let saving = Recorder(folder: folder, name: "test", withSound: true) { why in failed.change { $0.append(why) } }
+        recorder.set(saving)
+        client.requestKeyframe()
+        try await Task.sleep(for: .milliseconds(500))
+        saving.add(sound: Data(count: 48_000))              // a quarter of a second of quiet
+        try await Task.sleep(for: .seconds(1))
+        let files = await saving.finish()
+        #expect(failed.now == [])
+        let file = try #require(files.first)
+        #expect(files.count == 1)
+        let asset = AVURLAsset(url: file)
+        let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        // The silences are written too, so the sound lasts as long as the picture and stays in step.
+        let audio = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+        let heard = try await audio.load(.timeRange).duration.seconds, seen = try await video.load(.timeRange).duration.seconds
+        #expect(abs(heard - seen) < 0.3, "sound \(heard) s, picture \(seen) s")
+        #expect(try await asset.load(.duration).seconds > 1)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: video, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        reader.add(output)
+        #expect(reader.startReading())
+        var frames = 0
+        while let sample = output.copyNextSampleBuffer() { if CMSampleBufferGetImageBuffer(sample) != nil { frames += 1 } }
+        #expect(reader.status == .completed)
+        #expect(frames > 20)
     }
 
     @Test func theViewerReadsTheMacsMenusAndPicksFromThem() async throws {

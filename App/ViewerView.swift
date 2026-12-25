@@ -308,6 +308,11 @@ private struct ControlBar: View {
                 .accessibilityLabel(canSpeak ? "Microphone" : "Microphone, install it from Clacks Helper on the Mac")
                 .accessibilityHint("Lets apps on the Mac hear you")
         }
+        // Shown while recording even if hidden by choice, so it can always be stopped.
+        if session.route == .fast, shows(.record) || session.isRecording {
+            item(session.isRecording ? "Stop recording" : "Record", session.isRecording ? "stop.circle.fill" : "record.circle", on: session.isRecording) { session.toggleRecording() }
+                .accessibilityHint("Saves the Mac's screen to Files")
+        }
         if !shows(.sound) {
         } else if session.route == .fast && session.canSound {
             item(session.usesSound ? "Sound" : "Muted", session.usesSound ? "speaker.wave.2" : "speaker.slash") { session.usesSound.toggle() }

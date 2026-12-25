@@ -1,6 +1,6 @@
 # Clacks privacy policy
 
-Last updated: 24 December 2026
+Last updated: 25 December 2026
 
 Clacks and Clacks Helper collect no personal data. There is no account, no advertising, no analytics, no tracking and no server run by the developer.
 
@@ -8,6 +8,7 @@ Clacks and Clacks Helper collect no personal data. There is no account, no adver
 
 - The Macs you add (name, address, user name and settings), and a picture of each Mac's screen as you last saw it.
 - Mac passwords and pairing keys, held in the device Keychain and not copied to other devices by Clacks.
+- Recordings you make, in the Files app under Clacks, until you delete them there. They are not sent anywhere.
 - On the Mac, Clacks Helper keeps the keys of the devices you have paired.
 
 ## What is sent, and where
