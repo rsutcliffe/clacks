@@ -41,7 +41,8 @@ public struct MacFiles: Sendable {
     /// Hidden files are left out, as Finder leaves them.
     public func list(_ folder: String) async throws -> [MacFile] {
         // A broken link makes find complain; that must not lose the rest of the folder.
-        let command = "cd \(path(folder)) && { /usr/bin/find . -mindepth 1 -maxdepth 1 ! -name '.*' \\( ! -type l -o -exec test -e {} \\; \\) \(Self.format) ; true; }"
+        // `ls` first, so that a folder the Mac will not let this read is an error and not an empty one.
+        let command = "cd \(path(folder)) && /bin/ls . >/dev/null && { /usr/bin/find . -mindepth 1 -maxdepth 1 ! -name '.*' \\( ! -type l -o -exec test -e {} \\; \\) \(Self.format) ; true; }"
         return Self.parse(try await tunnel.run(command, seconds: 30))
     }
 
@@ -60,8 +61,10 @@ public struct MacFiles: Sendable {
             try handle.write(contentsOf: piece)
             done += piece.count
             progress(done)
-            if piece.count < Self.chunk { return }
+            if piece.count < Self.chunk { break }
         }
+        // A pipe reports success even when `tail` could not read, so the length is what tells.
+        guard try await info(file)?.size == done else { throw TunnelError.commandFailed(1) }
     }
 
     /// Written beside the file and moved into place, so a lost connection never leaves half of one.
@@ -76,7 +79,9 @@ public struct MacFiles: Sendable {
                 _ = try await tunnel.run("/bin/cat >> \(part)", input: piece, seconds: 60)
             }
             let check = replacing ? "" : "[ ! -e \(path(file)) ] && "
-            _ = try await tunnel.run("\(check)/bin/mv -f \(part) \(path(file))")
+            // Saving through a link changes the file it points to, and leaves the link.
+            let to = path(file)
+            _ = try await tunnel.run("\(check){ { [ -L \(to) ] && /bin/mv -f \(part) \"$(/bin/realpath \(to))\"; } || { [ ! -L \(to) ] && /bin/mv -f \(part) \(to); }; }")
         } catch {
             _ = try? await tunnel.run("/bin/rm -f \(part)")
             throw error
@@ -87,7 +92,8 @@ public struct MacFiles: Sendable {
 
     /// Never over something already there.
     public func move(_ from: String, to: String) async throws {
-        _ = try await tunnel.run("[ ! -e \(path(to)) ] && /bin/mv \(path(from)) \(path(to))")
+        // A change of capitals only: the Mac says the new name exists, but it is the same file.
+        _ = try await tunnel.run("{ [ ! -e \(path(to)) ] || [ \(path(from)) -ef \(path(to)) ]; } && /bin/mv \(path(from)) \(path(to))")
     }
 
     /// To the Trash, never removed outright.

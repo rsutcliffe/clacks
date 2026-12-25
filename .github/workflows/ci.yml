@@ -28,5 +28,9 @@ jobs:
           xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination 'generic/platform=visionOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination 'generic/platform=macOS,variant=Mac Catalyst' -jobs 3 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -quiet -project Farside.xcodeproj -scheme "Farside Helper" -destination 'generic/platform=macOS' -derivedDataPath build -jobs 3 CODE_SIGNING_ALLOWED=NO build
+      - name: Test the app
+        run: |
+          sim=$(xcrun simctl list devices available | grep -m1 'iPad' | grep -oE '[0-9A-F-]{36}')
+          xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination "id=$sim" -only-testing:FarsideTests -parallel-testing-enabled NO -jobs 3 test
       - name: Check the display classes Apple does not publish
         run: '"build/Build/Products/Debug/Clacks Helper.app/Contents/MacOS/Clacks Helper" --check-display --names-only'

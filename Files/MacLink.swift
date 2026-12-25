@@ -20,8 +20,13 @@ actor MacLink {
 
     /// Makes sure of the connection first, and makes a new one if the old one has gone.
     func files() async throws -> MacFiles {
-        if let tunnel, (try? await tunnel.run("true")) != nil { return MacFiles(tunnel) }
-        tunnel?.close()
+        if let old = tunnel {
+            if (try? await old.run("true")) != nil { return MacFiles(old) }
+            old.close()
+            // Another request may have made a new one while this one was waiting. That one is left alone.
+            if tunnel === old { tunnel = nil }
+        }
+        if let tunnel { return MacFiles(tunnel) }
         let opening = opening ?? Task { [domain] in
             guard let mac = try FilesMac.read(domain) else { throw NSFileProviderError(.notAuthenticated) }
             return try await mac.connect()

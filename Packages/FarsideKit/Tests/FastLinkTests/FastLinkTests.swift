@@ -898,6 +898,7 @@ private final class Decoder: @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: folder) }
         let data = Data((0..<700_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
         try data.write(to: source)
+        try Data("half".utf8).write(to: downloads.appending(path: ".farside-left-behind.part"))
         let server = FastServer(port: 47_976 + 24, serviceName: nil) { let screen = FakeScreen(desktop: desktop); screen.folder = downloads; return screen }
         server.start(keys: [key])
         let ready = Box(false)
