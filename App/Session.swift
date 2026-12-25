@@ -555,10 +555,16 @@ import UniformTypeIdentifiers
         fast?.show(display: id)
     }
 
-    func showApp(_ id: UInt32) { fast?.activate(app: id) }
+    func showApp(_ id: UInt32) {
+        fast?.activate(app: id)
+        sizeForApp(apps?.all.first { $0.id == id }?.name)
+    }
     func askForPictures() { fast?.askForPictures() }
     func askForApplications() { if canLaunch { fast?.askForApplications() } }
-    func launch(_ application: MacApplication) { fast?.launch(application: application.id) }
+    func launch(_ application: MacApplication) {
+        fast?.launch(application: application.id)
+        sizeForApp(application.name)
+    }
     func showWindow(app id: UInt32) { fast?.showWindow(app: id) }
 
     // MARK: Sound
@@ -961,9 +967,22 @@ import UniformTypeIdentifiers
     func choose(_ size: ScreenSize) {
         guard let sizes, !isChangingSize else { return }
         var next = computer
-        next.screenSize = size == sizes.own ? nil : size
+        if sizesByApp, let app = apps?.all.first(where: { $0.id == apps?.current })?.name {
+            next.appSizes = (next.appSizes ?? [:]).merging([app: size]) { $1 }
+        } else {
+            next.screenSize = size == sizes.own ? nil : size
+        }
         save(next)
         if size != sizes.now { change(to: size) }
+    }
+
+    private var sizesByApp: Bool { UserDefaults.standard.bool(forKey: "sizePerApp") }
+
+    /// An app picked here gets the size chosen for it, or else the Mac's usual one, so none carries over from another.
+    private func sizeForApp(_ name: String?) {
+        guard sizesByApp, let name, let sizes, !isChangingSize, coveredBy == nil else { return }
+        let wanted = computer.appSizes?[name] ?? computer.screenSize ?? sizes.own
+        if wanted != sizes.now, wanted == sizes.own || sizes.all.contains(wanted) { change(to: wanted) }
     }
 
     private func change(to size: ScreenSize) {

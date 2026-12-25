@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("followTyping") private var followTyping = false
     @AppStorage("smoothMotion") private var smoothMotion = false
     @AppStorage("directWireless") private var directWireless = false
+    @AppStorage("sizePerApp") private var sizePerApp = false
     @State private var pointer = PointerChoice.saved
     @State private var key: String?
     @State private var toast: Toast?
@@ -43,6 +44,9 @@ struct SettingsView: View {
                 } header: { Text("This device's SSH key") } footer: {
                     Text("Only needed if a Mac does not accept passwords for Remote Login, or for a jump host. The private half stays on this device, in its security chip where it has one. Add the copied line to the file .ssh/authorized_keys in your home folder on the Mac.")
                 }
+                Section {
+                    Toggle("Remember screen size for each app", isOn: $sizePerApp)
+                } header: { Text("Screen size") } footer: { Text("A size you choose is kept for the app in front, and comes back when you pick that app here. Switching apps on the Mac itself changes nothing. Needs the Clacks Helper.") }
                 Section {
                     Toggle("Smooth motion", isOn: $smoothMotion)
                 } header: { Text("Picture") } footer: { Text("Holds a picture for one screen refresh when they arrive bunched, so movement looks steadier at the cost of a little delay. Takes effect at the next connection. Needs the Clacks Helper.") }
