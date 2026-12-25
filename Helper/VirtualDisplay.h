@@ -5,15 +5,18 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+__attribute__((weak_import))
 @interface CGVirtualDisplayMode : NSObject
 - (instancetype)initWithWidth:(NSUInteger)width height:(NSUInteger)height refreshRate:(CGFloat)refreshRate;
 @end
 
+__attribute__((weak_import))
 @interface CGVirtualDisplaySettings : NSObject
 @property(retain, nonatomic) NSArray<CGVirtualDisplayMode *> *modes;
 @property(nonatomic) unsigned int hiDPI;
 @end
 
+__attribute__((weak_import))
 @interface CGVirtualDisplayDescriptor : NSObject
 @property(retain, nonatomic, nullable) dispatch_queue_t queue;
 @property(retain, nonatomic, nullable) NSString *name;
@@ -25,6 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) unsigned int vendorID;
 @end
 
+__attribute__((weak_import))
 @interface CGVirtualDisplay : NSObject
 @property(readonly, nonatomic) CGDirectDisplayID displayID;
 - (nullable instancetype)initWithDescriptor:(CGVirtualDisplayDescriptor *)descriptor;
