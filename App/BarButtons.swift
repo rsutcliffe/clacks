@@ -2,12 +2,14 @@ import SwiftUI
 
 /// The control bar's buttons that can be put away. The Mac's name, Apps and Close always stay.
 enum BarButton: String, CaseIterable, Identifiable {
-    case screen, keys, pointer, lookOnly, zoom, screenSize, paste, copy, microphone, sound, lessData, unlockMac, hide
+    case screen, menus, windows, keys, pointer, lookOnly, zoom, screenSize, paste, copy, microphone, sound, record, lessData, unlockMac, hide
 
     var id: Self { self }
     var title: String {
         switch self {
         case .screen: "Next screen"
+        case .menus: "Mac menus"
+        case .windows: "Windows"
         case .keys: "Keys"
         case .pointer: "Touch or trackpad"
         case .lookOnly: "Look only"
@@ -17,6 +19,7 @@ enum BarButton: String, CaseIterable, Identifiable {
         case .copy: "Copy"
         case .microphone: "Microphone"
         case .sound: "Sound"
+        case .record: "Record"
         case .lessData: "Less data"
         case .unlockMac: "Unlock Mac"
         case .hide: "Hide bar"
@@ -27,6 +30,8 @@ enum BarButton: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .screen: "display.2"
+        case .menus: "filemenu.and.selection"
+        case .windows: "macwindow.on.rectangle"
         case .keys: "keyboard"
         case .pointer: "hand.tap"
         case .lookOnly: "eye"
@@ -36,6 +41,7 @@ enum BarButton: String, CaseIterable, Identifiable {
         case .copy: "document.on.document"
         case .microphone: "mic.slash"
         case .sound: "speaker.wave.2"
+        case .record: "record.circle"
         case .lessData: "gauge.with.dots.needle.33percent"
         case .unlockMac: "lock.open.rotation"
         case .hide: "arrow.down.right.and.arrow.up.left.circle"

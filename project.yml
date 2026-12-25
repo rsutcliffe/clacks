@@ -57,6 +57,7 @@ targets:
         CFBundleDocumentTypes:
           - { CFBundleTypeName: File, LSHandlerRank: Alternate, LSItemContentTypes: [public.data] }
         LSSupportsOpeningDocumentsInPlace: true           # the Mac build allows nothing else; the file is copied at once either way
+        UIFileSharingEnabled: true                        # recordings show in Files, under On My iPad
         CADisableMinimumFrameDurationOnPhone: true
         NSLocalNetworkUsageDescription: Clacks finds the Macs on your network, then connects to them to show and control their screens and to wake them.
         NSBonjourServices: [_rfb._tcp, _farside._tcp]

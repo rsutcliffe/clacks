@@ -1,4 +1,5 @@
 import CoreVideo
+import FastLink
 import Metal
 import QuartzCore
 import RFB
@@ -15,14 +16,20 @@ final class PictureView: UIView {
         private var changed: [PixelRect] = []
         private var signalled = false
         private var video: CVPixelBuffer?
+        private var queued = FrameQueue<(frame: CVPixelBuffer, arrived: Double)>()
+        private var arrived: Double?
+        private var delays = LatencyStats(), timing = FrameTiming()
+        /// Holds a frame back for one refresh when they arrive bunched.
+        var smooths: Bool { get { lock.withLock { queued.limit > 1 } } set { lock.withLock { queued.limit = newValue ? 2 : 1 } } }
         var wake: (@Sendable () -> Void)?
 
-        func set(_ next: Framebuffer) { lock.withLock { buffer = next; changed = []; video = nil } }
+        func set(_ next: Framebuffer) { lock.withLock { buffer = next; changed = []; video = nil; queued.clear() } }
 
-        /// The newest video frame replaces any not yet drawn.
-        func show(_ frame: CVPixelBuffer) {
+        /// Unless smoothing, the newest video frame replaces any not yet drawn.
+        func show(_ frame: CVPixelBuffer, arrived when: Double) {
             let wake = lock.withLock {
-                video = frame
+                queued.push((frame, when))
+                if video == nil { video = frame }
                 buffer = nil
                 defer { signalled = true }
                 return signalled ? nil : self.wake
@@ -30,6 +37,19 @@ final class PictureView: UIView {
             wake?()
         }
         var videoFrame: CVPixelBuffer? { lock.withLock { video } }
+        /// True while frames are still waiting their turn.
+        var hasMore: Bool { lock.withLock { !queued.isEmpty } }
+        /// When the frame about to be drawn arrived, once: drawing it again is not timed.
+        func takeArrival() -> Double? { lock.withLock { defer { arrived = nil }; return arrived } }
+        func presented(arrived: Double, at time: Double) { lock.withLock { delays.add((time - arrived) * 1000); timing.shown(at: time) } }
+        /// What reached the screen since the last call. `delay` is milliseconds from arrival, nil when nothing did.
+        func takeStats() -> (delay: Double?, shown: Int, skipped: Int, stutters: Int) {
+            lock.withLock {
+                let paced = timing.take()
+                defer { delays.reset(); queued.resetSkipped() }
+                return (delays.count > 0 ? delays.percentile(0.5) : nil, paced.shown, queued.skipped, paced.stutters)
+            }
+        }
 
         func update(_ rects: [PixelRect]) {
             let wake = lock.withLock {
@@ -41,7 +61,14 @@ final class PictureView: UIView {
             wake?()
         }
 
-        func take() -> (Framebuffer?, [PixelRect], CVPixelBuffer?) { lock.withLock { defer { changed = []; signalled = false }; return (buffer, changed, video) } }
+        /// The next frame to draw, or the last one again when none is waiting.
+        func take() -> (Framebuffer?, [PixelRect], CVPixelBuffer?) {
+            lock.withLock {
+                if let next = queued.pop() { video = next.frame; arrived = next.arrived }
+                defer { changed = []; signalled = !queued.isEmpty }
+                return (buffer, changed, video)
+            }
+        }
         var framebuffer: Framebuffer? { lock.withLock { buffer } }
     }
 
@@ -143,6 +170,7 @@ final class PictureView: UIView {
         let (buffer, changed, video) = source.take()
         guard bounds.width > 0 else { return }
         if let video { draw(video) } else if let buffer { draw(buffer, changed) }
+        if source.hasMore { draw() }                      // one each refresh
     }
 
     private func draw(_ frame: CVPixelBuffer) {
@@ -204,6 +232,14 @@ final class PictureView: UIView {
         encoder.setFragmentTexture(texture, index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.endEncoding()
+        if keeping != nil, let arrived = source.takeArrival() {
+            let source = source
+            #if targetEnvironment(simulator)
+            source.presented(arrived: arrived, at: CACurrentMediaTime())        // it cannot say when a frame was shown
+            #else
+            drawable.addPresentedHandler { if $0.presentedTime > 0 { source.presented(arrived: arrived, at: $0.presentedTime) } }
+            #endif
+        }
         commands.present(drawable)
         nonisolated(unsafe) let held = keeping
         commands.addCompletedHandler { _ in _ = held }

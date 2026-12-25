@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import FakeMac
 import Foundation
@@ -76,6 +77,24 @@ struct SizeTests {
 }
 
 struct PacingTests {
+    @Test func oneFrameWaitsForEachRefreshOnlyWhenSmoothing() {
+        var newest = FrameQueue<Int>()
+        newest.push(1); newest.push(2)
+        #expect(newest.pop() == 2 && newest.pop() == nil && newest.skipped == 1)
+        var smooth = FrameQueue<Int>()
+        smooth.limit = 2
+        smooth.push(1); smooth.push(2); smooth.push(3)
+        #expect(smooth.pop() == 2 && smooth.pop() == 3 && smooth.pop() == nil && smooth.skipped == 1)
+    }
+
+    @Test func aLateFrameIsCountedAndAStillScreenIsNot() {
+        var timing = FrameTiming()
+        for time in [0.0, 0.016, 0.033, 0.050, 0.083, 0.100, 0.600] { timing.shown(at: time) }
+        let first = timing.take()
+        #expect(first.shown == 6 && first.stutters == 1)
+        #expect(timing.take() == (0, 0))
+    }
+
     @Test func onlyTheNewestFrameWaits() {
         var pacer = FramePacer<Int>()
         #expect(pacer.offer(1) == 1)
@@ -196,6 +215,135 @@ private final class Decoder: @unchecked Sendable {
         try await Task.sleep(for: .milliseconds(200))
         let client = FastClient(host: "127.0.0.1", port: port, key: key, deviceName: "Test", onEvent: onEvent)
         return (server, client, key)
+    }
+
+    @Test func aPairedMacIsFoundByLookingNearby() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make(), heard = Box(false)
+        let server = FastServer(port: 48_065, serviceName: "Nearby test") { FakeScreen(desktop: desktop) }
+        server.peerToPeer = true
+        server.start(keys: [key])
+        defer { server.stop() }
+        #expect(await FastClient.nearby(key: .make(), timeout: 2) == nil)           // another pair's Mac is not offered
+        let found = try #require(await FastClient.nearby(key: key, timeout: 10))
+        let client = FastClient(host: "192.0.2.1", port: 1, key: key, nearby: found, deviceName: "iPad") { if case .size = $0 { heard.set(true) } }
+        defer { client.close() }
+        try await client.connect(timeout: 20)
+        try await eventually("a picture") { heard.now }
+    }
+
+    @Test func theViewerGetsAPictureOfEachWindowItAsksFor() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let ready = Box(false), got = Box([UInt32: Data]())
+        let picture = FakeScreen.samplePicture(red: 1, green: 0, blue: 0)
+        let server = FastServer(port: 48_067, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            // One too large to send is left out.
+            screen.pictures = [7: picture, 8: Data(count: WindowPicture.maxBytes + 1)]
+            return screen
+        }
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(200))
+        let client = FastClient(host: "127.0.0.1", port: 48_067, key: key, deviceName: "iPad") { event in
+            if case .picturesReady = event { ready.set(true) }
+            if case .picture(let app, let jpeg) = event { got.change { $0[app] = jpeg } }
+        }
+        defer { client.close() }
+        try await client.connect()
+        try await eventually("the helper says it can") { ready.now }
+        try await Task.sleep(for: .milliseconds(100))
+        client.askForPictures()
+        try await eventually("the picture") { got.now[7] == picture }
+        #expect(got.now.count == 1)
+    }
+
+    @Test func aRecordingPlaysBack() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400, animating: true), key = PairedKey.make()
+        let server = FastServer(port: 48_069, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(200))
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let failed = Box([String]()), recorder = Box<Recorder?>(nil)
+        let client = FastClient(host: "127.0.0.1", port: 48_069, key: key, deviceName: "iPad") { event in
+            if case .frame(let sample) = event { recorder.now?.add(sample) }
+        }
+        defer { client.close() }
+        try await client.connect()
+        try await Task.sleep(for: .milliseconds(300))
+        let saving = Recorder(folder: folder, name: "test", withSound: true) { why in failed.change { $0.append(why) } }
+        recorder.set(saving)
+        client.requestKeyframe()
+        try await Task.sleep(for: .milliseconds(500))
+        saving.add(sound: Data(count: 48_000))              // a quarter of a second of quiet
+        try await Task.sleep(for: .seconds(1))
+        let files = await saving.finish()
+        #expect(failed.now == [])
+        let file = try #require(files.first)
+        #expect(files.count == 1)
+        let asset = AVURLAsset(url: file)
+        let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        // The silences are written too, so the sound lasts as long as the picture and stays in step.
+        let audio = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+        let heard = try await audio.load(.timeRange).duration.seconds, seen = try await video.load(.timeRange).duration.seconds
+        #expect(abs(heard - seen) < 0.3, "sound \(heard) s, picture \(seen) s")
+        #expect(try await asset.load(.duration).seconds > 1)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: video, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        reader.add(output)
+        #expect(reader.startReading())
+        var frames = 0
+        while let sample = output.copyNextSampleBuffer() { if CMSampleBufferGetImageBuffer(sample) != nil { frames += 1 } }
+        #expect(reader.status == .completed)
+        #expect(frames > 20)
+    }
+
+    @Test func theViewerReadsTheMacsMenusAndPicksFromThem() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let server = FastServer(port: 48_063, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.menus = FakeScreen.sampleMenus
+            return screen
+        }
+        server.start(keys: [key])
+        let bar = Box<MacMenuBar?>(nil), lines = Box<[MacMenuItem]>([]), noted = Box<[String]>([])
+        desktop.onLog = { line in noted.change { $0.append(line) } }
+        let client = FastClient(host: "127.0.0.1", port: 48_063, key: key, deviceName: "iPad") {
+            if case .menus(let found) = $0 { bar.set(found) }
+            if case .menuItems([0, 1], let found) = $0 { lines.set(found) }
+        }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(200))
+        try await client.connect(timeout: 20)
+        try await eventually("menu titles") { bar.now?.titles == ["File", "Edit", "View"] }
+        client.openMenu([0, 1])
+        try await eventually("a submenu") { lines.now.map(\.title) == ["PDF", "Markdown"] }
+        client.chooseMenu(app: "Another app", path: [0, 1, 0], title: "PDF")      // the menus have since changed
+        client.chooseMenu(app: "Notes", path: [0, 1, 0], title: "PDF")
+        try await eventually("chosen") { noted.now.contains { $0.contains("menu chose PDF") } }
+        #expect(noted.now.filter { $0.contains("menu chose") }.count == 1)
+    }
+
+    @Test func damagedMenuMessagesAreRefused() throws {
+        #expect(throws: LinkError.self) { try MenuWire.path(Data("{\"path\":[]}".utf8)) }
+        #expect(throws: LinkError.self) { try MenuWire.path(Data("{\"path\":[-1]}".utf8)) }
+        #expect(throws: LinkError.self) { try MenuWire.bar(Data("nonsense".utf8)) }
+        let long = MacMenuBar(app: "A", titles: Array(repeating: "t", count: 65))
+        #expect(throws: LinkError.self) { try MenuWire.bar(#require(MenuWire.encode(long))) }
+        let contents = MenuContents(path: [1], items: [.separator, MacMenuItem("Undo", shortcut: "\u{2318}Z")])
+        #expect(try MenuWire.contents(#require(MenuWire.encode(contents))) == contents)
+    }
+
+    @Test func theViewerHearsHowLongAFrameTakesToArrive() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), heard = Box<Int?>(nil)
+        let (server, client, _) = try await pair(48_061, desktop) { if case .timing(let ms) = $0 { heard.set(ms) } }
+        defer { server.stop(); client.close() }
+        try await client.connect(timeout: 20)
+        // Something has to move, or there is no frame to time.
+        for i in 0..<600 where heard.now == nil { desktop.move(to: CGPoint(x: i % 600, y: 100)); desktop.type("a"); try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try #require(heard.now) < 1000)
     }
 
     @Test func theDesktopArrivesAndInputGoesBack() async throws {
@@ -536,10 +684,10 @@ private final class Decoder: @unchecked Sendable {
         let picture = try #require(made)
         let encoded: EncodedFrame? = await withCheckedContinuation { done in encoder.encode(picture, at: CMTime(value: 1, timescale: 60)) { done.resume(returning: $0) } }
         let frame = try #require(encoded), config = try #require(frame.config), format = try #require(FastClient.format(config))
-        let sample = VideoSample(buffer: try #require(FastClient.sample(frame.data, format)), isKeyframe: true)
+        let sample = VideoSample(buffer: try #require(FastClient.sample(frame.data, format)), isKeyframe: true, arrived: 0)
         struct Picture: @unchecked Sendable { let buffer: CVPixelBuffer? }
         let arrived = AsyncStream.makeStream(of: Picture.self)
-        let decoder = VideoDecoder(onPicture: { arrived.continuation.yield(Picture(buffer: $0)) }, onLost: { arrived.continuation.yield(Picture(buffer: nil)) })
+        let decoder = VideoDecoder(onPicture: { buffer, _ in arrived.continuation.yield(Picture(buffer: buffer)) }, onLost: { arrived.continuation.yield(Picture(buffer: nil)) })
         decoder.decode(sample)
         var shown: CVPixelBuffer?
         for await picture in arrived.stream { shown = picture.buffer; break }

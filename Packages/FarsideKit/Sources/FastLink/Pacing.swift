@@ -92,3 +92,44 @@ public struct LatencyStats: Sendable {
             : String(format: "\(label): average %.1f ms, p95 %.1f ms, longest %.1f ms (%d)", average, percentile(0.95), samples.max()!, count)
     }
 }
+
+/// Frames waiting to be drawn, one for each screen refresh. A limit of one shows the newest at once.
+/// Two holds a frame back for a refresh when they arrive bunched, which evens out movement.
+public struct FrameQueue<Frame> {
+    public var limit = 1
+    private var waiting: [Frame] = []
+    /// Frames that were never shown, since the last reset.
+    public private(set) var skipped = 0
+    public init() {}
+    public var isEmpty: Bool { waiting.isEmpty }
+
+    public mutating func push(_ frame: Frame) {
+        waiting.append(frame)
+        while waiting.count > max(limit, 1) { waiting.removeFirst(); skipped += 1 }
+    }
+    public mutating func pop() -> Frame? { waiting.isEmpty ? nil : waiting.removeFirst() }
+    public mutating func clear() { waiting = [] }
+    public mutating func resetSkipped() { skipped = 0 }
+}
+
+/// How evenly frames reach the screen, from the times they were shown.
+public struct FrameTiming {
+    private var last: Double?
+    private var gaps: [Double] = []
+    public init() {}
+
+    public mutating func shown(at time: Double) {
+        if let last, time > last { gaps.append(time - last) }
+        last = time
+    }
+
+    /// Frames shown since the last call, and how often one was late: held half as long again as is usual.
+    /// A pause of a tenth of a second or more is a still screen, not a late frame.
+    public mutating func take() -> (shown: Int, stutters: Int) {
+        defer { gaps = [] }
+        let moving = gaps.filter { $0 < 0.1 }.sorted()
+        guard !moving.isEmpty else { return (gaps.count, 0) }
+        let usual = moving[moving.count / 2]
+        return (gaps.count, moving.count { $0 > usual * 1.5 })
+    }
+}

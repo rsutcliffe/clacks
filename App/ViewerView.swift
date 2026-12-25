@@ -109,6 +109,14 @@ private struct StatsCard: View {
             row("Receiving", session.bytesPerSecond.map { "\(Int64($0).formatted(.byteCount(style: .binary)))/s" })
             row("Picture", session.size.width > 0 ? "\(Int(session.size.width)) by \(Int(session.size.height))".replacing(",", with: "") : nil)
             row("Reply time", session.roundTrip.map { "\($0) ms" })
+            if session.route == .fast {
+                row("Shown a second", session.shownPerSecond.map(String.init))
+                row("Skipped a second", session.skippedPerSecond.map(String.init))
+                row("Late a second", session.stuttersPerSecond.map(String.init))
+                // From the moment the Mac captured the frame, so the Mac's own screen refresh is not in it.
+                row("Delay from capture", session.macDelay.flatMap { mac in session.deviceDelay.map { "\(mac + $0) ms" } })
+                row("Of it, on this device", session.deviceDelay.map { "\($0) ms" })
+            }
         }
         .font(.footnote.monospacedDigit())
         .padding(14)
@@ -124,6 +132,54 @@ private struct StatsCard: View {
     }
 }
 
+/// A menu that is put together when it is opened, which SwiftUI's own cannot be.
+/// The Mac's open apps, each with a picture of its front window. Choosing one brings it forward.
+private struct WindowsGrid: View {
+    let session: Session
+    let close: () -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 16)], spacing: 16) {
+                ForEach(session.apps?.all ?? []) { app in
+                    Button { session.showApp(app.id); close() } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+                                if let picture = session.windowPictures[app.id] { Image(uiImage: picture).resizable().scaledToFit().padding(4) }
+                                else { Image(systemName: "macwindow").font(.largeTitle).foregroundStyle(.secondary) }
+                            }
+                            .frame(height: 120)
+                            Text(app.name).font(.subheadline).lineLimit(1).fontWeight(app.id == session.apps?.current ? .semibold : .regular)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+        }
+        .frame(minWidth: 420, idealWidth: 620, minHeight: 300, idealHeight: 460)
+        .task { session.askForPictures() }
+    }
+}
+
+private struct MenusButton: UIViewRepresentable {
+    let session: Session
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.showsMenuAsPrimaryAction = true
+        button.preferredMenuElementOrder = .fixed      // the Mac's order, even when the menu opens upwards
+        button.accessibilityLabel = "Mac menus"
+        button.isPointerInteractionEnabled = true
+        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak session] done in
+            done(session.map { MacMenuElements.top($0) } ?? [])
+        }])
+        return button
+    }
+    func updateUIView(_ button: UIButton, context: Context) { button.isEnabled = context.environment.isEnabled }
+}
+
 // MARK: Control bar
 
 private struct ControlBar: View {
@@ -134,6 +190,7 @@ private struct ControlBar: View {
     @AppStorage("barEdge") private var savedEdge = ""
     @AppStorage("barPlace") private var place = 0.5
     @State private var drag: CGPoint?
+    @State private var showsWindows = false
     @State private var size = CGSize.zero
     /// Tucked away to a small tab, only when the person says so.
     @AppStorage("barTucked") private var isTucked = false
@@ -214,6 +271,17 @@ private struct ControlBar: View {
             item("Screen\n\(displays.position) of \(displays.all.count)", BarButton.screen.symbol) { session.showScreen(next.id) }
                 .accessibilityHint("Shows \(next.name) instead")
         }
+        if shows(.menus), session.menuBar != nil {
+            face("Menus", BarButton.menus.symbol).contentShape(.rect)
+                .accessibilityHidden(true)
+                .overlay { MenusButton(session: session) }
+                .opacity(session.isViewOnly ? 0.4 : 1).disabled(session.isViewOnly)
+        }
+        if shows(.windows), session.takesPictures, session.apps != nil {
+            item("Windows", BarButton.windows.symbol) { showsWindows = true }
+                .accessibilityHint("Shows the Mac's open apps with a picture of each")
+                .popover(isPresented: $showsWindows) { WindowsGrid(session: session, close: { showsWindows = false }) }
+        }
         if shows(.keys) || session.showsKeyboard { item("Keys", BarButton.keys.symbol, on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
         if shows(.pointer) {
             item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.usesTrackpad.toggle() }
@@ -239,6 +307,11 @@ private struct ControlBar: View {
                 .disabled(!canSpeak)
                 .accessibilityLabel(canSpeak ? "Microphone" : "Microphone, install it from Clacks Helper on the Mac")
                 .accessibilityHint("Lets apps on the Mac hear you")
+        }
+        // Shown while recording even if hidden by choice, so it can always be stopped.
+        if session.route == .fast, shows(.record) || session.isRecording {
+            item(session.isRecording ? "Stop recording" : "Record", session.isRecording ? "stop.circle.fill" : "record.circle", on: session.isRecording) { session.toggleRecording() }
+                .accessibilityHint("Saves the Mac's screen to Files")
         }
         if !shows(.sound) {
         } else if session.route == .fast && session.canSound {

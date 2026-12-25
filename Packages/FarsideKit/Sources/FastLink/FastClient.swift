@@ -1,6 +1,7 @@
 import CoreMedia
 import Foundation
 import Network
+import QuartzCore
 
 public enum FastEvent: Sendable {
     case size(width: Int, height: Int)
@@ -16,6 +17,9 @@ public enum FastEvent: Sendable {
     case filesReady
     /// The helper takes mouse movements and a pencil.
     case preciseReady
+    /// The helper can send pictures of the open windows.
+    case picturesReady
+    case picture(app: UInt32, jpeg: Data)
     /// The helper takes a microphone, and whether that Mac has somewhere to play it.
     case micReady(Bool)
     /// Sent at the start, after every change, and in answer to `use`. An older helper never sends it.
@@ -38,11 +42,19 @@ public enum FastEvent: Sendable {
     case typingAt(CGRect?)
     /// The fingerprint to come back with over QUIC.
     case quic(Data)
+    /// Milliseconds from capture on the Mac to a frame reaching here. An older helper never sends it.
+    case timing(Int)
+    /// The menus of the app at the front. An older helper never sends them.
+    case menus(MacMenuBar)
+    /// In answer to `openMenu`.
+    case menuItems(path: [Int], [MacMenuItem])
 }
 
 public struct VideoSample: @unchecked Sendable {
     public let buffer: CMSampleBuffer
     public let isKeyframe: Bool
+    /// When it came off the network, on the media clock.
+    public let arrived: Double
 }
 
 /// The iPad's end of the fast link.
@@ -52,6 +64,8 @@ public final class FastClient: @unchecked Sendable {
     private let host: String, port: UInt16, key: PairedKey
     /// Set when this client comes in over QUIC.
     private let pin: Data?
+    /// Set when the Mac was found by looking nearby, and is reached through its announcement and not an address.
+    private let nearby: NWEndpoint?
     private let deviceName: String
     private let queue = DispatchQueue(label: "farside.client", qos: .userInteractive)
     private let onEvent: @Sendable (FastEvent) -> Void
@@ -80,8 +94,8 @@ public final class FastClient: @unchecked Sendable {
     public func takeBytes() -> Int { counting.withLock { defer { received = 0 }; return received } }
 
     /// With `quic`, the fingerprint the helper gave on an earlier visit, it connects that way instead.
-    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, quic: Data? = nil, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
-        self.host = host; self.port = port; self.key = key; pin = quic
+    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, quic: Data? = nil, nearby: NWEndpoint? = nil, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
+        self.host = host; self.port = port; self.key = key; pin = quic; self.nearby = nearby
         self.deviceName = deviceName
         self.onEvent = onEvent
     }
@@ -193,8 +207,19 @@ public final class FastClient: @unchecked Sendable {
     /// Only after `apps`.
     public func activate(app: UInt32) { queue.async { var w = ByteWriter(); w.u32(app); self.send(.useApp, w.data) } }
 
+    /// Only after `picturesReady`.
+    public func askForPictures() { queue.async { self.send(.wantPictures, Data()) } }
+
     /// Only after `apps`. 0 shows the whole screen again.
     public func showWindow(app: UInt32) { queue.async { var w = ByteWriter(); w.u32(app); self.send(.window, w.data) } }
+
+    /// Only after `menus`. Answered with `menuItems`.
+    public func openMenu(_ path: [Int]) { queue.async { if let data = MenuWire.encode(MenuPath(path: path)) { self.send(.openMenu, data) } } }
+
+    /// Only after `menus`.
+    public func chooseMenu(app: String, path: [Int], title: String) {
+        queue.async { if let data = MenuWire.encode(MenuPath(path: path, app: app, title: title)) { self.send(.chooseMenu, data) } }
+    }
 
     /// Only after `soundReady`.
     public func useSound(_ on: Bool) { queue.async { self.send(.setSound, Data([on ? 1 : 0])) } }
@@ -245,7 +270,9 @@ public final class FastClient: @unchecked Sendable {
     }
 
     private func beginTCP() {
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: linkParameters(keys: [key]))
+        let parameters = linkParameters(keys: [key])
+        parameters.includePeerToPeer = nearby != nil
+        let connection = NWConnection(to: nearby ?? .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!), using: parameters)
         self.connection = connection
         link = connection
         connection.stateUpdateHandler = { [weak self] state in
@@ -331,7 +358,7 @@ public final class FastClient: @unchecked Sendable {
                 if waitingForKeyframe, !isKeyframe { return }
                 guard let format, let sample = Self.sample(r.remaining, format) else { askForKeyframe(); return }
                 waitingForKeyframe = false
-                onEvent(.frame(VideoSample(buffer: sample, isKeyframe: isKeyframe)))
+                onEvent(.frame(VideoSample(buffer: sample, isKeyframe: isKeyframe, arrived: CACurrentMediaTime())))
             case .pointer: onEvent(.pointer(try PointerPosition.decode(payload)))
             case .pointerShape: onEvent(.pointerShape(try PointerShape.decode(payload)))
             case .clipboard:
@@ -357,6 +384,7 @@ public final class FastClient: @unchecked Sendable {
                 if theirs.contains(.clips) { onEvent(.clipsReady) }
                 if theirs.contains(.files) { onEvent(.filesReady) }
                 if theirs.contains(.precise) { onEvent(.preciseReady) }
+                if theirs.contains(.pictures) { onEvent(.picturesReady) }
                 if theirs.contains(.viewSize), let viewSize {
                     var w = ByteWriter()
                     w.u16(UInt16(clamping: viewSize.width)); w.u16(UInt16(clamping: viewSize.height))
@@ -367,12 +395,24 @@ public final class FastClient: @unchecked Sendable {
                     w.u16(UInt16(clamping: framesPerSecond)); w.u8((FullColour.canDecode ? 1 : 0) | (showsHighRange ? 2 : 0))
                     send(.viewer, w.data)
                 }
+            case .picture:
+                var r = ByteReader(payload)
+                let app = try r.u32(), jpeg = Data(payload.dropFirst(4))
+                guard jpeg.count <= WindowPicture.maxBytes else { throw LinkError.tooLarge }
+                onEvent(.picture(app: app, jpeg: jpeg))
             case .soundPacket:
                 if let data = soundDecoder?.decode(payload), !data.isEmpty { onEvent(.sound(data)) }
             case .quic:
                 guard payload.count == 32 else { throw LinkError.unexpected }
                 onEvent(.quic(Data(payload)))
             case .focus: onEvent(.typingAt(try FieldArea.decode(payload)))
+            case .menus: onEvent(.menus(try MenuWire.bar(payload)))
+            case .menuItems:
+                let found = try MenuWire.contents(payload)
+                onEvent(.menuItems(path: found.path, found.items))
+            case .timing:
+                var r = ByteReader(payload)
+                onEvent(.timing(Int(try r.u16())))
             case .window:
                 var r = ByteReader(payload)
                 onEvent(.window(try r.u32()))
@@ -420,7 +460,34 @@ public final class FastClient: @unchecked Sendable {
 extension FastClient {
     /// Whether a paired helper is listening there. No visit starts, and whoever is viewing is left alone.
     public static func answers(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, timeout: Double = 2) async -> Bool {
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: linkParameters(keys: [key]))
+        await answers(.hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!), key: key, timeout: timeout)
+    }
+
+    /// The paired Mac among the helpers announcing themselves here, direct wireless included. Only the right Mac
+    /// accepts the key, so no name has to match. Nil when none does within `timeout`.
+    public static func nearby(key: PairedKey, timeout: Double = 6) async -> NWEndpoint? {
+        let parameters = NWParameters.tcp
+        parameters.includePeerToPeer = true
+        let browser = NWBrowser(for: .bonjour(type: FastLinkInfo.serviceType, domain: nil), using: parameters)
+        let accepted = AsyncStream.makeStream(of: NWEndpoint.self)
+        let queue = DispatchQueue(label: "farside.nearby")
+        nonisolated(unsafe) var seen: Set<NWEndpoint> = []          // only touched on the queue
+        browser.browseResultsChangedHandler = { results, _ in
+            for endpoint in results.map(\.endpoint) where seen.insert(endpoint).inserted {
+                Task { if await answers(endpoint, key: key, timeout: 4) { accepted.continuation.yield(endpoint) } }
+            }
+        }
+        browser.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + timeout) { accepted.continuation.finish() }
+        defer { browser.cancel() }
+        for await endpoint in accepted.stream { return endpoint }
+        return nil
+    }
+
+    private static func answers(_ endpoint: NWEndpoint, key: PairedKey, timeout: Double) async -> Bool {
+        let parameters = linkParameters(keys: [key])
+        parameters.includePeerToPeer = true
+        let connection = NWConnection(to: endpoint, using: parameters)
         let queue = DispatchQueue(label: "farside.answers")
         return await withCheckedContinuation { continuation in
             nonisolated(unsafe) var done = false                 // every callback is on the queue

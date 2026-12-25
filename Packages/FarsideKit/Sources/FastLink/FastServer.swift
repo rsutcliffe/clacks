@@ -47,6 +47,14 @@ public protocol SharedScreen: AnyObject, Sendable {
     func activate(app: UInt32)
     /// Shows only that app's window, or the whole screen again for 0.
     func showWindow(app: UInt32)
+    /// The front app's menus, nil where they cannot be read. Called every second, so it must be quick.
+    func menuBar() -> MacMenuBar?
+    /// The lines of one menu. May take a moment, and is not called on the server's queue.
+    func menuItems(_ path: [Int]) -> [MacMenuItem]
+    /// Picks a line, if that app is still in front and the line still says that.
+    func chooseMenu(app: String, path: [Int], title: String)
+    /// A small JPEG of each open app's front window, one call an app, then `done`.
+    func windowPictures(_ each: @escaping @Sendable (UInt32, Data) -> Void, done: @escaping @Sendable () -> Void)
     /// The app whose window is being shown on its own, 0 for none. It can end by itself, when the window closes.
     func windowShown() -> UInt32
     /// The box being typed in, in the screen shown, 0 to 1 from the top left. Nil for none. Called often, so it must be quick.
@@ -72,6 +80,10 @@ extension SharedScreen {
     public var hasMicrophone: Bool { false }
     public func speak(_ data: Data?) {}
     public func showWindow(app: UInt32) {}
+    public func menuBar() -> MacMenuBar? { nil }
+    public func menuItems(_ path: [Int]) -> [MacMenuItem] { [] }
+    public func chooseMenu(app: String, path: [Int], title: String) {}
+    public func windowPictures(_ each: @escaping @Sendable (UInt32, Data) -> Void, done: @escaping @Sendable () -> Void) { done() }
     public func windowShown() -> UInt32 { 0 }
     public func typingArea() -> CGRect? { nil }
     public func fit(width: Int, height: Int) {}
@@ -100,6 +112,8 @@ public final class FastServer: @unchecked Sendable {
     private var fingerprint: Data?
     /// With one, QUIC is offered too, on the same port number. Set before `start`.
     public var identity: QuicIdentity?
+    /// Also reachable straight over wireless, with no shared network. Takes effect at the next `start`.
+    public var peerToPeer = false
     private var current: FastSession?
     /// Oldest first. These have not shown a key yet.
     private var pending: [(link: any Link, address: String)] = []
@@ -121,6 +135,7 @@ public final class FastServer: @unchecked Sendable {
             do {
                 let parameters = linkParameters(keys: keys)
                 parameters.allowLocalEndpointReuse = true
+                parameters.includePeerToPeer = peerToPeer
                 let next = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!)
                 if let serviceName { next.service = NWListener.Service(name: serviceName, type: FastLinkInfo.serviceType) }
                 next.newConnectionHandler = { [weak self] in self?.accept($0) }
@@ -294,7 +309,11 @@ final class FastSession: @unchecked Sendable {
     private var sentSizes: ScreenSizes?
     private var sentDisplays: Displays?
     private var sentApps: RunningApps?
+    private var sentMenus: MacMenuBar?
+    /// Reading a busy app's menus can take a second, which must not hold up the picture.
+    private let menuQueue = DispatchQueue(label: "farside.menus", qos: .userInitiated)
     private var sentWindow: UInt32 = 0
+    private var sendingPictures = false
     private var incoming: FileTransfer.Incoming?
     private var micDecoder: SoundCodec.Decoder?
     private var sentArea = Data()
@@ -383,7 +402,7 @@ final class FastSession: @unchecked Sendable {
                 confirmed(try r.u32())
             case .keyframeRequest:
                 encoder?.needsKeyframe = true
-                if let lastFrame { captured(lastFrame) }       // a still screen sends nothing new by itself
+                resend()                                       // a still screen sends nothing new by itself
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
                 screen.setClipboard(Clip(text: String(decoding: payload, as: UTF8.self)))
@@ -421,6 +440,7 @@ final class FastSession: @unchecked Sendable {
                 sendLocked()
                 sendDisplays()
                 sendApps()
+                sendMenus()
                 if theirs.contains(.microphone) { send(.micReady, Data([screen.hasMicrophone ? 1 : 0])) }
                 if theirs.contains(.quic), let fingerprint { send(.quic, fingerprint) }
                 if theirs.contains(.addresses) {
@@ -442,10 +462,33 @@ final class FastSession: @unchecked Sendable {
                 frameRate = min(rate, 120)
                 fullColour = flags & 1 != 0
                 screen.tune(framesPerSecond: frameRate, fullColour: fullColour, highRange: flags & 2 != 0)
-                if let lastFrame { captured(lastFrame) }       // a still screen would keep the old picture
+                resend()                                       // a still screen would keep the old picture
             case .window:
                 var r = ByteReader(payload)
                 screen.showWindow(app: try r.u32())
+            case .wantPictures:
+                // One round at a time, so asking again and again cannot pile up screenshots.
+                guard !sendingPictures else { break }
+                sendingPictures = true
+                screen.windowPictures({ [weak self, queue] app, jpeg in
+                    queue.async {
+                        guard let self, !self.closed, !self.ending, jpeg.count <= WindowPicture.maxBytes else { return }
+                        var w = ByteWriter(); w.u32(app); self.send(.picture, w.data + jpeg)
+                    }
+                }, done: { [weak self, queue] in queue.async { self?.sendingPictures = false } })
+            case .openMenu:
+                let wanted = try MenuWire.path(payload)
+                menuQueue.async { [weak self, screen, queue] in
+                    let items = Array(screen.menuItems(wanted.path).prefix(MenuWire.maxItems))
+                    queue.async {
+                        guard let self, !self.closed, !self.ending, let data = MenuWire.encode(MenuContents(path: wanted.path, items: items)) else { return }
+                        self.send(.menuItems, data)
+                    }
+                }
+            case .chooseMenu:
+                let wanted = try MenuWire.path(payload)
+                guard let app = wanted.app, let title = wanted.title else { throw LinkError.unexpected }
+                menuQueue.async { [screen] in screen.chooseMenu(app: app, path: wanted.path, title: title) }
             case .useApp:
                 var r = ByteReader(payload)
                 screen.activate(app: try r.u32())
@@ -506,6 +549,11 @@ final class FastSession: @unchecked Sendable {
         guard !closed else { return }
         lastFrame = frame
         if let now = pacer.offer(frame) { encode(now) }
+    }
+
+    /// The last frame again, timed from now, so that how long the screen sat still does not count as delay.
+    private func resend() {
+        if let lastFrame { captured(Captured(image: lastFrame.image, time: CMClockGetTime(CMClockGetHostTimeClock()))) }
     }
 
     private func encode(_ captured: Captured) {
@@ -607,6 +655,12 @@ final class FastSession: @unchecked Sendable {
         send(.apps, apps.encode())
     }
 
+    private func sendMenus() {
+        guard theirs.contains(.menus), let menus = screen.menuBar(), menus != sentMenus, let data = MenuWire.encode(menus) else { return }
+        sentMenus = menus
+        send(.menus, data)
+    }
+
     /// An iPad that knows only text is given the text, or the link.
     private func send(_ clip: Clip) {
         if theirs.contains(.clips), clip.isRich, clip.size <= Clip.limit { return send(.clip, clip.encode()) }
@@ -640,6 +694,7 @@ final class FastSession: @unchecked Sendable {
         sendLocked()
         sendDisplays()
         sendApps()
+        sendMenus()
         sendSizes()
         var status = FastServerStatus()
         status.deviceName = name
@@ -651,6 +706,11 @@ final class FastSession: @unchecked Sendable {
         if let next = bitrate.update(averageMs: roundTrips.average, fastestMs: roundTrips.fastest, frames: roundTrips.count,
                                      sentBitsPerSecond: Double(bytesThisSecond) * 8) { encoder?.setBitrate(next) }
         pacer.limit = FramePacer<Captured>.window(roundTripMs: bitrate.bestRoundTrip, framesPerSecond: frameRate)
+        // The confirmation's own way back is taken off, leaving capture to arrival.
+        if theirs.contains(.timing), ages.count > 0, bitrate.bestRoundTrip.isFinite {
+            var w = ByteWriter(); w.u16(UInt16(min(max(ages.percentile(0.5) - bitrate.bestRoundTrip / 2, 0), 60_000).rounded()))
+            send(.timing, w.data)
+        }
         roundTrips.reset(); ages.reset(); encodes.reset()
         bytesThisSecond = 0
     }
