@@ -19,7 +19,7 @@ public struct RFBProbeFailure: LocalizedError {
 
 extension RFBClient {
     /// Signs in, offers Tight, continuous updates and fences, and reports what comes back. Then the connection is done with.
-    public func probe(plainOnly: Bool = false, seconds: Int = 20) async throws -> RFBProbe {
+    public func probe(plainOnly: Bool = false, seconds: Int = 60) async throws -> RFBProbe {
         let watchdog = Task { [weak self] in
             try await Task.sleep(for: .seconds(seconds))
             self?.close()

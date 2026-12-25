@@ -1,5 +1,5 @@
 // Asks a Mac's Screen Sharing what it does with Tight and continuous updates.
-//     swift run --package-path Packages/FarsideKit rfbprobe <address> <account name>
+//     swift run -c release --package-path Packages/FarsideKit rfbprobe <address> <account name>
 import Foundation
 import Network
 import RFB
