@@ -9,6 +9,7 @@ struct ComputersView: View {
     @State private var showsSettings = false
     @State private var toast: Toast?
     @State private var adding: String?
+    @AppStorage("blursPictures") private var blursByDefault = false
 
     private var nearby: [Discovery.Found] {
         discovery.found.filter { found in !store.computers.contains { $0.name == found.name } }
@@ -21,7 +22,7 @@ struct ComputersView: View {
                     if store.computers.isEmpty { welcome } else {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 420), spacing: 24)], spacing: 28) {
                             ForEach(store.computers) { computer in
-                                Card(computer: computer, picture: store.lastScreen(computer.id), status: Discovery.status(of: computer, in: discovery.found),
+                                Card(computer: computer, picture: store.lastScreen(computer.id), status: Discovery.status(of: computer, in: discovery.found), isBlurred: computer.blursPicture ?? blursByDefault,
                                      connect: { connect(computer) }, edit: { editing = computer }, blur: { toggleBlur(computer) }) {
                                     Session.wake(computer, among: store.computers)
                                     toast = .success("Asked \(computer.name) to wake")
@@ -48,7 +49,7 @@ struct ComputersView: View {
 
     private func toggleBlur(_ computer: Computer) {
         var next = computer
-        next.blursPicture = computer.blursPicture == true ? nil : true
+        next.toggleBlur(byDefault: blursByDefault)
         do { try store.save(next) } catch { toast = .failure("This change could not be saved: \(error.localizedDescription)") }
     }
 
@@ -116,6 +117,7 @@ private struct Card: View {
     let computer: Computer
     let picture: UIImage?
     let status: Discovery.Status?
+    let isBlurred: Bool
     let connect: () -> Void
     let edit: () -> Void
     let blur: () -> Void
@@ -173,8 +175,6 @@ private struct Card: View {
             }
         }
     }
-
-    private var isBlurred: Bool { computer.blursPicture == true }
 
     private var detail: String {
         guard let last = computer.lastUsed else { return computer.host }

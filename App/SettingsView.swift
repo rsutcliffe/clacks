@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage("smoothMotion") private var smoothMotion = false
     @AppStorage("directWireless") private var directWireless = false
     @AppStorage("sizePerApp") private var sizePerApp = false
+    @AppStorage("blursPictures") private var blursPictures = false
     @State private var pointer = PointerChoice.saved
     @State private var key: String?
     @State private var toast: Toast?
@@ -33,6 +34,9 @@ struct SettingsView: View {
                     }
                     .onChange(of: pointer) { PointerChoice.save(pointer) }
                 } header: { Text("Pointer") } footer: { Text("Automatic moves the pointer like a trackpad on a phone or when a keyboard is attached, and taps where you touch otherwise. The control bar button changes this setting too.") }
+                Section {
+                    Toggle("Blur Mac pictures", isOn: $blursPictures)
+                } header: { Text("Computers screen") } footer: { Text("For when someone else may see this screen. The eye button on a Mac's picture shows or blurs that one, whatever is set here.") }
                 Section {
                     Slider(value: $scrollSpeed, in: 0.5...4, step: 0.25) { Text("Scrolling speed") } minimumValueLabel: { Text("Slower") } maximumValueLabel: { Text("Faster") }
                         .accessibilityValue(scrollSpeed.formatted(.number) + " times")

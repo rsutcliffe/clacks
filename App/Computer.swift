@@ -43,8 +43,14 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     var showsFrameRate: Bool?
     /// The size picked while each app was in front, by the app's name.
     var appSizes: [String: ScreenSize]?
-    /// Its picture on the Computers screen is blurred, for when someone else may see it.
+    /// Whether its picture on the Computers screen is blurred, for when someone else may see it. Nil follows Settings.
     var blursPicture: Bool?
+
+    /// The button on its picture. A choice that matches Settings is not kept, so that changing Settings reaches this Mac.
+    mutating func toggleBlur(byDefault: Bool) {
+        let next = !(blursPicture ?? byDefault)
+        blursPicture = next == byDefault ? nil : next
+    }
 
     /// The jump host taken apart. The name and port may be left out.
     var jump: (username: String, host: String, port: Int)? {
