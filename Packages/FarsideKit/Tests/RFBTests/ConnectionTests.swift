@@ -72,6 +72,15 @@ private func matches(_ screen: Framebuffer?, _ desktop: FakeDesktop) -> Bool {
         try await eventually("exact again in full colour") { matches(seen.screen, desktop) }
     }
 
+    @Test func theProbeReportsAServerWithoutTight() async throws {
+        let mac = try FakeVNC(desktop: FakeDesktop(width: 400, height: 300))
+        defer { mac.stop() }
+        let port = try await mac.start()
+        let transport = try await TCPTransport.connect(to: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!))
+        let found = try await RFBClient(transport: transport, credentials: Credentials(username: "test", password: "test"), onEvent: { _ in }).probe(seconds: 5)
+        #expect(!found.usesTight && !found.continuousUpdates && !found.fences)
+    }
+
     @Test func wrongPasswordSaysSo() async throws {
         let mac = try FakeVNC(desktop: FakeDesktop(width: 400, height: 300)), seen = Seen()
         defer { mac.stop() }

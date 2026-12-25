@@ -21,8 +21,8 @@ public final class RFBClient: @unchecked Sendable {
     }
 
     private let transport: any ByteTransport
-    private let reader: StreamReader
-    private let input: InputSender
+    let reader: StreamReader
+    let input: InputSender
     private let decoder = RectDecoder()
     private let onEvent: @Sendable (RFBEvent) -> Void
     private let credentials: Credentials
@@ -95,7 +95,7 @@ public final class RFBClient: @unchecked Sendable {
         }
     }
 
-    private func signIn() async throws {
+    func signIn() async throws {
         let greeting = String(decoding: try await reader.bytes(12), as: UTF8.self)
         // "RFB 003.008". A Mac says 003.889 and speaks 3.8.
         guard greeting.hasPrefix("RFB "), let major = Int(greeting.dropFirst(4).prefix(3)),
