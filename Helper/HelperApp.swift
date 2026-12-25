@@ -4,10 +4,11 @@ import SwiftUI
 
 @main struct HelperApp: App {
     @State private var model = HelperModel()
+    @State private var updater = Updater()
 
     var body: some Scene {
         MenuBarExtra {
-            Panel(model: model)
+            Panel(model: model, updater: updater)
         } label: {
             Image(systemName: model.isConnected ? "ipad.landscape.and.arrow.down" : model.isReady ? "ipad.landscape" : "exclamationmark.triangle")
                 .accessibilityLabel(model.isConnected ? "Clacks Helper, connected" : "Clacks Helper")
@@ -18,6 +19,7 @@ import SwiftUI
 
 private struct Panel: View {
     @Bindable var model: HelperModel
+    let updater: Updater
     private let refresh = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -27,6 +29,7 @@ private struct Panel: View {
             if let problem = model.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
+            update
             pairing
             if !model.devices.isEmpty { devices }
             Divider()
@@ -45,11 +48,12 @@ private struct Panel: View {
             HStack {
                 Toggle("Open at login", isOn: $model.opensAtLogin)
                 Spacer()
+                Button("Check for Updates") { Task { await updater.check(asked: true) } }.disabled(updater.isBusy)
                 Button("Quit") { NSApp.terminate(nil) }
             }
         }
         .padding(16)
-        .frame(width: 340)
+        .frame(width: 380)
         .onAppear { model.refresh() }
         .onReceive(refresh) { _ in model.refresh() }
     }
@@ -65,6 +69,17 @@ private struct Panel: View {
             Button(model.hasMicDriver ? "Remove" : "Install") { model.setMicDriver(!model.hasMicDriver) }
                 .accessibilityLabel(model.hasMicDriver ? "Remove Clacks Microphone" : "Install Clacks Microphone")
         }
+    }
+
+    @ViewBuilder private var update: some View {
+        if let release = updater.available {
+            HStack {
+                Text("Version \(release.version) is available.")
+                Spacer()
+                Button("Update") { Task { await updater.install() } }.buttonStyle(.borderedProminent).disabled(updater.isBusy || model.isConnected)
+            }
+        }
+        if let message = updater.message { Text(message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
     }
 
     private var notifications: some View {

@@ -17,6 +17,8 @@ Your screen, sound, keyboard and pointer input, clipboard, files and microphone 
 
 The Fast connection and the secure tunnel are encrypted. You can turn the secure tunnel off for a Mac; Clacks warns you, and that connection is then readable by others on the network.
 
+Once a day, and when you ask, Clacks Helper asks GitHub for the latest release, to tell you about an update. GitHub sees the Mac's internet address, as with any visit. Nothing else is sent, and an update is installed only when you choose it.
+
 Face ID is checked by the system. Clacks never receives your face data.
 
 ## Sharing
