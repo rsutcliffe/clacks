@@ -17,6 +17,9 @@ public enum FastEvent: Sendable {
     case filesReady
     /// The helper takes mouse movements and a pencil.
     case preciseReady
+    /// The helper can send pictures of the open windows.
+    case picturesReady
+    case picture(app: UInt32, jpeg: Data)
     /// The helper takes a microphone, and whether that Mac has somewhere to play it.
     case micReady(Bool)
     /// Sent at the start, after every change, and in answer to `use`. An older helper never sends it.
@@ -204,6 +207,9 @@ public final class FastClient: @unchecked Sendable {
     /// Only after `apps`.
     public func activate(app: UInt32) { queue.async { var w = ByteWriter(); w.u32(app); self.send(.useApp, w.data) } }
 
+    /// Only after `picturesReady`.
+    public func askForPictures() { queue.async { self.send(.wantPictures, Data()) } }
+
     /// Only after `apps`. 0 shows the whole screen again.
     public func showWindow(app: UInt32) { queue.async { var w = ByteWriter(); w.u32(app); self.send(.window, w.data) } }
 
@@ -378,6 +384,7 @@ public final class FastClient: @unchecked Sendable {
                 if theirs.contains(.clips) { onEvent(.clipsReady) }
                 if theirs.contains(.files) { onEvent(.filesReady) }
                 if theirs.contains(.precise) { onEvent(.preciseReady) }
+                if theirs.contains(.pictures) { onEvent(.picturesReady) }
                 if theirs.contains(.viewSize), let viewSize {
                     var w = ByteWriter()
                     w.u16(UInt16(clamping: viewSize.width)); w.u16(UInt16(clamping: viewSize.height))
@@ -388,6 +395,11 @@ public final class FastClient: @unchecked Sendable {
                     w.u16(UInt16(clamping: framesPerSecond)); w.u8((FullColour.canDecode ? 1 : 0) | (showsHighRange ? 2 : 0))
                     send(.viewer, w.data)
                 }
+            case .picture:
+                var r = ByteReader(payload)
+                let app = try r.u32(), jpeg = Data(payload.dropFirst(4))
+                guard jpeg.count <= WindowPicture.maxBytes else { throw LinkError.tooLarge }
+                onEvent(.picture(app: app, jpeg: jpeg))
             case .soundPacket:
                 if let data = soundDecoder?.decode(payload), !data.isEmpty { onEvent(.sound(data)) }
             case .quic:

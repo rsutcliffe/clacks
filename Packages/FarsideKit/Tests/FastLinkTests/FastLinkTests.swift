@@ -230,6 +230,32 @@ private final class Decoder: @unchecked Sendable {
         try await eventually("a picture") { heard.now }
     }
 
+    @Test func theViewerGetsAPictureOfEachWindowItAsksFor() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let ready = Box(false), got = Box([UInt32: Data]())
+        let picture = FakeScreen.samplePicture(red: 1, green: 0, blue: 0)
+        let server = FastServer(port: 48_067, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            // One too large to send is left out.
+            screen.pictures = [7: picture, 8: Data(count: WindowPicture.maxBytes + 1)]
+            return screen
+        }
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(200))
+        let client = FastClient(host: "127.0.0.1", port: 48_067, key: key, deviceName: "iPad") { event in
+            if case .picturesReady = event { ready.set(true) }
+            if case .picture(let app, let jpeg) = event { got.change { $0[app] = jpeg } }
+        }
+        defer { client.close() }
+        try await client.connect()
+        try await eventually("the helper says it can") { ready.now }
+        try await Task.sleep(for: .milliseconds(100))
+        client.askForPictures()
+        try await eventually("the picture") { got.now[7] == picture }
+        #expect(got.now.count == 1)
+    }
+
     @Test func theViewerReadsTheMacsMenusAndPicksFromThem() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
         let server = FastServer(port: 48_063, serviceName: nil) {

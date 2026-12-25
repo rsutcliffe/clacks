@@ -389,6 +389,33 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         followResolution()
     }
 
+    // MARK: Pictures of windows
+
+    func windowPictures(_ each: @escaping @Sendable (UInt32, Data) -> Void, done: @escaping @Sendable () -> Void) {
+        let apps = Set(lock.withLock { open.all.map(\.id) })
+        // The list is front to back, so the first window met for an app is its front one.
+        var front: [CGWindowID: UInt32] = [:], seen: Set<UInt32> = []
+        for window in Self.windows() {
+            let app = UInt32(bitPattern: window.app)
+            if apps.contains(app), seen.insert(app).inserted { front[window.window] = app }
+        }
+        Task {
+            defer { done() }
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return }
+            for window in content.windows {
+                guard let app = front[window.windowID], window.frame.width > 0, window.frame.height > 0 else { continue }
+                let scale = min(1, CGFloat(WindowPicture.side) / max(window.frame.width, window.frame.height))
+                let shot = SCStreamConfiguration()
+                shot.width = max(1, Int(window.frame.width * scale))
+                shot.height = max(1, Int(window.frame.height * scale))
+                shot.showsCursor = false
+                guard let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: shot),
+                      let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.6]) else { continue }
+                each(app, jpeg)
+            }
+        }
+    }
+
     // MARK: Apps
 
     @MainActor private func readApps() {

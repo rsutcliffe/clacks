@@ -53,6 +53,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     func menuItems(_ path: [Int]) -> [MacMenuItem]
     /// Picks a line, if that app is still in front and the line still says that.
     func chooseMenu(app: String, path: [Int], title: String)
+    /// A small JPEG of each open app's front window, one call an app, then `done`.
+    func windowPictures(_ each: @escaping @Sendable (UInt32, Data) -> Void, done: @escaping @Sendable () -> Void)
     /// The app whose window is being shown on its own, 0 for none. It can end by itself, when the window closes.
     func windowShown() -> UInt32
     /// The box being typed in, in the screen shown, 0 to 1 from the top left. Nil for none. Called often, so it must be quick.
@@ -81,6 +83,7 @@ extension SharedScreen {
     public func menuBar() -> MacMenuBar? { nil }
     public func menuItems(_ path: [Int]) -> [MacMenuItem] { [] }
     public func chooseMenu(app: String, path: [Int], title: String) {}
+    public func windowPictures(_ each: @escaping @Sendable (UInt32, Data) -> Void, done: @escaping @Sendable () -> Void) { done() }
     public func windowShown() -> UInt32 { 0 }
     public func typingArea() -> CGRect? { nil }
     public func fit(width: Int, height: Int) {}
@@ -310,6 +313,7 @@ final class FastSession: @unchecked Sendable {
     /// Reading a busy app's menus can take a second, which must not hold up the picture.
     private let menuQueue = DispatchQueue(label: "farside.menus", qos: .userInitiated)
     private var sentWindow: UInt32 = 0
+    private var sendingPictures = false
     private var incoming: FileTransfer.Incoming?
     private var micDecoder: SoundCodec.Decoder?
     private var sentArea = Data()
@@ -462,6 +466,16 @@ final class FastSession: @unchecked Sendable {
             case .window:
                 var r = ByteReader(payload)
                 screen.showWindow(app: try r.u32())
+            case .wantPictures:
+                // One round at a time, so asking again and again cannot pile up screenshots.
+                guard !sendingPictures else { break }
+                sendingPictures = true
+                screen.windowPictures({ [weak self, queue] app, jpeg in
+                    queue.async {
+                        guard let self, !self.closed, !self.ending, jpeg.count <= WindowPicture.maxBytes else { return }
+                        var w = ByteWriter(); w.u32(app); self.send(.picture, w.data + jpeg)
+                    }
+                }, done: { [weak self, queue] in queue.async { self?.sendingPictures = false } })
             case .openMenu:
                 let wanted = try MenuWire.path(payload)
                 menuQueue.async { [weak self, screen, queue] in

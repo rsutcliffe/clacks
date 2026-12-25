@@ -38,6 +38,8 @@ import UniformTypeIdentifiers
     private(set) var canSound = false
     /// The helper takes a pencil and mouse movements.
     private(set) var takesPrecise = false
+    private(set) var takesPictures = false
+    private(set) var windowPictures: [UInt32: UIImage] = [:]
     /// A game controller is being sent as keys and mouse. Off at the start of every visit.
     private(set) var padIsOn = false
     @ObservationIgnored private var pad: PadControl?
@@ -301,6 +303,8 @@ import UniformTypeIdentifiers
         takesClips = false
         takesFiles = false
         takesPrecise = false
+        takesPictures = false
+        windowPictures = [:]
         stopPad()
         sending?.cancel()
         sending = nil
@@ -503,6 +507,7 @@ import UniformTypeIdentifiers
     }
 
     func showApp(_ id: UInt32) { fast?.activate(app: id) }
+    func askForPictures() { fast?.askForPictures() }
     func showWindow(app id: UInt32) { fast?.showWindow(app: id) }
 
     // MARK: Sound
@@ -683,6 +688,8 @@ import UniformTypeIdentifiers
         case .clipsReady: takesClips = true
         case .filesReady: takesFiles = true; sendWaiting()
         case .micReady(let has): canSpeak = has
+        case .picturesReady: takesPictures = true
+        case .picture(let app, let jpeg): windowPictures[app] = UIImage(data: jpeg)
         case .preciseReady: takesPrecise = true; (screen.remote as? FastRemote)?.takesPrecise = true
         case .sizes(let s): took(s)
         case .covered(let name): covered(name)

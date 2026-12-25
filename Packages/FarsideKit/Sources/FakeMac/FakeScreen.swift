@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreMedia
 import FastLink
 import Foundation
@@ -71,6 +72,24 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     public var onFit: (@Sendable (Int, Int) -> Void)?
     public var otherAddresses: [String] = []
     public var apps: RunningApps?
+    /// Window pictures by app, none unless a test or the pretend Mac gives some.
+    public var pictures: [UInt32: Data] = [:]
+    public func windowPictures(_ each: @escaping @Sendable (UInt32, Data) -> Void, done: @escaping @Sendable () -> Void) {
+        for (app, jpeg) in pictures { each(app, jpeg) }
+        done()
+    }
+    /// A plain coloured card, for trying the app by hand.
+    public static func samplePicture(red: Double, green: Double, blue: Double) -> Data {
+        let context = CGContext(data: nil, width: 480, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(red: red, green: green, blue: blue, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 480, height: 300))
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        CGImageDestinationFinalize(destination)
+        return data as Data
+    }
     public var field: CGRect?
     /// Menus to offer, none unless given: the bar, and each menu's lines by its path.
     public var menus: (bar: MacMenuBar, lines: [[Int]: [MacMenuItem]])?

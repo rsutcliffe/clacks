@@ -29,6 +29,8 @@ print("Screen Sharing on port \(try await vnc.start()), user test, password test
         let screen = FakeScreen(desktop: desktop)
         screen.locked = CommandLine.arguments.contains("--locked")
         screen.menus = FakeScreen.sampleMenus
+        screen.apps = RunningApps(current: 1, all: [.init(id: 1, name: "Notes"), .init(id: 2, name: "Safari"), .init(id: 3, name: "Terminal")])
+        screen.pictures = [1: FakeScreen.samplePicture(red: 0.9, green: 0.8, blue: 0.3), 2: FakeScreen.samplePicture(red: 0.2, green: 0.5, blue: 0.9)]
         return screen
     }
 

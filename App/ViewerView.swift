@@ -133,6 +133,36 @@ private struct StatsCard: View {
 }
 
 /// A menu that is put together when it is opened, which SwiftUI's own cannot be.
+/// The Mac's open apps, each with a picture of its front window. Choosing one brings it forward.
+private struct WindowsGrid: View {
+    let session: Session
+    let close: () -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 16)], spacing: 16) {
+                ForEach(session.apps?.all ?? []) { app in
+                    Button { session.showApp(app.id); close() } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+                                if let picture = session.windowPictures[app.id] { Image(uiImage: picture).resizable().scaledToFit().padding(4) }
+                                else { Image(systemName: "macwindow").font(.largeTitle).foregroundStyle(.secondary) }
+                            }
+                            .frame(height: 120)
+                            Text(app.name).font(.subheadline).lineLimit(1).fontWeight(app.id == session.apps?.current ? .semibold : .regular)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+        }
+        .frame(minWidth: 420, idealWidth: 620, minHeight: 300, idealHeight: 460)
+        .task { session.askForPictures() }
+    }
+}
+
 private struct MenusButton: UIViewRepresentable {
     let session: Session
 
@@ -160,6 +190,7 @@ private struct ControlBar: View {
     @AppStorage("barEdge") private var savedEdge = ""
     @AppStorage("barPlace") private var place = 0.5
     @State private var drag: CGPoint?
+    @State private var showsWindows = false
     @State private var size = CGSize.zero
     /// Tucked away to a small tab, only when the person says so.
     @AppStorage("barTucked") private var isTucked = false
@@ -245,6 +276,11 @@ private struct ControlBar: View {
                 .accessibilityHidden(true)
                 .overlay { MenusButton(session: session) }
                 .opacity(session.isViewOnly ? 0.4 : 1).disabled(session.isViewOnly)
+        }
+        if shows(.windows), session.takesPictures, session.apps != nil {
+            item("Windows", BarButton.windows.symbol) { showsWindows = true }
+                .accessibilityHint("Shows the Mac's open apps with a picture of each")
+                .popover(isPresented: $showsWindows) { WindowsGrid(session: session, close: { showsWindows = false }) }
         }
         if shows(.keys) || session.showsKeyboard { item("Keys", BarButton.keys.symbol, on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
         if shows(.pointer) {
