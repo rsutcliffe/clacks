@@ -8,6 +8,9 @@ struct SettingsView: View {
     @AppStorage("followTyping") private var followTyping = false
     @AppStorage("smoothMotion") private var smoothMotion = false
     @AppStorage("directWireless") private var directWireless = false
+    @AppStorage("sizePerApp") private var sizePerApp = false
+    @AppStorage("blursPictures") private var blursPictures = false
+    @State private var pointer = PointerChoice.saved
     @State private var key: String?
     @State private var toast: Toast?
     @Environment(\.dismiss) private var dismiss
@@ -24,6 +27,17 @@ struct SettingsView: View {
                     if idleMinutes > 0 { Toggle("Lock the Mac when idle", isOn: $idleLocks) }
                 } header: { Text("Security") } footer: { Text("Face ID is asked each time you come back to the app; Macs shown in the Files app can be browsed there without it. The idle limit applies to every Mac and takes effect at the next connection. Your Mac's screen is always hidden in the app switcher.") }
                 Section {
+                    Picker("Fingers on the screen", selection: $pointer) {
+                        Text("Automatic").tag(PointerChoice.automatic)
+                        Text("Touch").tag(PointerChoice.touch)
+                        Text("Trackpad").tag(PointerChoice.trackpad)
+                    }
+                    .onChange(of: pointer) { PointerChoice.save(pointer) }
+                } header: { Text("Pointer") } footer: { Text("Automatic moves the pointer like a trackpad on a phone or when a keyboard is attached, and taps where you touch otherwise. The control bar button changes this setting too.") }
+                Section {
+                    Toggle("Blur Mac pictures", isOn: $blursPictures)
+                } header: { Text("Computers screen") } footer: { Text("For when someone else may see this screen. The eye button on a Mac's picture shows or blurs that one, whatever is set here.") }
+                Section {
                     Slider(value: $scrollSpeed, in: 0.5...4, step: 0.25) { Text("Scrolling speed") } minimumValueLabel: { Text("Slower") } maximumValueLabel: { Text("Faster") }
                         .accessibilityValue(scrollSpeed.formatted(.number) + " times")
                 } header: { Text("Scrolling speed") } footer: { Text(scrollSpeed == 1 ? "Normal: the page keeps up with your finger." : "\(scrollSpeed.formatted(.number)) times normal.") }
@@ -34,6 +48,9 @@ struct SettingsView: View {
                 } header: { Text("This device's SSH key") } footer: {
                     Text("Only needed if a Mac does not accept passwords for Remote Login, or for a jump host. The private half stays on this device, in its security chip where it has one. Add the copied line to the file .ssh/authorized_keys in your home folder on the Mac.")
                 }
+                Section {
+                    Toggle("Remember screen size for each app", isOn: $sizePerApp)
+                } header: { Text("Screen size") } footer: { Text("A size you choose is kept for the app in front, and comes back when you pick that app here. Switching apps on the Mac itself changes nothing. Needs the Clacks Helper.") }
                 Section {
                     Toggle("Smooth motion", isOn: $smoothMotion)
                 } header: { Text("Picture") } footer: { Text("Holds a picture for one screen refresh when they arrive bunched, so movement looks steadier at the cost of a little delay. Takes effect at the next connection. Needs the Clacks Helper.") }

@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "FastLink", targets: ["FastLink"]),
         .library(name: "FakeMac", targets: ["FakeMac"]),
         .executable(name: "fakemac", targets: ["fakemac-cli"]),
+        .executable(name: "rfbprobe", targets: ["rfbprobe-cli"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.1"),
@@ -27,6 +28,7 @@ let package = Package(
         .target(name: "FastLink"),
         .target(name: "FakeMac", dependencies: ["RFB", "FastLink"]),
         .executableTarget(name: "fakemac-cli", dependencies: ["FakeMac"]),
+        .executableTarget(name: "rfbprobe-cli", dependencies: ["RFB"]),
         .testTarget(name: "RFBTests", dependencies: ["RFB", "FakeMac"]),
         .testTarget(name: "TunnelTests", dependencies: ["Tunnel", "FakeMac"]),
         .testTarget(name: "FastLinkTests", dependencies: ["FastLink", "FakeMac"]),

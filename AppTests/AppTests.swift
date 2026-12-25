@@ -7,6 +7,30 @@ import Tunnel
 
 private func near(_ a: CGPoint, _ b: CGPoint, _ d: CGFloat = 0.001) -> Bool { abs(a.x - b.x) < d && abs(a.y - b.y) < d }
 
+@MainActor struct PointerChoiceTests {
+    @Test func automaticFollowsTheKeyboardAndAChoiceDoesNot() {
+        #expect(PointerChoice.automatic.usesTrackpad(keyboard: true, phone: false))
+        #expect(!PointerChoice.automatic.usesTrackpad(keyboard: false, phone: false))
+        #expect(PointerChoice.automatic.usesTrackpad(keyboard: false, phone: true))
+        #expect(!PointerChoice.touch.usesTrackpad(keyboard: true, phone: true))
+        #expect(PointerChoice.trackpad.usesTrackpad(keyboard: false, phone: false))
+    }
+}
+
+struct BlurTests {
+    @Test func aMacFollowsTheDefaultUntilItsButtonSaysOtherwise() {
+        var mac = Computer()
+        mac.toggleBlur(byDefault: false)
+        #expect(mac.blursPicture == true)
+        mac.toggleBlur(byDefault: false)
+        #expect(mac.blursPicture == nil)
+        mac.toggleBlur(byDefault: true)              // shown, although the others are blurred
+        #expect(mac.blursPicture == false)
+        mac.toggleBlur(byDefault: true)
+        #expect(mac.blursPicture == nil)
+    }
+}
+
 struct ViewportTests {
     private func make() -> Viewport { var v = Viewport(); v.content = CGSize(width: 3000, height: 2000); v.bounds = CGSize(width: 1200, height: 900); return v }
 

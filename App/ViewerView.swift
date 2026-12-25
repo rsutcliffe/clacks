@@ -1,4 +1,5 @@
 import FastLink
+import GameController
 import SwiftUI
 import Tunnel
 
@@ -42,6 +43,9 @@ struct ViewerView: View {
         }
         .toast($session.toast)
         .onAppear { ExternalDisplay.shared.screen = session.screen }
+        .onAppear { session.followKeyboard() }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in session.followKeyboard() }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in session.followKeyboard() }
         .onDisappear { if ExternalDisplay.shared.screen === session.screen { ExternalDisplay.shared.screen = nil } }
         .confirmationDialog("Install Clacks Helper on \(session.computer.name)?", isPresented: $session.asksToInstallHelper, titleVisibility: .visible) {
             Button("Install") { session.installHelper() }
@@ -137,30 +141,55 @@ private struct StatsCard: View {
 private struct WindowsGrid: View {
     let session: Session
     let close: () -> Void
+    @State private var search = ""
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 16)], spacing: 16) {
-                ForEach(session.apps?.all ?? []) { app in
-                    Button { session.showApp(app.id); close() } label: {
-                        VStack(spacing: 6) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 8).fill(.quaternary)
-                                if let picture = session.windowPictures[app.id] { Image(uiImage: picture).resizable().scaledToFit().padding(4) }
-                                else { Image(systemName: "macwindow").font(.largeTitle).foregroundStyle(.secondary) }
+        VStack(spacing: 0) {
+            if session.canLaunch {
+                TextField("Search apps on the Mac", text: $search)
+                    .textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .padding([.horizontal, .top], 16)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 16)], spacing: 16) {
+                        ForEach(open) { app in
+                            Button { session.showApp(app.id); close() } label: {
+                                VStack(spacing: 6) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+                                        if let picture = session.windowPictures[app.id] { Image(uiImage: picture).resizable().scaledToFit().padding(4) }
+                                        else { Image(systemName: "macwindow").font(.largeTitle).foregroundStyle(.secondary) }
+                                    }
+                                    .frame(height: 120)
+                                    Text(app.name).font(.subheadline).lineLimit(1).fontWeight(app.id == session.apps?.current ? .semibold : .regular)
+                                }
                             }
-                            .frame(height: 120)
-                            Text(app.name).font(.subheadline).lineLimit(1).fontWeight(app.id == session.apps?.current ? .semibold : .regular)
+                            .buttonStyle(.plain)
                         }
                     }
-                    .buttonStyle(.plain)
+                    if !installed.isEmpty {
+                        Text("All apps").font(.headline)
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(installed) { app in
+                                Button { session.launch(app); close() } label: {
+                                    Text(app.name).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                                }
+                                .buttonStyle(.plain).hoverEffect(.highlight)
+                            }
+                        }
+                    }
                 }
+                .padding(16)
             }
-            .padding(16)
         }
         .frame(minWidth: 420, idealWidth: 620, minHeight: 300, idealHeight: 460)
-        .task { session.askForPictures() }
+        .task { session.askForPictures(); session.askForApplications() }
     }
+
+    private var open: [RunningApps.One] { (session.apps?.all ?? []).filter { matches($0.name) } }
+    private var installed: [MacApplication] { session.applications.filter { matches($0.name) } }
+    private func matches(_ name: String) -> Bool { search.isEmpty || name.localizedStandardContains(search) }
 }
 
 private struct MenusButton: UIViewRepresentable {
@@ -284,7 +313,7 @@ private struct ControlBar: View {
         }
         if shows(.keys) || session.showsKeyboard { item("Keys", BarButton.keys.symbol, on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
         if shows(.pointer) {
-            item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.usesTrackpad.toggle() }
+            item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.togglePointer() }
                 .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
         }
         if shows(.lookOnly) || session.isViewOnly { item("Look only", session.isViewOnly ? "eye.fill" : "eye", on: session.isViewOnly) { session.isViewOnly.toggle() } }

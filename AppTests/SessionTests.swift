@@ -347,6 +347,40 @@ import UIKit
         #expect(store.computers.first?.screenSize == nil)
     }
 
+    @Test func anAppPickedHereGetsItsOwnSize() async throws {
+        let desktop = FakeDesktop(width: 1800, height: 1200), key = PairedKey.make()
+        let helper = FastServer(port: Session.helperPort, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.apps = RunningApps(current: 1, all: [.init(id: 1, name: "Notes"), .init(id: 2, name: "Terminal")])
+            return screen
+        }
+        helper.start(keys: [key])
+        defer { helper.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        UserDefaults.standard.set(true, forKey: "sizePerApp")
+        defer { UserDefaults.standard.removeObject(forKey: "sizePerApp") }
+        let computer = Computer(name: "Test", host: "127.0.0.1", isPaired: true), small = ScreenSize(width: 1280, height: 800, pixelWidth: 2560)
+        try Secrets.setPairedKey(key, computer.id)
+        let (session, store, window) = try visit(computer, password: nil)
+        defer { session.stop(); window.isHidden = true }
+        session.start()
+        try await eventually("knows the sizes and apps") { session.sizes != nil && session.apps != nil }
+        session.choose(small)                                        // while Notes is in front
+        try await eventually("changes") { session.sizes?.now == small && !session.isChangingSize }
+        #expect(store.computers.first?.appSizes == ["Notes": small])
+        // A blur set from the Computers screen during the visit survives what the visit saves.
+        var blurred = try #require(store.computers.first)
+        blurred.blursPicture = true
+        try store.save(blurred)
+        session.choose(small)
+        #expect(store.computers.first?.blursPicture == true)
+        #expect(store.computers.first?.screenSize == nil)
+        session.showApp(2)
+        try await eventually("Terminal has no size of its own") { desktop.width == 1800 && !session.isChangingSize }
+        session.showApp(1)
+        try await eventually("Notes has") { session.sizes?.now == small }
+    }
+
     @Test func aSizeChangeThatShowsNothingIsReportedAndACoveredScreenIsNamed() async throws {
         let desktop = FakeDesktop(width: 1800, height: 1200), key = PairedKey.make()
         nonisolated(unsafe) var cover: String?      // set between the two visits

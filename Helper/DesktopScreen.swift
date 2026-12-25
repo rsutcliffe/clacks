@@ -438,6 +438,33 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         }
     }
 
+    // MARK: Installed apps
+
+    /// Where each listed app is, so that what opens is what was listed.
+    private var installed: [String: URL] = [:]
+
+    func applications() -> [MacApplication] {
+        let files = FileManager.default
+        let folders = ["/Applications", "/System/Applications", files.homeDirectoryForCurrentUser.appending(path: "Applications").path]
+        var found: [String: (name: String, url: URL)] = [:]
+        // One level of folders too, which is where Utilities and vendors' folders are.
+        for folder in folders.map({ URL(filePath: $0) }) {
+            let top = (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+            let inside = top.filter { $0.pathExtension != "app" }.flatMap { (try? files.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? [] }
+            for url in (top + inside) where url.pathExtension == "app" {
+                guard let id = Bundle(url: url)?.bundleIdentifier, found[id] == nil else { continue }
+                found[id] = (files.displayName(atPath: url.path).replacing(/\.app$/, with: ""), url)
+            }
+        }
+        lock.withLock { installed = found.mapValues(\.url) }
+        return found.map { MacApplication(id: $0.key, name: $0.value.name) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func launch(application: String) {
+        guard let url = lock.withLock({ installed[application] }) else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     // MARK: Menus
 
     private var frontApp: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }

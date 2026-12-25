@@ -91,6 +91,11 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
         return data as Data
     }
     public var field: CGRect?
+    /// Installed apps, none unless given, and those asked to open.
+    public var installed: [MacApplication] = []
+    public var onLaunch: (@Sendable (String) -> Void)?
+    public func applications() -> [MacApplication] { installed }
+    public func launch(application: String) { onLaunch?(application) }
     /// Menus to offer, none unless given: the bar, and each menu's lines by its path.
     public var menus: (bar: MacMenuBar, lines: [[Int]: [MacMenuItem]])?
     public func menuBar() -> MacMenuBar? { menus?.bar }
