@@ -6,6 +6,7 @@ options:
 configFiles: { Debug: Config.xcconfig, Release: Config.xcconfig }
 packages:
   FarsideKit: { path: Packages/FarsideKit }
+  SwiftTerm: { url: "https://github.com/migueldeicaza/SwiftTerm", exactVersion: "1.99.6" }
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -29,6 +30,7 @@ targets:
       - { package: FarsideKit, product: RFB }
       - { package: FarsideKit, product: Tunnel }
       - { package: FarsideKit, product: FastLink }
+      - { package: SwiftTerm, product: SwiftTerm }
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside

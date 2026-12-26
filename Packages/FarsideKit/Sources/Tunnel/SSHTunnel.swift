@@ -255,7 +255,7 @@ public final class SSHTunnel: @unchecked Sendable {
         outer?.close()
     }
 
-    private func child(_ type: SSHChannelType, _ setUp: @escaping @Sendable (any Channel) -> EventLoopFuture<Void>) async throws -> any Channel {
+    func child(_ type: SSHChannelType, _ setUp: @escaping @Sendable (any Channel) -> EventLoopFuture<Void>) async throws -> any Channel {
         let channel = channel
         let promise = channel.eventLoop.makePromise(of: (any Channel).self)
         channel.eventLoop.execute {
@@ -352,7 +352,7 @@ private final class Watcher: ChannelInboundHandler {
 // MARK: Channels
 
 /// Screen Sharing's bytes inside SSH. It reads only when the decoder asks, so a busy screen cannot pile up in memory.
-private final class SSHStream: ByteTransport, @unchecked Sendable {
+final class SSHStream: ByteTransport, @unchecked Sendable {
     private var channel: (any Channel)?         // set once, before anyone else sees this object
     // Below: used on the event loop only.
     private var buffered = Data()
@@ -400,7 +400,7 @@ private final class SSHStream: ByteTransport, @unchecked Sendable {
     var isWaiting: Bool { waiter != nil }
 }
 
-private final class StreamHandler: ChannelInboundHandler {
+final class StreamHandler: ChannelInboundHandler {
     typealias InboundIn = SSHChannelData
     private let stream: SSHStream
     init(_ stream: SSHStream) { self.stream = stream }

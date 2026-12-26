@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("directWireless") private var directWireless = false
     @AppStorage("sizePerApp") private var sizePerApp = false
     @AppStorage("blursPictures") private var blursPictures = false
+    @AppStorage("keepsShell") private var keepsShell = true
     @State private var pointer = PointerChoice.saved
     @State private var key: String?
     @State private var toast: Toast?
@@ -57,6 +58,9 @@ struct SettingsView: View {
                 Section {
                     Toggle("Direct wireless", isOn: $directWireless)
                 } header: { Text("Away from a network") } footer: { Text("Reaches a paired Mac straight over wireless when no address answers. Turn it on in Clacks Helper too. It can slow ordinary Wi-Fi, so leave it off unless you need it.") }
+                Section {
+                    Toggle("Keep the shell running with tmux", isOn: $keepsShell)
+                } header: { Text("Terminal") } footer: { Text("Where the Mac has tmux, you come back to the same shell after leaving Clacks. Otherwise the shell ends when the connection does. Takes effect the next time a terminal is opened.") }
                 OwnShortcutsSection()
                 Section { ButtonChooser() } header: { Text("Control bar buttons") } footer: { Text("The Mac's name, Apps and Close are always there.") }
                 Section {
@@ -74,6 +78,20 @@ struct SettingsView: View {
                     Text("Includes SwiftNIO, SwiftNIO SSH, SwiftNIO Transport Services, Swift Crypto, Swift Atomics, Swift Collections and Swift System, copyright Apple Inc. and the project authors, under the Apache License 2.0.")
                         .font(.footnote).foregroundStyle(.secondary)
                     Link("Read the Apache License 2.0", destination: URL(string: "https://www.apache.org/licenses/LICENSE-2.0")!)
+                    Text("""
+                    Includes SwiftTerm, under the MIT License.
+                    Copyright (c) 2019-2026 Miguel de Icaza
+                    Copyright (c) 2017-2019, The xterm.js authors
+                    Copyright (c) 2014-2016, SourceLair Private Company
+                    Copyright (c) 2012-2013, Christopher Jeffrey
+                    Copyright (c) 2016 Ryan L McIntyre (Powerline Extra Symbols flame silhouette)
+
+                    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+                    The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+                    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+                    """).font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Settings")

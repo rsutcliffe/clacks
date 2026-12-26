@@ -69,6 +69,36 @@ private final class Pixels: @unchecked Sendable {
         } catch TunnelError.newHost(let found) { return found }
     }
 
+    @Test func aShellHasATerminalThatCanBeResized() async throws {
+        let key = SSHKey()
+        let server = try SSHServer(accepting: key)
+        let tunnel = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(key), known: try await identity(server, key))
+        defer { tunnel.close() }
+
+        // With no tmux to be found, the kept shell is an ordinary one.
+        for command in [nil, SSHTunnel.keptShell(tmux: [])] {
+            let shell = try await tunnel.shell(columns: 80, rows: 24, command: command)
+            var seen = ""
+            func expect(_ text: String) async throws {
+                while !seen.contains(text) { seen += String(decoding: try await shell.read(), as: UTF8.self) }
+            }
+            shell.write(Data("echo clacks-$((40+2)); stty size\n".utf8))
+            try await expect("clacks-42")
+            try await expect("24 80")
+            shell.resize(columns: 100, rows: 30)
+            shell.write(Data("sleep 0.3; stty size\n".utf8))
+            try await expect("30 100")
+            shell.write(Data("exit\n".utf8))
+            await #expect(throws: (any Error).self) { while true { _ = try await shell.read() } }
+            #expect(shell.exited)
+        }
+    }
+
+    @Test func theKeptShellLooksForTmuxFirst() {
+        let command = SSHTunnel.keptShell(tmux: ["/a/tmux"])
+        #expect(command == #"exec /bin/sh -c 'for t in /a/tmux; do [ -x "$t" ] && exec "$t" -u new -A -s clacks \; set mouse on; done; exec "${SHELL:-/bin/zsh}" -l'"#)
+    }
+
     @Test func theSecondKeyIsTriedWhenTheFirstIsNotKnownThere() async throws {
         let key = SSHKey.ecdsa(), server = try SSHServer(accepting: key)
         let found = try await identity(server, key)

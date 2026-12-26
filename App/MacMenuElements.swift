@@ -51,7 +51,7 @@ final class MenuBarDelegate: NSObject, UIApplicationDelegate {
         configuration.inspectorPreference = .removed
         configuration.textFormattingPreference = .removed
         UIMainMenuSystem.shared.setBuildConfiguration(configuration) { builder in
-            guard let session = Session.frontmost else { return }
+            guard let session = Session.frontmost, !session.screen.isAside else { return }
             let menus = MacMenuElements.top(session)
             guard !menus.isEmpty else { return }
             // Its own File, Edit and View would sit beside the Mac's of the same names.

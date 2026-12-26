@@ -22,6 +22,18 @@ import UIKit
         return try await SSHTunnel.connect(host: computer.host, port: computer.sshPort, username: computer.username, signIn: signIn, known: computer.identity, via: via)
     }
 
+    /// Only a Mac whose identity is already known is looked for elsewhere. A stranger at one of its old
+    /// numbers is passed over, not reported as the Mac having changed.
+    static func reach(_ computer: Computer, password: String?) async throws -> SSHTunnel {
+        var there = computer
+        // Behind a jump host the Mac's own addresses are the jump host's business, not ours.
+        if computer.identity != nil, (computer.jumpHost ?? "").isEmpty, let others = computer.otherHosts, !others.isEmpty {
+            there.host = await Reach.first([computer.host] + others, port: computer.sshPort) ?? computer.host
+        }
+        do { return try await tunnel(to: there, password: password) }
+        catch TunnelError.changedHost where there.host != computer.host { return try await tunnel(to: computer, password: password) }
+    }
+
     /// Also pairs. A key the helper already holds is sent again, so an update asks nothing and a lost pairing comes back.
     static func install(over tunnel: SSHTunnel, for id: UUID) async throws {
         guard let zip else { return }
