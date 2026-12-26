@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct SettingsView: View {
+    let store: ComputerStore
+    @AppStorage("syncsMacs") private var syncsMacs = false
     @AppStorage("needsUnlock") private var needsUnlock = false
     @AppStorage("idleMinutes") private var idleMinutes = 15
     @AppStorage("idleLocks") private var idleLocks = true
@@ -27,6 +29,9 @@ struct SettingsView: View {
                     }
                     if idleMinutes > 0 { Toggle("Lock the Mac when idle", isOn: $idleLocks) }
                 } header: { Text("Security") } footer: { Text("Face ID is asked each time you come back to the app; Macs shown in the Files app can be browsed there without it. The idle limit applies to every Mac and takes effect at the next connection. Your Mac's screen is always hidden in the app switcher.") }
+                Section {
+                    Toggle("Sync Macs with iCloud", isOn: $syncsMacs).onChange(of: syncsMacs) { store.sync() }
+                } header: { Text("Your devices") } footer: { Text("Keeps the list of Macs the same on your devices, through your own iCloud. Turn it on on each device. Passwords, keys and whether you trust a Mac stay on each device.") }
                 Section {
                     Picker("Fingers on the screen", selection: $pointer) {
                         Text("Automatic").tag(PointerChoice.automatic)
@@ -73,7 +78,7 @@ struct SettingsView: View {
                     Link("Open Clacks in Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
                 }
                 Section("Privacy") {
-                    Text("Clacks connects only to the Macs you add. It has no account, no analytics and no server, and collects nothing.")
+                    Text("Clacks connects only to the Macs you add. It has no account, no analytics and no server, and collects nothing. With iCloud sync on, the list of Macs is kept in your own iCloud.")
                 }
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")

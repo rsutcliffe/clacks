@@ -293,7 +293,13 @@ import UniformTypeIdentifiers
     private func save(_ next: Computer) {
         var next = next
         // Changed on the Computers screen, maybe in another window during this visit. A stale copy must not unblur it.
-        next.blursPicture = store.computers.first { $0.id == next.id }?.blursPicture
+        let stored = store.computers.first { $0.id == next.id }
+        next.blursPicture = stored?.blursPicture
+        // Changed on another device during this visit: what it says about the Mac wins over this copy.
+        if let stored, SharedMac(stored) != SharedMac(computer) {
+            SharedMac(stored).apply(to: &next)
+            (next.identity, next.jumpIdentity, next.movedElsewhere) = (stored.identity, stored.jumpIdentity, stored.movedElsewhere)
+        }
         computer = next
         do { try store.save(next) } catch { toast = .failure("This change could not be saved: \(error.localizedDescription)") }
     }

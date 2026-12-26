@@ -223,6 +223,7 @@ struct ComputerEditor: View {
 
     private func save() {
         computer.host = host
+        computer.movedElsewhere = nil          // saved here, so it has been seen
         computer.username = computer.username.trimmingCharacters(in: .whitespaces)
         if computer.name.trimmingCharacters(in: .whitespaces).isEmpty { computer.name = host }
         guard (1...65535).contains(computer.sshPort), (1...65535).contains(computer.screenSharingPort) else {

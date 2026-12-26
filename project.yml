@@ -24,6 +24,7 @@ targets:
       path: App/Farside.entitlements
       properties:
         com.apple.security.application-groups: [group.com.richardsutcliffe.farside]
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
     dependencies:
       - { target: FarsideWidgets }
       - { target: FarsideFiles, destinationFilters: [iOS] }
