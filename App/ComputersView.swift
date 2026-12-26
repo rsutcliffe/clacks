@@ -84,7 +84,7 @@ struct ComputersView: View {
             }
         }
         .sheet(item: $editing) { ComputerEditor(store: store, computer: $0) }
-        .sheet(isPresented: $showsSettings) { SettingsView() }
+        .sheet(isPresented: $showsSettings) { SettingsView(store: store) }
         .toast($toast)
     }
 

@@ -80,6 +80,7 @@ struct Root: View {
         .onChange(of: phase, initial: true) { _, now in
             switch now {
             case .active:
+                store.sync()
                 discovery.start()
                 if isLocked { unlock() } else { session?.returnToScreen(); terminal?.returnToScreen() }
                 if !hasOpened, let computer = store.computers.first(where: { $0.id == mac }) { open(computer) }
@@ -98,16 +99,26 @@ struct Root: View {
         }
     }
 
-    /// Opening a blurred Mac would show what the blur hides, so it asks first.
-    private func allowed(_ computer: Computer, then run: @escaping () -> Void) {
-        guard computer.isBlurred(byDefault: blursByDefault), computer.id != session?.computer.id else { return run() }
-        Task { if await Owner.confirm("Authenticate to open \(computer.name)") { run() } }
+    /// Opening a blurred Mac would show what the blur hides, so it asks first. So does a Mac that another
+    /// device has pointed somewhere else, before any password goes there.
+    private func allowed(_ computer: Computer, then run: @escaping (Computer) -> Void) {
+        let moved = computer.movedElsewhere == true
+        guard moved || (computer.isBlurred(byDefault: blursByDefault) && computer.id != session?.computer.id) else { return run(computer) }
+        Task {
+            guard await Owner.confirm(moved ? "Authenticate to use the new address of \(computer.name): \(computer.host)" : "Authenticate to open \(computer.name)") else { return }
+            var next = computer
+            if moved {
+                next.movedElsewhere = nil
+                do { try store.save(next) } catch { toast = .failure("This change could not be saved: \(error.localizedDescription)") }
+            }
+            run(next)
+        }
     }
 
     /// Also switches: the last Mac is let go before the next is asked.
     private func open(_ computer: Computer) {
         guard !isLocked else { waiting = computer; return }
-        allowed(computer) { show(computer) }
+        allowed(computer) { show($0) }
     }
 
     private func show(_ computer: Computer) {
@@ -122,7 +133,7 @@ struct Root: View {
 
     private func openTerminal(_ computer: Computer) {
         guard !isLocked, terminal == nil else { return }
-        allowed(computer) { showTerminal(computer) }
+        allowed(computer) { showTerminal($0) }
     }
 
     private func showTerminal(_ computer: Computer) {

@@ -48,6 +48,9 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     /// Whether its picture on the Computers screen is blurred, for when someone else may see it. Nil follows Settings.
     var blursPicture: Bool?
 
+    /// Another device changed where it is. Asked about before the next connection.
+    var movedElsewhere: Bool?
+
     func isBlurred(byDefault: Bool) -> Bool { blursPicture ?? byDefault }
 
     /// The button on its picture. A choice that matches Settings is not kept, so that changing Settings reaches this Mac.
@@ -113,11 +116,25 @@ enum Secrets {
     /// Only the person's real list is told to Shortcuts and the widget.
     @ObservationIgnored private let isShared: Bool
 
-    init(folder: URL? = nil) {
+    @ObservationIgnored private let cloud: CloudStore?
+    @ObservationIgnored var syncs: () -> Bool = { UserDefaults.standard.bool(forKey: "syncsMacs") }
+    /// Removed on another device during this run. A connection still open must not put one back.
+    @ObservationIgnored private var removedElsewhere: Set<UUID> = []
+
+    init(folder: URL? = nil, cloud: CloudStore? = nil) {
         isShared = folder == nil
         let folder = folder ?? .applicationSupportDirectory.appending(path: "Farside")
         self.folder = folder
-        defer { share() }
+        self.cloud = cloud ?? (isShared ? NSUbiquitousKeyValueStore.default : nil)
+        defer {
+            share()
+            // iCloud says when another device has changed something.
+            if isShared {
+                NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.sync() }
+                }
+            }
+        }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         guard let data = try? Data(contentsOf: file) else { return }
         do { computers = try JSONDecoder().decode([Computer].self, from: data) } catch {
@@ -126,14 +143,55 @@ enum Secrets {
         }
     }
 
+    /// Brings this list and the one in iCloud together.
+    func sync() {
+        guard syncs(), let cloud else { return }
+        cloud.synchronize()
+        let merged = MacSync.merge(computers, cloud.dictionaryRepresentation)
+        for (old, new) in merged.renamed { rename(old, new) }
+        guard merged.computers != computers || !merged.upload.isEmpty else { return }
+        let before = computers
+        do { try write(merged.computers) } catch { return }
+        for (id, mac) in merged.upload { cloud.set(MacSync.data(mac), forKey: MacSync.key(id)) }
+        for mac in merged.removed {
+            removedElsewhere.insert(mac.id)
+            try? forget(mac)
+        }
+        // A Mac that moved is no longer trusted, so Files must let it go.
+        for mac in computers where mac.movedElsewhere == true && mac.showsInFiles == true && before.first(where: { $0.id == mac.id }) != mac {
+            Task { try? await FilesShare.update(mac) }
+        }
+    }
+
+    private func rename(_ old: UUID, _ new: UUID) {
+        if let password = try? Secrets.password(old) { try? Secrets.setPassword(password, new); try? Secrets.setPassword(nil, old) }
+        if let key = try? Secrets.pairedKey(old) { try? Secrets.setPairedKey(key, new); try? Secrets.setPairedKey(nil, old) }
+        try? FileManager.default.moveItem(at: picture(old), to: picture(new))
+        if let mac = computers.first(where: { $0.id == old }) { Task { try? await FilesShare.remove(mac) } }
+    }
+
+    private func publish(_ mac: SharedMac?, _ id: UUID) {
+        guard syncs(), let cloud else { return }
+        let data = MacSync.data(mac), key = MacSync.key(id)
+        if cloud.dictionaryRepresentation[key] as? Data != data { cloud.set(data, forKey: key) }
+    }
+
     func save(_ computer: Computer) throws {
+        guard !removedElsewhere.contains(computer.id) else { return }
         var next = computers
         if let i = next.firstIndex(where: { $0.id == computer.id }) { next[i] = computer } else { next.append(computer) }
         try write(next)
+        publish(SharedMac(computer), computer.id)
     }
 
     func remove(_ computer: Computer) throws {
         try write(computers.filter { $0.id != computer.id })
+        publish(nil, computer.id)
+        try forget(computer)
+    }
+
+    /// What this device kept for a Mac that is gone.
+    private func forget(_ computer: Computer) throws {
         try Secrets.setPassword(nil, computer.id)
         Task { try? await FilesShare.remove(computer) }
         try Secrets.setPairedKey(nil, computer.id)
