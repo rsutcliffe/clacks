@@ -52,7 +52,8 @@ import UIKit
     static func reach(_ computer: Computer, password: String?) async throws -> SSHTunnel {
         var there = computer
         // Behind a jump host the Mac's own addresses are the jump host's business, not ours.
-        if computer.identity != nil, (computer.jumpHost ?? "").isEmpty, computer.otherHosts?.isEmpty == false {
+        // A Mac not yet trusted too: the tunnel stops at the trust question before any password goes.
+        if (computer.jumpHost ?? "").isEmpty, computer.otherHosts?.isEmpty == false {
             there.host = await Reach.first(MacRoute.addresses(of: computer), port: computer.sshPort) ?? computer.host
         }
         do { return try await tunnel(to: there, password: password) }
