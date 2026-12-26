@@ -2,7 +2,7 @@ import FastLink
 import Foundation
 
 /// How a Mac is reached just now. A Mac found by Bonjour is local without asking.
-enum Route: Equatable {
+enum MacRoute: Equatable {
     case local, mesh, unreachable
 
     /// An address on a mesh network: NordVPN Meshnet or Tailscale, by name or by their 100.64 to 100.127 numbers.
@@ -26,11 +26,11 @@ enum Route: Equatable {
     }
 
     /// Its local addresses are asked first. Nil behind a jump host, where this device cannot ask.
-    static func find(_ computer: Computer, answers: @Sendable ([String], Int) async -> String? = { await Reach.first($0, port: $1) }) async -> Route? {
+    static func find(_ computer: Computer, answers: @Sendable ([String], Int) async -> String? = { await Reach.first($0, port: $1) }) async -> MacRoute? {
         guard (computer.jumpHost ?? "").isEmpty else { return nil }
         let local = addresses(of: computer).filter { !isMesh($0) }
         let ports = [computer.isPaired ? Int(FastLinkInfo.port) : computer.screenSharingPort, computer.sshPort]
-        for (hosts, route) in [(local, Route.local), (meshAddresses(of: computer), .mesh)] where !hosts.isEmpty {
+        for (hosts, route) in [(local, MacRoute.local), (meshAddresses(of: computer), .mesh)] where !hosts.isEmpty {
             for port in ports where await answers(hosts, port) != nil { return route }
         }
         return .unreachable

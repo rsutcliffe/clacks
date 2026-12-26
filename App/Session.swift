@@ -441,7 +441,7 @@ import UniformTypeIdentifiers
     /// The address that answers, of the one saved and those the Mac's helper said were its own. Local ones go first.
     private func reachableHost(port: Int) async -> String {
         guard let others = computer.otherHosts, !others.isEmpty else { return computer.host }
-        return await Reach.first(Route.addresses(of: computer), port: port) ?? computer.host
+        return await Reach.first(MacRoute.addresses(of: computer), port: port) ?? computer.host
     }
     private func reachableHost(port: UInt16) async -> String { await reachableHost(port: Int(port)) }
 

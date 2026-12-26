@@ -53,7 +53,7 @@ import UIKit
         var there = computer
         // Behind a jump host the Mac's own addresses are the jump host's business, not ours.
         if computer.identity != nil, (computer.jumpHost ?? "").isEmpty, computer.otherHosts?.isEmpty == false {
-            there.host = await Reach.first(Route.addresses(of: computer), port: computer.sshPort) ?? computer.host
+            there.host = await Reach.first(MacRoute.addresses(of: computer), port: computer.sshPort) ?? computer.host
         }
         do { return try await tunnel(to: there, password: password) }
         catch TunnelError.changedHost where there.host != computer.host { return try await tunnel(to: computer, password: password) }

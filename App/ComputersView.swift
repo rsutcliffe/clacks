@@ -14,24 +14,24 @@ struct ComputersView: View {
     @State private var adding: String?
     @AppStorage("blursPictures") private var blursByDefault = false
     @Environment(\.scenePhase) private var scenePhase
-    @State private var probed: [UUID: Route] = [:]
+    @State private var probed: [UUID: MacRoute] = [:]
 
     private var nearby: [Discovery.Found] {
         discovery.found.filter { found in !store.computers.contains { $0.name == found.name } }
     }
 
-    private func route(to computer: Computer) -> Route? {
+    private func route(to computer: Computer) -> MacRoute? {
         let seen = Discovery.status(of: computer, in: discovery.found)
         return seen == .helperReady || seen == .online ? .local : probed[computer.id]
     }
 
     /// Asks the Macs that Bonjour has not found how they can be reached, all at once.
     private func probe() async {
-        await withTaskGroup(of: (UUID, Route?).self) { group in
+        await withTaskGroup(of: (UUID, MacRoute?).self) { group in
             for computer in store.computers {
                 let seen = Discovery.status(of: computer, in: discovery.found)
                 if seen == .helperReady || seen == .online { continue }
-                group.addTask { (computer.id, await Route.find(computer)) }
+                group.addTask { (computer.id, await MacRoute.find(computer)) }
             }
             for await (id, route) in group where !Task.isCancelled { probed[id] = route }
         }
@@ -39,7 +39,7 @@ struct ComputersView: View {
 
     private var summary: String {
         let routes = store.computers.compactMap(route)
-        return [(Route.local, "on this network"), (.mesh, "over Meshnet"), (.unreachable, "not reachable")]
+        return [(MacRoute.local, "on this network"), (.mesh, "over Meshnet"), (.unreachable, "not reachable")]
             .compactMap { route, words in
                 let count = routes.count { $0 == route }
                 return count == 0 ? nil : "\(count) \(words)"
@@ -162,7 +162,7 @@ private struct Card: View {
     let computer: Computer
     let picture: UIImage?
     let status: Discovery.Status?
-    let route: Route?
+    let route: MacRoute?
     let isBlurred: Bool
     let connect: () -> Void
     let edit: () -> Void
@@ -237,7 +237,7 @@ private struct Card: View {
     private var badge: RouteBadge.Badge? {
         switch route {
         case .local: .init(words: "Local network", symbol: "wifi", colour: .green)
-        case .mesh: .init(words: Route.meshName(of: computer), symbol: "globe", colour: .blue)
+        case .mesh: .init(words: MacRoute.meshName(of: computer), symbol: "globe", colour: .blue)
         case .unreachable: .init(words: "Not reachable", symbol: "moon.zzz", colour: .gray)
         case nil: nil
         }
@@ -245,7 +245,7 @@ private struct Card: View {
 
     /// What the badge does not already say.
     private var condition: (words: String, symbol: String)? {
-        let away = Route.meshAddresses(of: computer).isEmpty ? "" : " · also on \(Route.meshName(of: computer))"
+        let away = MacRoute.meshAddresses(of: computer).isEmpty ? "" : " · also on \(MacRoute.meshName(of: computer))"
         switch status {
         case .helperReady: return ("Helper ready" + away, "bolt.fill")
         case .online: return ("Screen Sharing" + away, "display")
