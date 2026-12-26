@@ -7,6 +7,12 @@ import Testing
         for host in ["192.168.1.9", "100.63.0.1", "100.128.0.1", "studio.local", "100.90.1"] { #expect(!Route.isMesh(host), "\(host)") }
     }
 
+    @Test func aSavedMeshAddressGivesWayToALocalOne() {
+        var mac = Computer(name: "Studio", host: "100.90.192.111")
+        mac.otherHosts = ["studio.local", "192.168.1.9"]
+        #expect(Route.addresses(of: mac) == ["studio.local", "192.168.1.9", "100.90.192.111"])
+    }
+
     @Test func theLocalAddressComesBeforeTheMeshOne() async {
         var mac = Computer(name: "Studio", host: "studio.local")
         mac.otherHosts = ["100.90.192.111"]

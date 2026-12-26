@@ -15,6 +15,12 @@ enum Route: Equatable {
 
     static func meshAddresses(of computer: Computer) -> [String] { ([computer.host] + (computer.otherHosts ?? [])).filter(isMesh) }
 
+    /// Every way to it, local ones first: Meshnet is for when those do not answer, whichever one was saved.
+    static func addresses(of computer: Computer) -> [String] {
+        let all = [computer.host] + (computer.otherHosts ?? [])
+        return all.filter { !isMesh($0) } + all.filter(isMesh)
+    }
+
     static func meshName(of computer: Computer) -> String {
         meshAddresses(of: computer).contains { $0.lowercased().hasSuffix(".ts.net") } ? "Tailscale" : "Meshnet"
     }
@@ -22,7 +28,7 @@ enum Route: Equatable {
     /// Its local addresses are asked first. Nil behind a jump host, where this device cannot ask.
     static func find(_ computer: Computer, answers: @Sendable ([String], Int) async -> String? = { await Reach.first($0, port: $1) }) async -> Route? {
         guard (computer.jumpHost ?? "").isEmpty else { return nil }
-        let local = ([computer.host] + (computer.otherHosts ?? [])).filter { !isMesh($0) }
+        let local = addresses(of: computer).filter { !isMesh($0) }
         let ports = [computer.isPaired ? Int(FastLinkInfo.port) : computer.screenSharingPort, computer.sshPort]
         for (hosts, route) in [(local, Route.local), (meshAddresses(of: computer), .mesh)] where !hosts.isEmpty {
             for port in ports where await answers(hosts, port) != nil { return route }
