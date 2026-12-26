@@ -513,9 +513,11 @@ import UniformTypeIdentifiers
             do {
                 guard let password = try Secrets.password(computer.id), !password.isEmpty else { unlockQuestion = .password; return }
                 guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Authenticate to unlock \(computer.name)") else { return }
+                // The Face ID or Touch ID box leaves the app inactive, which blocks input, for a moment after it answers.
+                for _ in 0..<30 where screen.isBlocked { try await Task.sleep(for: .milliseconds(100)) }
                 // Face ID takes a moment, and the Mac may have been unlocked or the connection replaced meanwhile.
                 let still = await lockState()
-                guard run == asked, phase == .live, !isViewOnly, still != false, still != nil || evenIfUnsure else {
+                guard run == asked, phase == .live, !isViewOnly, !screen.isBlocked, still != false, still != nil || evenIfUnsure else {
                     toast = .failure("Something changed, so nothing was typed.")
                     return
                 }
