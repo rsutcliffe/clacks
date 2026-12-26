@@ -752,6 +752,23 @@ private final class Decoder: @unchecked Sendable {
         }
     }
 
+    @Test func theHelperSaysWhichVersionItIs() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let heard = Box<HelperVersion?>(nil)
+        let server = FastServer(port: 47_957, serviceName: nil) {
+            let screen = FakeScreen(desktop: desktop)
+            screen.version = HelperVersion(version: "1.0", build: 251)
+            return screen
+        }
+        server.start(keys: [key])
+        let client = FastClient(host: "127.0.0.1", port: 47_957, key: key, deviceName: "iPad") { if case .helperVersion(let found) = $0 { heard.set(found) } }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(heard.now == HelperVersion(version: "1.0", build: 251))
+    }
+
     @Test func theAddressThatAnswersIsUsed() async throws {
         let key = PairedKey.make(), desktop = FakeDesktop(width: 640, height: 400)
         let server = FastServer(port: 47_976, serviceName: nil) { FakeScreen(desktop: desktop) }

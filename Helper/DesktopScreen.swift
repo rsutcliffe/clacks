@@ -499,6 +499,10 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
 
     func wakeInfo() -> WakeInfo? { Waker.info() }
     func addresses() -> [String] { Reach.addresses() }
+    func helperVersion() -> HelperVersion? {
+        let info = Bundle.main.infoDictionary ?? [:]
+        return HelperVersion(text: "\(info["CFBundleShortVersionString"] ?? "") \(info["CFBundleVersion"] ?? "")")
+    }
 
     func coveredBy() -> String? {
         let bounds = CGDisplayBounds(display), system = ["Window Server", "loginwindow", "ScreenSaverEngine"]

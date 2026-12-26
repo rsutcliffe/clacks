@@ -37,6 +37,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     func wakeInfo() -> WakeInfo?
     /// Other names and numbers this Mac can be reached by. May take a moment.
     func addresses() -> [String]
+    /// Which helper this is, nil where there is none to name.
+    func helperVersion() -> HelperVersion?
     /// Nil when there is nothing to choose between. Called every second, so it must be quick.
     func displays() -> Displays?
     /// Switches to another of them. One that is not there changes nothing.
@@ -76,6 +78,7 @@ extension SharedScreen {
     public func sound(_ send: (@Sendable (Data) -> Void)?) {}
     public func wakeInfo() -> WakeInfo? { nil }
     public func addresses() -> [String] { [] }
+    public func helperVersion() -> HelperVersion? { nil }
     public func displays() -> Displays? { nil }
     public func show(display: UInt32) {}
     public func runningApps() -> RunningApps? { nil }
@@ -448,6 +451,7 @@ final class FastSession: @unchecked Sendable {
                 sendSizes()
             case .capabilities:
                 theirs = try Capabilities.decode(payload)
+                if theirs.contains(.helperVersion), let version = screen.helperVersion() { send(.helperVersion, Data(version.text.utf8)) }
                 sendLocked()
                 sendDisplays()
                 sendApps()

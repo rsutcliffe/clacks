@@ -55,6 +55,23 @@ enum MessageType: UInt8 {
     case menus, openMenu, menuItems, chooseMenu    // the front app's menu bar, one menu's lines, and picking one
     case wantPictures, picture               // a small picture of each open app's front window
     case wantApplications, applications, launch    // every installed app, and opening one of them
+    case helperVersion                        // which Clacks Helper this is
+}
+
+/// Which Clacks Helper is running, or is carried in the app: `1.0 251`, the version and then the build.
+public struct HelperVersion: Codable, Equatable, Sendable {
+    public var version: String
+    public var build: Int
+    public init(version: String, build: Int) { self.version = version; self.build = build }
+
+    /// Nil for anything that is not the two parts.
+    public init?(text: String) {
+        let parts = text.split(whereSeparator: \.isWhitespace)
+        guard parts.count == 2, parts[0].count <= 32, let build = Int(parts[1]) else { return nil }
+        self.init(version: String(parts[0]), build: build)
+    }
+
+    public var text: String { "\(version) \(build)" }
 }
 
 struct ByteWriter {
@@ -238,7 +255,8 @@ struct Capabilities: OptionSet, Equatable {
     static let menus = Capabilities(rawValue: 1 << 15)
     static let pictures = Capabilities(rawValue: 1 << 16)
     static let launcher = Capabilities(rawValue: 1 << 17)
-    static let mine: Capabilities = [.launcher, .pictures, .compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing, .menus]
+    static let helperVersion = Capabilities(rawValue: 1 << 18)
+    static let mine: Capabilities = [.helperVersion, .launcher, .pictures, .compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing, .menus]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }

@@ -749,6 +749,10 @@ import UniformTypeIdentifiers
             var next = computer
             next.quicPin = fingerprint
             if next != computer { save(next) }
+        case .helperVersion(let version):
+            var next = computer
+            next.helperVersion = version
+            if next != computer { save(next) }
         case .addresses(let found):
             var next = computer
             next.otherHosts = found.filter { $0 != computer.host }

@@ -80,7 +80,7 @@ struct ComputerEditor: View {
                 Section {
                     if HelperSetup.zip != nil {
                         if let working { HStack { ProgressView(); Text(working) } } else {
-                            Button(computer.isPaired ? "Update Helper" : "Install Helper") { asksToInstall = true }.disabled(!canInstall)
+                            Button(computer.isPaired ? standing.button : "Install Helper") { asksToInstall = true }.disabled(!canInstall)
                             if computer.isPaired { Button("Remove Helper From the Mac", role: .destructive) { uninstall() }.disabled(!canInstall) }
                         }
                         if !canInstall { Text("To install it from here, turn on the secure tunnel and connect to this Mac once.").font(.subheadline).foregroundStyle(.secondary) }
@@ -91,6 +91,13 @@ struct ComputerEditor: View {
                                 .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }.padding(.vertical, 4) }
                         Link("Get Clacks Helper for Your Mac", destination: HelperSetup.download)
+                    }
+                    if computer.isPaired {
+                        LabeledContent("On the Mac", value: computer.helperVersion?.text ?? "Unknown")
+                        if let bundled = HelperSetup.bundled {
+                            LabeledContent("In this app", value: bundled.text)
+                            Text(standing.rawValue).font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
                     helper
                 } header: { Text("Clacks Helper") } footer: { Text("Much smoother for games, video and pictures. Always encrypted. Clacks uses the helper when it can, and Screen Sharing otherwise.\n\nThe Mac may hold back its notifications while its screen is being viewed. To see them, turn on Allow notifications when mirroring or sharing the display, in System Settings, Notifications, on the Mac.") }
@@ -127,6 +134,8 @@ struct ComputerEditor: View {
         }
     }
 
+    private var standing: HelperSetup.Standing { HelperSetup.standing(installed: computer.helperVersion, bundled: HelperSetup.bundled) }
+
     @ViewBuilder private var helper: some View {
         switch pairing.state {
         case .idle where computer.isPaired:
@@ -155,6 +164,7 @@ struct ComputerEditor: View {
     private func install() {
         overTunnel("Installing the helper") { tunnel in
             try await HelperSetup.install(over: tunnel, for: computer.id)
+            computer.helperVersion = nil
             try setPaired(true)
             toast = .success("Installed. Connect to the Mac, choose Allow there, then click the Clacks icon in its menu bar and allow both permissions.")
         }
@@ -164,6 +174,7 @@ struct ComputerEditor: View {
         overTunnel("Removing the helper") { tunnel in
             try await HelperInstaller(tunnel).remove()
             try Secrets.setPairedKey(nil, computer.id)
+            computer.helperVersion = nil
             try setPaired(false)
             toast = .success("The helper is in the Trash on the Mac")
         }
