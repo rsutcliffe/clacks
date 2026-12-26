@@ -4,7 +4,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 xcodegen generate >/dev/null          # picks up new files
-build=$(git rev-list --count HEAD)     # tells one build of the helper from another
+# When the helper's own sources last changed, so that a change to the app alone does not ask for a new helper.
+build=$(git log -1 --date=format:%y%m%d%H%M --format=%cd -- Helper Shared Driver Packages/FarsideKit/Sources/FastLink project.yml)
 xcodebuild -quiet -project Farside.xcodeproj -scheme "Farside Helper" -configuration Release -derivedDataPath build -destination 'generic/platform=macOS' -jobs 3 -skipPackagePluginValidation CURRENT_PROJECT_VERSION="$build" build
 Scripts/test-driver.sh "build/Build/Products/Release/Clacks Helper.app/Contents/Resources/FarsideMicrophone.driver"
 mkdir -p App/Bundled
