@@ -441,7 +441,10 @@ import UniformTypeIdentifiers
     /// The address that answers, of the one saved and those the Mac's helper said were its own. Local ones go first.
     private func reachableHost(port: Int) async -> String {
         guard let others = computer.otherHosts, !others.isEmpty else { return computer.host }
-        return await Reach.first(MacRoute.addresses(of: computer), port: port) ?? computer.host
+        let all = MacRoute.addresses(of: computer)
+        if let host = await Reach.first(all, port: port) { return host }
+        // Nothing on that port, as when the helper is not running: one that answers SSH refuses at once, not after a wait.
+        return await Reach.first(all, port: computer.sshPort) ?? computer.host
     }
     private func reachableHost(port: UInt16) async -> String { await reachableHost(port: Int(port)) }
 
