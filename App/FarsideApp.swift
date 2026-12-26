@@ -101,7 +101,7 @@ struct Root: View {
     /// Opening a blurred Mac would show what the blur hides, so it asks first.
     private func allowed(_ computer: Computer, then run: @escaping () -> Void) {
         guard computer.isBlurred(byDefault: blursByDefault), computer.id != session?.computer.id else { return run() }
-        Task { if await Owner.confirm("Open \(computer.name)") { run() } }
+        Task { if await Owner.confirm("Authenticate to open \(computer.name)") { run() } }
     }
 
     /// Also switches: the last Mac is let go before the next is asked.

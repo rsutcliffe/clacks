@@ -91,7 +91,7 @@ struct ComputersView: View {
     /// Hiding a picture asks nothing. Showing it again does.
     private func toggleBlur(_ computer: Computer) {
         Task {
-            if computer.isBlurred(byDefault: blursByDefault), await !Owner.confirm("Show the picture of \(computer.name)") { return }
+            if computer.isBlurred(byDefault: blursByDefault), await !Owner.confirm("Authenticate to unblur \(computer.name)") { return }
             var next = store.computers.first { $0.id == computer.id } ?? computer
             next.toggleBlur(byDefault: blursByDefault)
             do { try store.save(next) } catch { toast = .failure("This change could not be saved: \(error.localizedDescription)") }
