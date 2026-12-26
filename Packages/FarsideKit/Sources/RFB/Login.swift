@@ -35,7 +35,8 @@ package enum Login {
         let one = [UInt8](repeating: 0, count: size - 1) + [1]
         guard ModPow.isLess(one, serverPublic), ModPow.isLess(serverPublic, limit) else { throw RFBError.badData("key agreement") }
 
-        let secretExponent = privateKey ?? random(size)
+        // 512 bits is ample; a secret as long as a 4096-bit prime takes a Debug build on an iPad past the sign-in deadline.
+        let secretExponent = privateKey ?? random(min(size, 64))
         guard let ours = ModPow.compute(base: [UInt8(generator >> 8), UInt8(generator & 0xFF)], exponent: secretExponent, modulus: prime),
               let shared = ModPow.compute(base: serverPublic, exponent: secretExponent, modulus: prime)
         else { throw RFBError.badData("key agreement") }
