@@ -48,6 +48,8 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     /// Whether its picture on the Computers screen is blurred, for when someone else may see it. Nil follows Settings.
     var blursPicture: Bool?
 
+    func isBlurred(byDefault: Bool) -> Bool { blursPicture ?? byDefault }
+
     /// The button on its picture. A choice that matches Settings is not kept, so that changing Settings reaches this Mac.
     mutating func toggleBlur(byDefault: Bool) {
         let next = !(blursPicture ?? byDefault)

@@ -3,6 +3,8 @@ import SwiftUI
 struct ComputersView: View {
     let store: ComputerStore
     let discovery: Discovery
+    /// A Mac's screen or terminal is over this one, so nothing here needs keeping up to date.
+    let isCovered: Bool
     let connect: (Computer) -> Void
     let terminal: (Computer) -> Void
 
@@ -11,9 +13,37 @@ struct ComputersView: View {
     @State private var toast: Toast?
     @State private var adding: String?
     @AppStorage("blursPictures") private var blursByDefault = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var probed: [UUID: Route] = [:]
 
     private var nearby: [Discovery.Found] {
         discovery.found.filter { found in !store.computers.contains { $0.name == found.name } }
+    }
+
+    private func route(to computer: Computer) -> Route? {
+        let seen = Discovery.status(of: computer, in: discovery.found)
+        return seen == .helperReady || seen == .online ? .local : probed[computer.id]
+    }
+
+    /// Asks the Macs that Bonjour has not found how they can be reached, all at once.
+    private func probe() async {
+        await withTaskGroup(of: (UUID, Route?).self) { group in
+            for computer in store.computers {
+                let seen = Discovery.status(of: computer, in: discovery.found)
+                if seen == .helperReady || seen == .online { continue }
+                group.addTask { (computer.id, await Route.find(computer)) }
+            }
+            for await (id, route) in group where !Task.isCancelled { probed[id] = route }
+        }
+    }
+
+    private var summary: String {
+        let routes = store.computers.compactMap(route)
+        return [(Route.local, "on this network"), (.mesh, "over Meshnet"), (.unreachable, "not reachable")]
+            .compactMap { route, words in
+                let count = routes.count { $0 == route }
+                return count == 0 ? nil : "\(count) \(words)"
+            }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -21,9 +51,10 @@ struct ComputersView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 36) {
                     if store.computers.isEmpty { welcome } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 420), spacing: 24)], spacing: 28) {
+                        if !summary.isEmpty { Text(summary).font(.subheadline).foregroundStyle(.secondary).padding(.bottom, -20) }
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 320, maximum: 460), spacing: 20, alignment: .top)], spacing: 20) {
                             ForEach(store.computers) { computer in
-                                Card(computer: computer, picture: store.lastScreen(computer.id), status: Discovery.status(of: computer, in: discovery.found), isBlurred: computer.blursPicture ?? blursByDefault,
+                                Card(computer: computer, picture: store.lastScreen(computer.id), status: Discovery.status(of: computer, in: discovery.found), route: route(to: computer), isBlurred: computer.isBlurred(byDefault: blursByDefault),
                                      connect: { connect(computer) }, edit: { editing = computer }, terminal: { terminal(computer) }, blur: { toggleBlur(computer) }) {
                                     Session.wake(computer, among: store.computers)
                                     toast = .success("Asked \(computer.name) to wake")
@@ -43,15 +74,28 @@ struct ComputersView: View {
                 ToolbarItem(placement: .primaryAction) { Button("Add a Mac", systemImage: "plus") { editing = Computer() } }
             }
         }
+        .task(id: scenePhase == .active && !isCovered) {
+            guard scenePhase == .active, !isCovered else { return }
+            while !Task.isCancelled {
+                // Bonjour is given a moment first, so that a Mac here is not asked for nothing.
+                try? await Task.sleep(for: .seconds(1))
+                await probe()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
         .sheet(item: $editing) { ComputerEditor(store: store, computer: $0) }
         .sheet(isPresented: $showsSettings) { SettingsView() }
         .toast($toast)
     }
 
+    /// Hiding a picture asks nothing. Showing it again does.
     private func toggleBlur(_ computer: Computer) {
-        var next = computer
-        next.toggleBlur(byDefault: blursByDefault)
-        do { try store.save(next) } catch { toast = .failure("This change could not be saved: \(error.localizedDescription)") }
+        Task {
+            if computer.isBlurred(byDefault: blursByDefault), await !Owner.confirm("Show the picture of \(computer.name)") { return }
+            var next = store.computers.first { $0.id == computer.id } ?? computer
+            next.toggleBlur(byDefault: blursByDefault)
+            do { try store.save(next) } catch { toast = .failure("This change could not be saved: \(error.localizedDescription)") }
+        }
     }
 
     private var welcome: some View {
@@ -118,6 +162,7 @@ private struct Card: View {
     let computer: Computer
     let picture: UIImage?
     let status: Discovery.Status?
+    let route: Route?
     let isBlurred: Bool
     let connect: () -> Void
     let edit: () -> Void
@@ -129,7 +174,7 @@ private struct Card: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             Button(action: connect) {
                 Color(red: 0.08, green: 0.09, blue: 0.11)
                     .aspectRatio(1.54, contentMode: .fit)
@@ -140,47 +185,96 @@ private struct Card: View {
                             Image(systemName: "desktopcomputer").font(.system(size: 52, weight: .light)).foregroundStyle(.white.opacity(0.45))
                         }
                     }
-                    .clipShape(.rect(cornerRadius: 18))
-                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.1)) }
-                    .contentShape(.rect(cornerRadius: 18))
+                    .clipped()
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .hoverEffect(.lift)
             .accessibilityLabel("Connect to \(computer.name)")
             .contextMenu { if hasWindows { Button("Open in New Window", systemImage: "macwindow.badge.plus") { openWindow(value: computer.id) } } }
+            .overlay(alignment: .topLeading) { if let badge { RouteBadge(badge: badge).dynamicTypeSize(...DynamicTypeSize.xxLarge).padding(10).allowsHitTesting(false) } }
             // Over the picture and not inside its button, so hiding it never connects.
             .overlay(alignment: .topTrailing) {
                 if picture != nil {
                     Button(action: blur) {
-                        Image(systemName: isBlurred ? "eye.slash.fill" : "eye.fill").font(.body)
+                        Image(systemName: isBlurred ? "eye.slash.fill" : "eye.fill").font(.body).dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             .frame(width: 44, height: 44).background(.regularMaterial, in: .circle)
                     }
                     .buttonStyle(.plain).hoverEffect(.highlight).padding(8)
                     .accessibilityLabel(isBlurred ? "Show the picture of \(computer.name)" : "Blur the picture of \(computer.name)")
                 }
             }
-            RowOrStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(computer.name).font(.headline).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
-                    if let status {
-                        Label(status.rawValue, systemImage: status == .unseen ? "moon.zzz" : status == .helperReady ? "bolt.fill" : "circle.fill")
-                            .font(.subheadline).foregroundStyle(status == .unseen ? AnyShapeStyle(.secondary) : AnyShapeStyle(.green))
+            Rectangle().fill(badge?.colour ?? .clear).frame(height: 3).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(computer.name).font(.title3.weight(.semibold)).lineLimit(2)
+                if let condition {
+                    Label(condition.words, systemImage: condition.symbol).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                RowOrStack(spacing: 10) {
+                    if route == .unreachable || (route == nil && status == .unseen), computer.hardwareAddresses?.isEmpty == false {
+                        action("Wake", "power", wake).accessibilityLabel("Wake \(computer.name)")
                     }
+                    action("Terminal", "terminal", terminal).accessibilityLabel("Terminal on \(computer.name)")
+                    action("Details", "info.circle", edit).accessibilityLabel("Details for \(computer.name)")
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if status == .unseen, computer.hardwareAddresses?.isEmpty == false {
-                    Button("Wake", action: wake).buttonStyle(.bordered).accessibilityLabel("Wake \(computer.name)")
-                }
-                Button("Terminal", action: terminal).buttonStyle(.bordered).accessibilityLabel("Terminal on \(computer.name)")
-                Button("Details", action: edit).buttonStyle(.bordered).accessibilityLabel("Details for \(computer.name)")
+                .padding(.top, 10)
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+        }
+        .background(Color(.secondarySystemBackground))
+        .clipShape(.rect(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.1)) }
+    }
+
+    private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Label(title, systemImage: symbol).lineLimit(1).frame(maxWidth: .infinity, minHeight: 30) }
+            .buttonStyle(.bordered)
+    }
+
+    private var badge: RouteBadge.Badge? {
+        switch route {
+        case .local: .init(words: "Local network", symbol: "wifi", colour: .green)
+        case .mesh: .init(words: Route.meshName(of: computer), symbol: "globe", colour: .blue)
+        case .unreachable: .init(words: "Not reachable", symbol: "moon.zzz", colour: .gray)
+        case nil: nil
+        }
+    }
+
+    /// What the badge does not already say.
+    private var condition: (words: String, symbol: String)? {
+        let away = Route.meshAddresses(of: computer).isEmpty ? "" : " · also on \(Route.meshName(of: computer))"
+        switch status {
+        case .helperReady: return ("Helper ready" + away, "bolt.fill")
+        case .online: return ("Screen Sharing" + away, "display")
+        default: break
+        }
+        return switch route {
+        case .local: ("Answers on this network" + away, "checkmark.circle")
+        case .mesh: ("Away from this network", "checkmark.circle")
+        default: nil
         }
     }
 
     private var detail: String {
         guard let last = computer.lastUsed else { return computer.host }
         return "Used \(last.formatted(.relative(presentation: .named)))"
+    }
+}
+
+/// Icon and words, so that the colour is never the only sign.
+private struct RouteBadge: View {
+    struct Badge { let words: String, symbol: String, colour: Color }
+    let badge: Badge
+
+    var body: some View {
+        Label(badge.words, systemImage: badge.symbol)
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(.regularMaterial, in: .capsule)
+            .background(badge.colour.opacity(0.5), in: .capsule)
+            .overlay { Capsule().strokeBorder(badge.colour, lineWidth: 1.5) }
     }
 }

@@ -31,12 +31,13 @@ struct Root: View {
     @State private var waiting: Computer?
     @State private var toast: Toast?
     @AppStorage("needsUnlock") private var needsUnlock = false
+    @AppStorage("blursPictures") private var blursByDefault = false
     @Environment(\.scenePhase) private var phase
 
     private var isLocked: Bool { needsUnlock && !isUnlocked }
 
     var body: some View {
-        ComputersView(store: store, discovery: discovery, connect: open, terminal: openTerminal)
+        ComputersView(store: store, discovery: discovery, isCovered: session != nil || terminal != nil, connect: open, terminal: openTerminal)
         // Not `item:`, which would close and open the whole screen again when switching Macs.
         .fullScreenCover(isPresented: Binding(get: { session != nil || terminal != nil }, set: { if !$0 { close() } })) {
             ZStack {
@@ -97,9 +98,19 @@ struct Root: View {
         }
     }
 
+    /// Opening a blurred Mac would show what the blur hides, so it asks first.
+    private func allowed(_ computer: Computer, then run: @escaping () -> Void) {
+        guard computer.isBlurred(byDefault: blursByDefault), computer.id != session?.computer.id else { return run() }
+        Task { if await Owner.confirm("Open \(computer.name)") { run() } }
+    }
+
     /// Also switches: the last Mac is let go before the next is asked.
     private func open(_ computer: Computer) {
         guard !isLocked else { waiting = computer; return }
+        allowed(computer) { show(computer) }
+    }
+
+    private func show(_ computer: Computer) {
         closeTerminal()
         session?.stop()
         let next = Session(computer, store: store)
@@ -111,6 +122,11 @@ struct Root: View {
 
     private func openTerminal(_ computer: Computer) {
         guard !isLocked, terminal == nil else { return }
+        allowed(computer) { showTerminal(computer) }
+    }
+
+    private func showTerminal(_ computer: Computer) {
+        guard terminal == nil else { return }
         let screen = session?.screen
         screen?.isAside = true
         UIMenuSystem.main.setNeedsRebuild()
