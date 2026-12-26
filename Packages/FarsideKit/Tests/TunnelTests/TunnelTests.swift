@@ -118,6 +118,26 @@ private final class Pixels: @unchecked Sendable {
         #expect(try String(contentsOf: root.appending(path: "other"), encoding: .utf8) == "keep")
         #expect(try await files.list("").map(\.name).sorted() == ["a folder", "other"])
 
+        // Only the capitals change, and nothing else is written over.
+        try await files.move("other", to: "Other")
+        #expect(try await files.list("").map(\.name).sorted() == ["Other", "a folder"])
+        try await files.move("Other", to: "other")
+
+        // Saving through a link changes what it points to.
+        try FileManager.default.createSymbolicLink(at: root.appending(path: "link"), withDestinationURL: root.appending(path: "other"))
+        try await files.upload(source, to: "link", replacing: true)
+        #expect(try Data(contentsOf: root.appending(path: "other")) == big)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: root.appending(path: "link").path).hasSuffix("other"))
+        try FileManager.default.removeItem(at: root.appending(path: "link"))
+
+        // What cannot be read is an error, not something empty.
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: root.appending(path: "other").path)
+        await #expect(throws: (any Error).self) { try await files.download("other", to: back) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: root.appending(path: "other").path)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: root.appending(path: "a folder").path)
+        await #expect(throws: (any Error).self) { _ = try await files.list("a folder") }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.appending(path: "a folder").path)
+
         try await files.trash("other")
         #expect(try FileManager.default.contentsOfDirectory(atPath: bin.path).count == 1)
         #expect(try await files.list("").map(\.name) == ["a folder"])

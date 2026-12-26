@@ -33,6 +33,10 @@ enum FileTransfer {
         init?(id: UInt32, size: UInt64, name: String, folder: URL) {
             self.id = id; self.size = size; self.folder = folder
             self.name = FileTransfer.safeName(name)
+            // A helper that was stopped part way leaves its half behind. It is cleared away here.
+            for old in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where old.hasPrefix(".farside-") && old.hasSuffix(".part") {
+                try? FileManager.default.removeItem(at: folder.appending(path: old))
+            }
             part = folder.appending(path: ".farside-\(UUID().uuidString).part")
             guard size <= FileTransfer.limit, FileManager.default.createFile(atPath: part.path, contents: nil),
                   let handle = try? FileHandle(forWritingTo: part) else { return nil }

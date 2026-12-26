@@ -78,7 +78,7 @@ struct PairedDevice: Codable, Identifiable, Equatable {
         alert.addButton(withTitle: "Don't Allow")
         NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        change { $0.filter { $0.name != file.name } + [PairedDevice(name: file.name.isEmpty ? "Device" : file.name, added: .now, key: file.key)] }
+        change { $0 + [PairedDevice(name: file.name.isEmpty ? "Device" : file.name, added: .now, key: file.key)] }
         opensAtLogin = true
         if !canSee { askToSee() }
         if !canControl { askToControl() }

@@ -250,7 +250,9 @@ public final class FastServer: @unchecked Sendable {
     /// Anyone can finish a QUIC handshake, so nothing is listened to until the proof of a paired key has arrived.
     private func accept(_ group: NWConnectionGroup) {
         let link = QuicLink(group, queue: queue)
-        wait(for: link, from: "quic")
+        // By the caller's address, so that one stranger cannot push out everyone else who comes this way.
+        let caller = (group.descriptor as? NWMultiplexGroup)?.members.first
+        wait(for: link, from: "quic \(Self.address(caller))")
         let waiting = Visit()
         group.newConnectionHandler = { [weak self, weak link] stream in
             guard let self, let link else { return }

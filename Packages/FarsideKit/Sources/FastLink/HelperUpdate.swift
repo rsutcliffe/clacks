@@ -29,11 +29,16 @@ public struct HelperRelease: Equatable, Sendable {
         return y.lexicographicallyPrecedes(x)
     }
 
+    /// What code must be to count as ours, in Apple's requirement language.
+    public static func requirement(_ identifier: String, team: String) -> String? {
+        // The team goes into a requirement's text, so only the form a team identifier takes is let through.
+        guard team.count == 10, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        return "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
+    }
+
     /// Whether the app at `url` is an intact Clacks Helper signed by the team given.
     public static func isSigned(_ url: URL, team: String) -> Bool {
-        // The team goes into a requirement's text, so only the form a team identifier takes is let through.
-        guard team.count == 10, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return false }
-        let wanted = "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
+        guard let wanted = requirement(identifier, team: team) else { return false }
         var code: SecStaticCode?, requirement: SecRequirement?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
               SecRequirementCreateWithString(wanted as CFString, [], &requirement) == errSecSuccess else { return false }

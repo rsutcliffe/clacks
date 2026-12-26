@@ -1,6 +1,7 @@
 #if os(macOS)
 @testable import FastLink
 import Foundation
+import Security
 import Testing
 
 struct HelperUpdateTests {
@@ -17,6 +18,13 @@ struct HelperUpdateTests {
         #expect(try HelperRelease.newer(than: "1.0", in: release("v1.1", url: "https://example.com/ClacksHelper.zip")) == nil)
         #expect(try HelperRelease.newer(than: "1.0", in: release("v1.1", url: "http://github.com/ClacksHelper.zip")) == nil)
         #expect(throws: (any Error).self) { try HelperRelease.newer(than: "1.0", in: Data("not json".utf8)) }
+    }
+
+    @Test func onlyATeamIdentifierGoesIntoARequirement() throws {
+        let text = try #require(HelperRelease.requirement("a.b", team: "ABCDE12345"))
+        var made: SecRequirement?
+        #expect(SecRequirementCreateWithString(text as CFString, [], &made) == errSecSuccess)
+        #expect(HelperRelease.requirement("a.b", team: "\" or anchor apple") == nil)
     }
 
     @Test func anotherProgramIsNotTakenForTheHelper() {

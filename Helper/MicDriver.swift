@@ -1,4 +1,5 @@
 import AppKit
+import FastLink
 
 /// Installs and removes the Clacks Microphone driver carried inside the helper.
 /// A sound driver lives in a system folder, so macOS asks for an administrator's password each time.
@@ -11,8 +12,11 @@ enum MicDriver {
     /// Returns what went wrong, or nil.
     @MainActor static func install() -> String? {
         guard let source else { return "This copy of Clacks Helper has no microphone driver in it." }
-        // Checked first, so a damaged copy is never given to macOS to load.
-        return run("/usr/bin/codesign --verify --strict \(quoted(source)) && /bin/mkdir -p /Library/Audio/Plug-Ins/HAL && /bin/rm -rf \(quoted(destination)) && /usr/bin/ditto \(quoted(source)) \(quoted(destination)) && /usr/sbin/chown -R root:wheel \(quoted(destination)) && /usr/bin/killall coreaudiod")
+        guard let team = HelperRelease.ownTeam(), let ours = HelperRelease.requirement("com.richardsutcliffe.farside.microphone", team: team) else {
+            return "This copy of Clacks Helper is not signed, so it cannot check the driver."
+        }
+        // The copy is checked, not the original: once it belongs to root nobody else can swap it.
+        return run("/bin/mkdir -p /Library/Audio/Plug-Ins/HAL && /bin/rm -rf \(quoted(destination)) && /usr/bin/ditto \(quoted(source)) \(quoted(destination)) && /usr/sbin/chown -R root:wheel \(quoted(destination)) && { /usr/bin/codesign --verify --strict -R=\(quoted(ours)) \(quoted(destination)) || { /bin/rm -rf \(quoted(destination)); exit 1; }; } && /usr/bin/killall coreaudiod")
     }
 
     @MainActor static func remove() -> String? { run("/bin/rm -rf \(quoted(destination)) && /usr/bin/killall coreaudiod") }
