@@ -512,7 +512,7 @@ import UniformTypeIdentifiers
             if locked == nil, !evenIfUnsure { unlockQuestion = .cannotTell; return }
             do {
                 guard let password = try Secrets.password(computer.id), !password.isEmpty else { unlockQuestion = .password; return }
-                guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Type your password on \(computer.name)") else { return }
+                guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Authenticate to unlock \(computer.name)") else { return }
                 // Face ID takes a moment, and the Mac may have been unlocked or the connection replaced meanwhile.
                 let still = await lockState()
                 guard run == asked, phase == .live, !isViewOnly, still != false, still != nil || evenIfUnsure else {
