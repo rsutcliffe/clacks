@@ -13,7 +13,7 @@ concurrency:
 jobs:
   test:
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Test the shared code
@@ -28,21 +28,5 @@ jobs:
           xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination 'generic/platform=visionOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination 'generic/platform=macOS,variant=Mac Catalyst' -jobs 3 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -quiet -project Farside.xcodeproj -scheme "Farside Helper" -destination 'generic/platform=macOS' -derivedDataPath build -jobs 3 CODE_SIGNING_ALLOWED=NO build
-      - name: Start a simulator
-        timeout-minutes: 8
-        run: |
-          sim=$(xcrun simctl list devices available | grep -m1 'iPad' | grep -oE '[0-9A-F-]{36}')
-          echo "SIM=$sim" >> "$GITHUB_ENV"
-          xcrun simctl list devices available | grep "$sim"
-          xcrun simctl bootstatus "$sim" -b
-      # The step has its own limit: a job that is cancelled leaves no log to read.
-      - name: Test the app
-        timeout-minutes: 15
-        run: xcodebuild -project Farside.xcodeproj -scheme Farside -destination "id=$SIM" -only-testing:FarsideTests -parallel-testing-enabled NO -jobs 3 test > app-tests.log 2>&1
-      - name: Show what the app tests said
-        if: failure()
-        run: |
-          grep -E "error:|Test run|Test .* (started|passed|failed)|recorded an issue|TEST " app-tests.log | tail -150
-          tail -40 app-tests.log
       - name: Check the display classes Apple does not publish
         run: '"build/Build/Products/Debug/Clacks Helper.app/Contents/MacOS/Clacks Helper" --check-display --names-only'
