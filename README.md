@@ -33,6 +33,7 @@ Clacks uses Fast when the helper is paired and reachable, and Standard otherwise
 - **Typing.** Optionally comes closer to the text box you click in (with the helper).
 - **Pencil, mouse and swipes.** With the helper, Apple Pencil presses, leans and hovers as a tablet's pen does, and a mouse can be locked to the Mac for games and 3D. A three-finger swipe changes desktop or shows Mission Control, and pinching on a trackpad zooms the app on the Mac.
 - **Game controllers.** A controller paired with the iPad can play as the Mac's keyboard and mouse: left stick W A S D, right stick mouse, triggers click (Apps menu).
+- **Terminal.** A shell on the Mac, from its card or the control bar, over SSH (turn on Remote Login). Where the Mac has `tmux`, you come back to the same shell after leaving Clacks; a switch in Settings turns that off. It is drawn by [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
 - **SSH keys and jump hosts.** This device's SSH key is made in its security chip and never leaves it, and a Mac can be reached through a jump host.
 - **Shortcuts and a widget.** "Connect to Mac" and "Wake Mac" for Shortcuts and Siri, and a Home Screen widget with your Macs.
 - **Files.** Switch on Show in Files for a Mac and its home folder appears in the Files app, over SSH.
@@ -103,6 +104,8 @@ xcodegen generate
 open Clacks.xcodeproj
 ```
 
+Xcode asks once to trust the build plugin that SwiftTerm runs. From the command line, add `-skipPackagePluginValidation` to `xcodebuild`.
+
 The **Clacks** scheme is the app. The **Clacks Helper** scheme is the menu bar app.
 
 ## Try it without a Mac to control
@@ -156,4 +159,4 @@ Using the iPad as an extra display. Clacks is tested against Macs' protocol only
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). Clacks uses Apple's SwiftNIO, SwiftNIO SSH and SwiftNIO Transport Services under the Apache License 2.0.
+MIT. See [LICENSE](LICENSE). Clacks uses Apple's SwiftNIO, SwiftNIO SSH and SwiftNIO Transport Services under the Apache License 2.0, and SwiftTerm under the MIT License.

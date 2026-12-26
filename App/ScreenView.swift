@@ -15,6 +15,13 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
             if isBlocked { _ = resignFirstResponder() } else if window != nil { becomeFirstResponder() }
         }
     }
+    /// Set while the terminal is over the screen, which then has the keyboard. Using it still counts as use.
+    var isAside = false {
+        didSet {
+            guard isAside != oldValue else { return }
+            if isAside { _ = resignFirstResponder() } else if window != nil { becomeFirstResponder() }
+        }
+    }
     /// When the person last did anything, for disconnecting an unattended device.
     var lastUse = Date.now
     private func used() { if !isBlocked { lastUse = .now } }
@@ -519,7 +526,7 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     private var keyboardHeight: CGFloat = 0
     private let nothing = UIView(frame: .zero)
 
-    override var canBecomeFirstResponder: Bool { !isBlocked }
+    override var canBecomeFirstResponder: Bool { !isBlocked && !isAside }
     override var inputView: UIView? { showsKeyboard ? nil : nothing }
     override var inputAssistantItem: UITextInputAssistantItem {
         let item = super.inputAssistantItem

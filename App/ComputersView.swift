@@ -4,6 +4,7 @@ struct ComputersView: View {
     let store: ComputerStore
     let discovery: Discovery
     let connect: (Computer) -> Void
+    let terminal: (Computer) -> Void
 
     @State private var editing: Computer?
     @State private var showsSettings = false
@@ -23,7 +24,7 @@ struct ComputersView: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 270, maximum: 420), spacing: 24)], spacing: 28) {
                             ForEach(store.computers) { computer in
                                 Card(computer: computer, picture: store.lastScreen(computer.id), status: Discovery.status(of: computer, in: discovery.found), isBlurred: computer.blursPicture ?? blursByDefault,
-                                     connect: { connect(computer) }, edit: { editing = computer }, blur: { toggleBlur(computer) }) {
+                                     connect: { connect(computer) }, edit: { editing = computer }, terminal: { terminal(computer) }, blur: { toggleBlur(computer) }) {
                                     Session.wake(computer, among: store.computers)
                                     toast = .success("Asked \(computer.name) to wake")
                                 }
@@ -120,6 +121,7 @@ private struct Card: View {
     let isBlurred: Bool
     let connect: () -> Void
     let edit: () -> Void
+    let terminal: () -> Void
     let blur: () -> Void
     let wake: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
@@ -171,6 +173,7 @@ private struct Card: View {
                 if status == .unseen, computer.hardwareAddresses?.isEmpty == false {
                     Button("Wake", action: wake).buttonStyle(.bordered).accessibilityLabel("Wake \(computer.name)")
                 }
+                Button("Terminal", action: terminal).buttonStyle(.bordered).accessibilityLabel("Terminal on \(computer.name)")
                 Button("Details", action: edit).buttonStyle(.bordered).accessibilityLabel("Details for \(computer.name)")
             }
         }

@@ -23,6 +23,8 @@ struct Root: View {
     @State private var hasOpened = false
     @State private var discovery = Discovery()
     @State private var session: Session?
+    /// A shell, on its own or over the screen being viewed.
+    @State private var terminal: TerminalSession?
     @State private var isUnlocked = false
     @State private var lockProblem: String?
     /// Asked for while locked. Opened once the person has been recognised.
@@ -34,12 +36,16 @@ struct Root: View {
     private var isLocked: Bool { needsUnlock && !isUnlocked }
 
     var body: some View {
-        ComputersView(store: store, discovery: discovery, connect: open)
+        ComputersView(store: store, discovery: discovery, connect: open, terminal: openTerminal)
         // Not `item:`, which would close and open the whole screen again when switching Macs.
-        .fullScreenCover(isPresented: Binding(get: { session != nil }, set: { if !$0 { close() } })) {
+        .fullScreenCover(isPresented: Binding(get: { session != nil || terminal != nil }, set: { if !$0 { close() } })) {
             ZStack {
                 Color(red: 0.055, green: 0.06, blue: 0.075).ignoresSafeArea()
-                if let session { ViewerView(session: session, macs: store.computers, open: open, close: close).id(session.id) }
+                if let session {
+                    ViewerView(session: session, macs: store.computers, open: open, close: close, openTerminal: { openTerminal(session.computer) })
+                        .id(session.id).accessibilityHidden(terminal != nil)
+                }
+                if let terminal { TerminalScreen(session: terminal, close: closeTerminal).id(terminal.id) }
             }
             .overlay { cover }
         }
@@ -69,12 +75,12 @@ struct Root: View {
             if let session { session.sendWaiting() } else { toast = .success("Open a Mac to send \(kept.lastPathComponent) to it") }
         }
         .onChange(of: isLocked || phase == .background, initial: true) { _, hidden in ExternalDisplay.shared.isCovered = hidden }
-        .onChange(of: isLocked || phase != .active, initial: true) { _, hidden in session?.screen.isBlocked = hidden }
+        .onChange(of: isLocked || phase != .active, initial: true) { _, hidden in session?.screen.isBlocked = hidden; terminal?.isBlocked = hidden }
         .onChange(of: phase, initial: true) { _, now in
             switch now {
             case .active:
                 discovery.start()
-                if isLocked { unlock() } else { session?.returnToScreen() }
+                if isLocked { unlock() } else { session?.returnToScreen(); terminal?.returnToScreen() }
                 if !hasOpened, let computer = store.computers.first(where: { $0.id == mac }) { open(computer) }
                 hasOpened = true
             case .background:
@@ -84,22 +90,42 @@ struct Root: View {
             default: session?.screen.releaseEverything()           // a key held while Control Centre opens would stay down
             }
         }
+        .onChange(of: session?.phase) { _, now in if case .idle = now { closeTerminal() } }
         .onChange(of: isUnlocked) {
             guard isUnlocked else { return }
-            if let next = waiting { waiting = nil; open(next) } else { session?.returnToScreen() }
+            if let next = waiting { waiting = nil; open(next) } else { session?.returnToScreen(); terminal?.returnToScreen() }
         }
     }
 
     /// Also switches: the last Mac is let go before the next is asked.
     private func open(_ computer: Computer) {
         guard !isLocked else { waiting = computer; return }
+        closeTerminal()
         session?.stop()
         let next = Session(computer, store: store)
         session = next
         next.start()
     }
 
-    private func close() { session?.stop(); session = nil }
+    private func close() { closeTerminal(); session?.stop(); session = nil }
+
+    private func openTerminal(_ computer: Computer) {
+        guard !isLocked, terminal == nil else { return }
+        let screen = session?.screen
+        screen?.isAside = true
+        UIMenuSystem.main.setNeedsRebuild()
+        let next = TerminalSession(computer, store: store) { screen?.lastUse = .now }
+        terminal = next
+        next.start()
+    }
+
+    private func closeTerminal() {
+        guard terminal != nil else { return }
+        terminal?.stop()
+        terminal = nil
+        session?.screen.isAside = false
+        UIMenuSystem.main.setNeedsRebuild()
+    }
 
     /// Hides the Mac's screen in the app switcher, and until the person has been recognised.
     @ViewBuilder private var cover: some View {

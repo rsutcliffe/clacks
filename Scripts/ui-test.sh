@@ -6,4 +6,4 @@ cd "$(dirname "$0")/.."
 command -v xcodegen >/dev/null && xcodegen generate
 if [ $# -gt 0 ]; then where="id=$1"; else where="platform=iOS Simulator,name=iPad Pro 11-inch (M5)"; fi
 exec xcodebuild -project Farside.xcodeproj -scheme Farside -destination "$where" -derivedDataPath build/ui -jobs 3 \
-    -allowProvisioningUpdates -only-testing:FarsideUITests/MenuTests test
+    -allowProvisioningUpdates -skipPackagePluginValidation -only-testing:FarsideUITests/MenuTests test

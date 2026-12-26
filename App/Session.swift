@@ -445,16 +445,6 @@ import UniformTypeIdentifiers
     }
     private func reachableHost(port: UInt16) async -> String { await reachableHost(port: Int(port)) }
 
-    /// Only a Mac whose identity is already known is looked for elsewhere. A stranger at one of its old
-    /// numbers is passed over, not reported as the Mac having changed.
-    private func reachableTunnel(password: String) async throws -> SSHTunnel {
-        var there = computer
-        // Behind a jump host the Mac's own addresses are the jump host's business, not ours.
-        if computer.identity != nil, (computer.jumpHost ?? "").isEmpty { there.host = await reachableHost(port: computer.sshPort) }
-        do { return try await HelperSetup.tunnel(to: there, password: password) }
-        catch TunnelError.changedHost where there.host != computer.host { return try await HelperSetup.tunnel(to: computer, password: password) }
-    }
-
     private static func isSilent(_ error: any Error) -> Bool {
         switch error {
         case TunnelError.unreachable, TunnelError.timedOut, RFBError.unreachable, LinkError.unreachable: true
@@ -772,7 +762,7 @@ import UniformTypeIdentifiers
         let transport: any ByteTransport
         if computer.usesTunnel {
             guard !computer.username.isEmpty else { throw NeedsPassword.password }
-            let tunnel = try await reachableTunnel(password: password)
+            let tunnel = try await HelperSetup.reach(computer, password: password)
             guard self.run == run else { tunnel.close(); throw CancellationError() }
             self.tunnel = tunnel
             transport = try await tunnel.open(port: computer.screenSharingPort)
