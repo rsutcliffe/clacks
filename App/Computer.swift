@@ -33,6 +33,8 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     var helperWakes: Bool?
     /// Other names and numbers its helper says reach it, such as a Tailscale one.
     var otherHosts: [String]?
+    /// The helper it last said it runs.
+    var helperVersion: HelperVersion?
     /// The fingerprint of its helper's certificate, for coming back over QUIC.
     var quicPin: Data?
     /// A machine to go through first, written as name@address:port.

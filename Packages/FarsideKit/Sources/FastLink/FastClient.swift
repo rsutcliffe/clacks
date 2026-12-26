@@ -37,6 +37,8 @@ public enum FastEvent: Sendable {
     case sound(Data)
     case wakeInfo(WakeInfo)
     case addresses([String])
+    /// Nil from a helper too old to say.
+    case helperVersion(HelperVersion?)
     case displays(Displays)
     case apps(RunningApps)
     /// The app whose window is shown on its own, 0 for the whole screen.
@@ -390,6 +392,7 @@ public final class FastClient: @unchecked Sendable {
                 var mine = Capabilities.mine
                 if soundDecoder == nil { mine.remove(.compressedSound) }
                 send(.capabilities, mine.encode())
+                if !theirs.contains(.helperVersion) { onEvent(.helperVersion(nil)) }
                 if theirs.contains(.clips) { onEvent(.clipsReady) }
                 if theirs.contains(.files) { onEvent(.filesReady) }
                 if theirs.contains(.precise) { onEvent(.preciseReady) }
@@ -430,6 +433,7 @@ public final class FastClient: @unchecked Sendable {
             case .apps: onEvent(.apps(try RunningApps.decode(payload)))
             case .displays: onEvent(.displays(try Displays.decode(payload)))
             case .addresses: onEvent(.addresses(try Reach.decode(payload)))
+            case .helperVersion: onEvent(.helperVersion(HelperVersion(text: String(decoding: payload, as: UTF8.self))))
             case .wakeInfo: onEvent(.wakeInfo(try WakeInfo.decode(payload)))
             case .ended: finish(.success(()))
             default: throw LinkError.unexpected

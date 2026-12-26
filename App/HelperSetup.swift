@@ -7,6 +7,31 @@ import UIKit
 @MainActor enum HelperSetup {
     /// Nil in a build made without scripts/package-helper.sh, which then offers no install.
     static let zip = Bundle.main.url(forResource: "FarsideHelper", withExtension: "zip").flatMap { try? Data(contentsOf: $0) }
+    /// Which helper the app carries, written beside it by Scripts/package-helper.sh.
+    static let bundled: HelperVersion? = zip == nil ? nil : Bundle.main.url(forResource: "FarsideHelper", withExtension: "version")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }.flatMap(HelperVersion.init(text:))
+
+    /// How the Mac's helper compares with the one carried here. Only the build is compared, as it rises with every change.
+    enum Standing: String {
+        case unknown = "Connect to the Mac once to find out."
+        case current = "Up to date"
+        case older = "Update available"
+        case newer = "The Mac's helper is newer than this app's"
+
+        var button: String {
+            switch self {
+            case .unknown, .older: "Update Helper"
+            case .current: "Reinstall Helper"
+            case .newer: "Replace With This App's Helper"
+            }
+        }
+    }
+
+    static func standing(installed: HelperVersion?, bundled: HelperVersion?) -> Standing {
+        guard let installed, let bundled else { return .unknown }
+        return installed.build == bundled.build ? .current : installed.build < bundled.build ? .older : .newer
+    }
+
     /// Where a Mac gets the helper when the app carries none, as the App Store copy does not.
     static let download = URL(string: "https://github.com/rsutcliffe/clacks/releases/latest")!
     static let whatHappens = "Clacks copies the helper to the Applications folder in your home folder on the Mac, opens it and pairs it with this device. On the Mac you then choose Allow, and allow Screen Recording and Accessibility."
