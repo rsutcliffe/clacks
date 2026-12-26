@@ -36,8 +36,10 @@ struct SettingsView: View {
                     .onChange(of: pointer) { PointerChoice.save(pointer) }
                 } header: { Text("Pointer") } footer: { Text("Automatic moves the pointer like a trackpad on a phone or when a keyboard is attached, and taps where you touch otherwise. The control bar button changes this setting too.") }
                 Section {
-                    Toggle("Blur Mac pictures", isOn: $blursPictures)
-                } header: { Text("Computers screen") } footer: { Text("For when someone else may see this screen. The eye button on a Mac's picture shows or blurs that one, whatever is set here.") }
+                    Toggle("Blur Mac pictures", isOn: Binding(get: { blursPictures }, set: { on in
+                        Task { if on { blursPictures = true } else if await Owner.confirm("Authenticate to unblur your Macs") { blursPictures = false } }
+                    }))
+                } header: { Text("Computers screen") } footer: { Text("For when someone else may see this screen. The eye button on a Mac's picture shows or blurs that one, whatever is set here. Showing a picture, or opening a Mac whose picture is blurred, asks for Face ID, Touch ID or your passcode.") }
                 Section {
                     Slider(value: $scrollSpeed, in: 0.5...4, step: 0.25) { Text("Scrolling speed") } minimumValueLabel: { Text("Slower") } maximumValueLabel: { Text("Faster") }
                         .accessibilityValue(scrollSpeed.formatted(.number) + " times")
