@@ -93,6 +93,8 @@ private final class PretendCloud: CloudStore {
         var far = Computer(name: "Studio M1", host: "100.64.0.1", username: "me")
         far.otherHosts = ["studio.local"]
         var near = Computer(name: "Studio", host: "Studio.local", username: "me")
+        far.hardwareAddresses = ["02:00:00:00:00:00"]
+        near.hardwareAddresses = ["aa:bb:cc:dd:ee:ff"]
         near.identity = try JSONDecoder().decode(HostIdentity.self, from: Data(#"{"publicKey":"ssh-ed25519 AAAA"}"#.utf8))
         cloud.set(MacSync.data(SharedMac(far)), forKey: MacSync.key(far.id))
         cloud.set(MacSync.data(SharedMac(near)), forKey: MacSync.key(near.id))
@@ -108,6 +110,7 @@ private final class PretendCloud: CloudStore {
         let one = try #require(pad.computers.first)
         #expect(one.name == "Studio M1" && one.host == "100.64.0.1")
         #expect(one.otherHosts == ["studio.local"])
+        #expect(one.hardwareAddresses == ["aa:bb:cc:dd:ee:ff"])
         #expect(one.identity == near.identity && one.movedElsewhere == nil)
     }
 

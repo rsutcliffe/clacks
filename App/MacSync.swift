@@ -33,10 +33,13 @@ struct SharedMac: Codable, Equatable {
     private var typed: Set<String> { Set([host, remoteHost].compactMap { $0?.lowercased() }) }
     private var addresses: Set<String> { typed.union((otherHosts ?? []).map { $0.lowercased() }) }
 
+    /// Its real hardware addresses. A system that will not say reports 02:00:00:00:00:00 for every Mac.
+    private var hardware: Set<String> { Set((hardwareAddresses ?? []).map { $0.lowercased() }).subtracting(["02:00:00:00:00:00"]) }
+
     /// The same machine, added by hand on two devices, perhaps under different addresses. The address typed on one
     /// must be one the other knows: two Macs on different networks can share a number only their helpers reported.
     func isSameMac(_ other: SharedMac) -> Bool {
-        if let mine = hardwareAddresses, let theirs = other.hardwareAddresses, !mine.isEmpty, !theirs.isEmpty, Set(mine).isDisjoint(with: theirs) { return false }
+        if !hardware.isEmpty, !other.hardware.isEmpty, hardware.isDisjoint(with: other.hardware) { return false }
         return (!addresses.isDisjoint(with: other.typed) || !typed.isDisjoint(with: other.addresses))
             && username == other.username && sshPort == other.sshPort && screenSharingPort == other.screenSharingPort
             && usesTunnel == other.usesTunnel && (jumpHost ?? "") == (other.jumpHost ?? "")
@@ -49,6 +52,7 @@ struct SharedMac: Codable, Equatable {
         let others = ((lead.otherHosts ?? []) + [rest.host] + (rest.otherHosts ?? [])).filter { seen.insert($0.lowercased()).inserted }
         lead.otherHosts = others.isEmpty ? nil : others
         lead.remoteHost = lead.remoteHost ?? rest.remoteHost
+        if lead.hardware.isEmpty, !rest.hardware.isEmpty { lead.hardwareAddresses = rest.hardwareAddresses }
         lead.hardwareAddresses = lead.hardwareAddresses ?? rest.hardwareAddresses
         lead.wakesForNetwork = lead.wakesForNetwork ?? rest.wakesForNetwork
         return lead
