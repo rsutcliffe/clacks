@@ -9,23 +9,35 @@ import Security
 enum Quic {
     static let protocolName = "farside-1"
     /// What a stream after the first is for.
-    static let video: UInt8 = 1, sound: UInt8 = 2
+    static let video: UInt8 = 1, sound: UInt8 = 2, bulk: UInt8 = 3
 
-    /// The iPad's proof that it is paired: its key's name, a fresh number, and both bound to this certificate with the secret.
-    static func proof(_ key: PairedKey, fingerprint: Data) -> Data {
+    /// The iPad's proof that it is paired: its key's name, a fresh number, and both bound with the secret to this
+    /// certificate and, when `session` is given, to this one QUIC session, so that it cannot be used again.
+    static func proof(_ key: PairedKey, fingerprint: Data, session: Data? = nil) -> Data {
         let number = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-        return key.id + number + mac(key, fingerprint, number)
+        return key.id + number + Data(HMAC<SHA256>.authenticationCode(for: signed(fingerprint, number, session), using: SymmetricKey(data: key.secret)))
     }
 
-    static func isPaired(_ proof: Data, fingerprint: Data, keys: [PairedKey]) -> Bool {
+    /// A proof that is not bound to the session is still taken, from a copy of Clacks of the release before.
+    static func isPaired(_ proof: Data, fingerprint: Data, session: Data?, keys: [PairedKey]) -> Bool {
         let proof = Data(proof)
         guard proof.count == 16 + 32 + 32, let key = keys.first(where: { $0.id == proof.prefix(16) }) else { return false }
-        return HMAC<SHA256>.isValidAuthenticationCode(proof.suffix(32), authenticating: Data("farside-quic".utf8) + fingerprint + proof.dropFirst(16).prefix(32),
-                                                      using: SymmetricKey(data: key.secret))
+        let number = Data(proof.dropFirst(16).prefix(32))
+        return ([session, nil] as [Data?]).contains {
+            HMAC<SHA256>.isValidAuthenticationCode(proof.suffix(32), authenticating: signed(fingerprint, number, $0), using: SymmetricKey(data: key.secret))
+        }
     }
 
-    private static func mac(_ key: PairedKey, _ fingerprint: Data, _ number: Data) -> Data {
-        Data(HMAC<SHA256>.authenticationCode(for: Data("farside-quic".utf8) + fingerprint + number, using: SymmetricKey(data: key.secret)))
+    private static func signed(_ fingerprint: Data, _ number: Data, _ session: Data?) -> Data {
+        guard let session else { return Data("farside-quic".utf8) + fingerprint + number }
+        return Data("farside-quic2".utf8) + fingerprint + session + number
+    }
+
+    /// A secret that both ends of this one QUIC session can work out, and nobody else.
+    static func session(of group: NWConnectionGroup) -> Data? {
+        guard let quic = group.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata else { return nil }
+        let label = "clacks proof"
+        return label.withCString { sec_protocol_metadata_create_secret(quic.securityProtocolMetadata, strlen($0), $0, 32) }.map { Data($0 as! DispatchData) }
     }
 
     private static func options() -> NWProtocolQUIC.Options {
@@ -120,7 +132,7 @@ extension NWConnection: Link {
 final class QuicLink: Link, @unchecked Sendable {
     let group: NWConnectionGroup
     private let queue: DispatchQueue
-    var control: NWConnection?, video: NWConnection?, sound: NWConnection?
+    var control: NWConnection?, video: NWConnection?, sound: NWConnection?, bulk: NWConnection?
     private var others: [NWConnection] = []
 
     init(_ group: NWConnectionGroup, queue: DispatchQueue) { self.group = group; self.queue = queue }
@@ -131,7 +143,8 @@ final class QuicLink: Link, @unchecked Sendable {
         let type = data.first.flatMap(MessageType.init)
         let stream = switch type {
         case .videoConfig, .videoFrame: video ?? control
-        case .sound, .soundPacket: sound ?? control
+        case .sound, .soundPacket, .mic: sound ?? control
+        case .clip, .clipboard, .fileStart, .fileData, .fileEnd: bulk ?? control
         default: control
         }
         guard let stream else { return }
@@ -141,7 +154,7 @@ final class QuicLink: Link, @unchecked Sendable {
     func cancel() {
         others.forEach { $0.cancel() }
         others = []
-        control = nil; video = nil; sound = nil
+        control = nil; video = nil; sound = nil; bulk = nil
         group.cancel()
     }
 }

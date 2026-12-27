@@ -266,11 +266,17 @@ public final class FastServer: @unchecked Sendable {
                 switch MessageType(rawValue: type) {
                 case .channel where payload.first == Quic.video: link.video = stream
                 case .channel where payload.first == Quic.sound: link.sound = stream
+                case .channel where payload.first == Quic.bulk: link.bulk = stream
                 case .proof where link.control == nil:
-                    guard let fingerprint, Quic.isPaired(payload, fingerprint: fingerprint, keys: keys) else { removePending(link); link.cancel(); return }
+                    guard let fingerprint, Quic.isPaired(payload, fingerprint: fingerprint, session: Quic.session(of: link.group), keys: keys) else { removePending(link); link.cancel(); return }
                     link.control = stream
                 default:
-                    guard link.control === stream else { removePending(link); link.cancel(); return }
+                    // Only the proof opens the way. After it, some things have a stream of their own.
+                    let kind = MessageType(rawValue: type)
+                    let ownStream = link.control != nil
+                        && (stream === link.bulk && [.clip, .clipboard, .fileStart, .fileData, .fileEnd].contains(kind)
+                            || stream === link.sound && kind == .mic)
+                    guard link.control === stream || ownStream else { removePending(link); link.cancel(); return }
                     if type == MessageType.hello.rawValue, waiting.hello == nil, current?.link !== link { waiting.hello = payload } else { received(type, payload, on: link); return }
                 }
                 // Greeted once every stream is here, so that no picture goes by the wrong one.
@@ -421,6 +427,7 @@ final class FastSession: @unchecked Sendable {
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
                 screen.setClipboard(Clip(text: String(decoding: payload, as: UTF8.self)))
+                if theirs.contains(.quicStreams) { send(.clipAck, Data()) }
             case .mic:
                 if payload.isEmpty {
                     micDecoder = nil
@@ -445,6 +452,7 @@ final class FastSession: @unchecked Sendable {
                 if let file = incoming, file.id == id { incoming = nil; fileDone(id, file.finish()) }
             case .clip:
                 screen.setClipboard(try Clip.decode(payload))
+                if theirs.contains(.quicStreams) { send(.clipAck, Data()) }
             case .useScreenSize:
                 var r = ByteReader(payload)
                 screen.use(try ScreenSize.read(&r))

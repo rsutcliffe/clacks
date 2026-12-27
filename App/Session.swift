@@ -696,7 +696,7 @@ import UniformTypeIdentifiers
         while true {
             guard self.run == run else { throw CancellationError() }
             let pin = ways.isEmpty ? nil : ways.removeFirst()
-            let client = FastClient(host: host, port: Self.helperPort, key: key, quic: pin, nearby: nearby, deviceName: UIDevice.current.name) { [weak self] event in
+            let client = FastClient(host: host, port: Self.helperPort, key: key, quic: pin, streams: computer.quicStreams == true, nearby: nearby, deviceName: UIDevice.current.name) { [weak self] event in
                 if case .frame(let sample) = event { video.recorder?.add(sample); video.decoder.decode(sample); return }        // straight to the decoder, never through the main thread
                 if case .sound(let data) = event { video.recorder?.add(sound: data); sound.add(data); return }
                 DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
@@ -762,9 +762,10 @@ import UniformTypeIdentifiers
         case .menus(let found): menuBar = found
         case .menuItems(let path, let found): answerMenu(path, found)
         case .typingAt(let area): if let area { screen.follow(area) }
-        case .quic(let fingerprint):
+        case .quic(let fingerprint, let streams):
             var next = computer
             next.quicPin = fingerprint
+            next.quicStreams = streams
             if next != computer { save(next) }
         case .helperVersion(let version):
             var next = computer
@@ -1116,7 +1117,8 @@ import UniformTypeIdentifiers
         }
         if route == .fast, let fast {
             if clip.isRich, takesClips { try fast.send(clip) } else { try fast.sendClipboard(clip.text ?? "") }
-            try await Task.sleep(for: .milliseconds(120))        // the Mac sets its clipboard on its main thread
+            // A newer helper says when it is set. An older one is given a moment.
+            if await !fast.clipboardTaken() { try await Task.sleep(for: .milliseconds(120)) }
         } else if let tunnel, let text = clip.text { try await tunnel.writeClipboard(text) }
         macClipboard = clip
         pasteboardSent = count

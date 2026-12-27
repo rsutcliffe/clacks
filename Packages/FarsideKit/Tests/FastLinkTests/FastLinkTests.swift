@@ -832,7 +832,7 @@ private final class Decoder: @unchecked Sendable {
 
         // The fingerprint arrives over the first way in.
         let pin = Box<Data?>(nil)
-        let first = FastClient(host: "127.0.0.1", port: 47_978, key: key, deviceName: "iPad") { if case .quic(let d) = $0 { pin.set(d) } }
+        let first = FastClient(host: "127.0.0.1", port: 47_978, key: key, deviceName: "iPad") { if case .quic(let d, _) = $0 { pin.set(d) } }
         try await first.connect()
         for _ in 0..<500 where pin.now == nil { try await Task.sleep(for: .milliseconds(20)) }
         first.close()
@@ -866,6 +866,43 @@ private final class Decoder: @unchecked Sendable {
         await #expect(throws: LinkError.self) { try await stranger.connect(timeout: 2) }
         let fooled = FastClient(host: "127.0.0.1", port: 47_978, key: key, quic: Data(repeating: 1, count: 32), deviceName: "iPad") { _ in }
         await #expect(throws: LinkError.self) { try await fooled.connect(timeout: 2) }
+    }
+
+    @Test func aProofBoundToOneSessionIsNoUseInAnother() {
+        let key = PairedKey.make(), print = Data(repeating: 1, count: 32), first = Data(repeating: 2, count: 32), second = Data(repeating: 3, count: 32)
+        let bound = Quic.proof(key, fingerprint: print, session: first)
+        #expect(Quic.isPaired(bound, fingerprint: print, session: first, keys: [key]))
+        #expect(!Quic.isPaired(bound, fingerprint: print, session: second, keys: [key]))
+        #expect(Quic.isPaired(Quic.proof(key, fingerprint: print), fingerprint: print, session: first, keys: [key]))   // the release before
+    }
+
+    @Test func overTheExtraStreamTheClipboardAndAFileArriveAndAreAnswered() async throws {
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make()
+        let server = FastServer(port: 47_982, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.identity = try #require(QuicIdentity.make())
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+
+        let pin = Box<Data?>(nil), streams = Box(false)
+        let first = FastClient(host: "127.0.0.1", port: 47_982, key: key, deviceName: "iPad") {
+            if case .quic(let d, let s) = $0 { streams.set(s); pin.set(d) }
+        }
+        try await first.connect()
+        for _ in 0..<500 where pin.now == nil { try await Task.sleep(for: .milliseconds(20)) }
+        first.close()
+        #expect(streams.now)
+
+        let ready = Box(false)
+        let client = FastClient(host: "127.0.0.1", port: 47_982, key: key, quic: try #require(pin.now), streams: true, deviceName: "iPad") {
+            if case .clipsReady = $0 { ready.set(true) }
+        }
+        defer { client.close() }
+        try await client.connect()
+        for _ in 0..<500 where !ready.now { try await Task.sleep(for: .milliseconds(20)) }
+        try client.sendClipboard("over the extra stream")
+        #expect(await client.clipboardTaken())
+        #expect(desktop.clipboardText == "over the extra stream")
     }
 
     @Test func theViewerHearsWhatIsOpenAndCanBringOneForward() async throws {
