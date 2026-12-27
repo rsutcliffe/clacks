@@ -54,13 +54,11 @@ private struct ToastModifier: ViewModifier {
 }
 
 extension Color {
-    /// The accent, deep enough for white text in light and dark.
-    static let coral = Color(red: 0.784, green: 0.247, blue: 0.176)
     static let card = Color(red: 0.13, green: 0.14, blue: 0.16)
 }
 
 extension View {
-    func prominent() -> some View { buttonStyle(.borderedProminent).tint(.coral) }
+    func prominent() -> some View { buttonStyle(.borderedProminent) }
 }
 
 /// Side by side, or stacked at the accessibility text sizes, where a row has no room for words and a button.
