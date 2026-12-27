@@ -411,6 +411,7 @@ final class FastSession: @unchecked Sendable {
         do {
             switch MessageType(rawValue: type) {
             case .input: screen.handle(try InputEvent.decode(payload))
+            case .ping: send(.pong, Data())
             case .frameReceived:
                 var r = ByteReader(payload)
                 confirmed(try r.u32())
@@ -596,6 +597,10 @@ final class FastSession: @unchecked Sendable {
                 onProblem?(error.localizedDescription)
                 close()
                 return
+            }
+            if encoder?.refusedFullColour == true {
+                fullColour = false
+                screen.tune(framesPerSecond: frameRate, fullColour: false, highRange: highRange)
             }
         }
         let began = DispatchTime.now()

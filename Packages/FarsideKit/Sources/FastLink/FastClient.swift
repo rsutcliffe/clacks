@@ -38,6 +38,8 @@ public enum FastEvent: Sendable {
     case wakeInfo(WakeInfo)
     case addresses([String])
     /// Nil from a helper too old to say.
+    /// How long the last `ping` took, in milliseconds.
+    case roundTrip(Int)
     case helperVersion(HelperVersion?)
     case displays(Displays)
     case apps(RunningApps)
@@ -143,6 +145,18 @@ public final class FastClient: @unchecked Sendable {
             send(.input, event.encode())
         }
     }
+
+    /// Times a round trip on the link itself. The answer arrives as `.roundTrip`. False with a helper too old to answer.
+    public func ping() async -> Bool {
+        await withCheckedContinuation { waiter in
+            queue.async { [self] in
+                if answersPings, result == nil, pinged == nil { pinged = .now(); send(.ping, Data()) }
+                waiter.resume(returning: answersPings)
+            }
+        }
+    }
+    private var answersPings = false
+    private var pinged: DispatchTime?
 
     /// Only after `clipsReady`.
     public func send(_ clip: Clip) throws {
@@ -355,6 +369,8 @@ public final class FastClient: @unchecked Sendable {
         do {
             switch MessageType(rawValue: type) {
             case .heartbeat: break
+            case .pong:
+                if let sent = pinged { pinged = nil; onEvent(.roundTrip(Int((DispatchTime.now().uptimeNanoseconds - sent.uptimeNanoseconds) / 1_000_000))) }
             case .videoConfig:
                 let config = try VideoConfig.decode(payload)
                 guard let next = Self.format(config) else { throw LinkError.unexpected }
@@ -389,6 +405,7 @@ public final class FastClient: @unchecked Sendable {
             case .capabilities:
                 let theirs = try Capabilities.decode(payload)
                 if theirs.contains(.compressedSound) { soundDecoder = SoundCodec.Decoder() }
+                answersPings = theirs.contains(.ping)
                 var mine = Capabilities.mine
                 if soundDecoder == nil { mine.remove(.compressedSound) }
                 send(.capabilities, mine.encode())

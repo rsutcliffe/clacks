@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "failed, line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 void *FarsideMicrophoneCreate(CFAllocatorRef, CFUUIDRef) __attribute__((weak_import));
@@ -62,6 +63,11 @@ int main(int argc, char **argv) {
     CHECK(READ(1512) == 0 && in[0] == 0 && in[1023] == 0);                   // nothing written yet: silence
     CHECK(WRITE(65536 + 1000) == 0 && READ(65536 + 400) == 0 && in[0] == 0 && in[1023] == 0);   // a gap is silent, not the old sound
     CHECK(READ(1000) == 0 && in[0] == 0);                                    // too old to still be held
+    CHECK(WRITE(-100) == 0 && READ(-100) == 0);                            // before the start: inside the buffer all the same
+    usleep(800 * 1000);                                                      // two time stamps missed, as after a sleep
+    CHECK((*d)->GetZeroTimeStamp(d, device, 1, &sample, &hostTime, &seed) == 0 && sample >= 2 * 16384);
+    get(device, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeInput, &yes);
+    CHECK(yes > 0);
     CHECK((*d)->StopIO(d, device, 1) == 0);
     puts("microphone driver ok");
     return 0;

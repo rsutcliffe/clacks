@@ -99,6 +99,9 @@ final class PictureView: UIView {
     }
     fragment float4 colour(Corner in [[stage_in]], texture2d<float> t [[texture(0)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
+        // At life size or larger one sample is sharpest. Four of them would blur each pixel into its neighbours.
+        float2 texels = fwidth(in.uv) * float2(t.get_width(), t.get_height());
+        if (max(texels.x, texels.y) <= 1.05) return float4(t.sample(s, in.uv).rgb, 1);
         float2 dx = dfdx(in.uv) * 0.25, dy = dfdy(in.uv) * 0.25;
         float3 c = t.sample(s, in.uv + dx + dy).rgb + t.sample(s, in.uv + dx - dy).rgb
                  + t.sample(s, in.uv - dx + dy).rgb + t.sample(s, in.uv - dx - dy).rgb;
@@ -159,7 +162,7 @@ final class PictureView: UIView {
         let scale = window?.screen.nativeScale ?? 2
         #endif
         let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-        if metal.drawableSize != size { metal.contentsScale = scale; metal.drawableSize = size }
+        if metal.drawableSize != size { metal.contentsScale = scale; metal.drawableSize = size; if let videoTextures { CVMetalTextureCacheFlush(videoTextures, 0) } }
         draw()
     }
 
