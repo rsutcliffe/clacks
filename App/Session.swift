@@ -138,6 +138,11 @@ import UniformTypeIdentifiers
     /// The helper takes pictures, links and styled text.
     @ObservationIgnored private var takesClips = false
     @ObservationIgnored private var takesFiles = false
+    @ObservationIgnored private var takesPlaces = false
+    @ObservationIgnored private var filePlace = FilePlace.downloads
+    /// Files have been dropped on the Mac's screen and it is being asked where they should go.
+    var asksWhereToSend = false
+    @ObservationIgnored private var dropped: [URL] = []
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var run = 0            // events from an earlier connection are ignored
     @ObservationIgnored private var meter: Task<Void, Never>?
@@ -167,8 +172,9 @@ import UniformTypeIdentifiers
         usesTrackpad = PointerChoice.saved.usesTrackpad()
         screen.usesTrackpad = usesTrackpad
         screen.onFiles = { [weak self] files in
+            guard let self else { return files.forEach(Outbox.shared.add) }
             files.forEach(Outbox.shared.add)
-            self?.sendWaiting()
+            if takesPlaces, !isViewOnly { dropped += files; asksWhereToSend = true } else { sendWaiting() }
         }
         screen.stickyModifiers = { [weak self] in self?.modifiers.keys.reduce(into: []) { $0.formUnion($1) } ?? [] }
         screen.usedStickyModifiers = { [weak self] in
@@ -350,6 +356,7 @@ import UniformTypeIdentifiers
         Array(menuWaiters.keys).forEach { answerMenu($0, []) }
         takesClips = false
         takesFiles = false
+        takesPlaces = false
         takesPrecise = false
         takesPictures = false
         windowPictures = [:]
@@ -743,6 +750,7 @@ import UniformTypeIdentifiers
         case .clip(let clip): take(clip)
         case .clipsReady: takesClips = true
         case .filesReady: takesFiles = true; sendWaiting()
+        case .filePlacesReady: takesPlaces = true
         case .micReady(let has): canSpeak = has
         case .picturesReady: takesPictures = true
         case .launcherReady: canLaunch = true
@@ -1030,9 +1038,18 @@ import UniformTypeIdentifiers
 
     // MARK: Files
 
-    /// Sends whatever is waiting to the Mac's Downloads folder, one at a time.
+    /// The answer to where dropped files should go. Nil means they are not to be sent.
+    func sendDropped(to place: FilePlace?) {
+        let files = dropped
+        dropped = []
+        guard let place else { return files.forEach(Outbox.shared.done) }
+        filePlace = place
+        sendWaiting()
+    }
+
+    /// Sends whatever is waiting to the Mac, one at a time.
     func sendWaiting() {
-        guard !Outbox.shared.files.isEmpty, sending == nil else { return }
+        guard !Outbox.shared.files.isEmpty, sending == nil, !asksWhereToSend else { return }
         guard !isViewOnly else { toast = .failure("Turn off Look only to send files."); return }
         guard takesFiles, let fast else {
             if phase == .live { toast = .failure("Sending files needs the Clacks Helper, up to date, on this Mac.") }
@@ -1042,14 +1059,16 @@ import UniformTypeIdentifiers
             while !Task.isCancelled, let url = Outbox.shared.files.first {
                 toast = .success("Sending \(url.lastPathComponent)")
                 do {
-                    let name = try await fast.send(file: url)
-                    toast = .success("Saved \(name) in Downloads on the Mac")
+                    let place = takesPlaces ? filePlace : .downloads
+                    let saved = try await fast.send(file: url, to: place).split(separator: "/").map(String.init)
+                    let name = saved.first ?? url.lastPathComponent, folder = saved.count > 1 ? saved[1] : "Downloads"
+                    toast = .success(place == .open && saved.count > 1 ? "Opened \(name) on the Mac" : "Saved \(name) in \(folder) on the Mac")
                 } catch {
                     toast = .failure("\(url.lastPathComponent) was not sent. \(error.localizedDescription)")
                 }
                 Outbox.shared.done(url)
             }
-            if !Task.isCancelled { sending = nil }      // a cancelled one has already been replaced
+            if !Task.isCancelled { sending = nil; filePlace = .downloads }      // a cancelled one has already been replaced
         }
     }
 

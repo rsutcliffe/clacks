@@ -983,6 +983,11 @@ private final class Decoder: @unchecked Sendable {
         #expect(FileTransfer.safeName("../../.ssh/authorized_keys") == "authorized_keys")
         #expect(FileTransfer.safeName("..") == "File")
         #expect(FileTransfer.safeName(".zshrc") == "zshrc")
+        // Somewhere other than Downloads: the Mac is asked, and says the folder too. The next is Downloads again.
+        #expect(try await client.send(file: source, to: .open) == "photo 3.bin/downloads")
+        for _ in 0..<500 where !desktop.events.contains("deliver open photo 3.bin") { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(desktop.events.contains("deliver open photo 3.bin"))
+        #expect(try await client.send(file: source) == "photo 4.bin")
     }
 
     @Test func theMacHearsTheMicrophoneOnlyWhereItCanPlayIt() async throws {

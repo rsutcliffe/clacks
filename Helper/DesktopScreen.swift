@@ -286,6 +286,41 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
 
     func fileFolder() -> URL? { FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first }
 
+    /// Finder gives no folder away through Accessibility, so it is asked, which macOS allows once the person at the
+    /// Mac has agreed. Asked away from the server, which must keep sending the picture that shows that question.
+    func deliver(_ file: URL, to place: FilePlace, done: @escaping @Sendable (URL) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            if place == .open {
+                NSWorkspace.shared.open(file)
+                return done(file)
+            }
+            // With no window, or without permission, it stays in Downloads, and the iPad is told so.
+            guard let folder = Self.frontFinderFolder(), folder.standardizedFileURL != file.deletingLastPathComponent().standardizedFileURL
+            else { return done(file) }
+            var to = folder.appending(path: file.lastPathComponent), n = 1
+            let ext = file.pathExtension, stem = file.deletingPathExtension().lastPathComponent
+            while FileManager.default.fileExists(atPath: to.path) {
+                n += 1
+                to = folder.appending(path: ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
+            }
+            do { try FileManager.default.moveItem(at: file, to: to) } catch { return done(file) }
+            done(to)
+        }
+    }
+
+    private static func frontFinderFolder() -> URL? {
+        let ask = Process(), heard = Pipe()
+        ask.executableURL = URL(filePath: "/usr/bin/osascript")
+        ask.arguments = ["-e", "tell application \"Finder\" to get POSIX path of (target of front Finder window as alias)"]
+        ask.standardOutput = heard
+        ask.standardError = FileHandle.nullDevice
+        guard (try? ask.run()) != nil else { return nil }
+        let data = heard.fileHandleForReading.readDataToEndOfFile()
+        ask.waitUntilExit()
+        let path = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
+        return ask.terminationStatus == 0 && !path.isEmpty ? URL(filePath: path, directoryHint: .isDirectory) : nil
+    }
+
     // MARK: Screens
 
     @MainActor private func readScreens() {

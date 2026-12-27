@@ -144,7 +144,7 @@ final class QuicLink: Link, @unchecked Sendable {
         let stream = switch type {
         case .videoConfig, .videoFrame: video ?? control
         case .sound, .soundPacket, .mic: sound ?? control
-        case .clip, .clipboard, .fileStart, .fileData, .fileEnd: bulk ?? control
+        case .clip, .clipboard, .filePlace, .fileStart, .fileData, .fileEnd: bulk ?? control
         default: control
         }
         guard let stream else { return }
