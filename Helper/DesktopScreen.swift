@@ -153,6 +153,8 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         }
     }
 
+    func takesInput() -> Bool { AXIsProcessTrusted() }
+
     func shrink(_ factor: Double) {
         lock.withLock { shrunk = factor }
         Task { @MainActor in followResolution() }
