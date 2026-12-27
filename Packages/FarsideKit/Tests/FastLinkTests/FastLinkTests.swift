@@ -921,6 +921,11 @@ private final class Decoder: @unchecked Sendable {
         #expect(ended.now == 1)
     }
 
+    @Test func onlyAWiredInterfaceWithASelfAssignedAddressCountsAsACable() {
+        let found = Cable.interfaces(among: [("lo0", "127.0.0.1"), ("en0", "169.254.1.1"), ("en2", "169.254.145.170"), ("en3", "192.168.4.9"), ("utun4", "100.84.1.1")])
+        #expect(found == ["en2"])
+    }
+
     @Test func aProofBoundToOneSessionIsNoUseInAnother() {
         let key = PairedKey.make(), print = Data(repeating: 1, count: 32), first = Data(repeating: 2, count: 32), second = Data(repeating: 3, count: 32)
         let bound = Quic.proof(key, fingerprint: print, session: first)
