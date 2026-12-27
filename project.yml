@@ -35,6 +35,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside
+        # The Mac Dock and Finder show the product name; the module keeps its old one.
+        PRODUCT_NAME: Clacks
+        PRODUCT_MODULE_NAME: Farside
         TARGETED_DEVICE_FAMILY: "1,2,7"
         SUPPORTED_PLATFORMS: iphoneos iphonesimulator xros xrsimulator
         XROS_DEPLOYMENT_TARGET: "26.0"
@@ -125,7 +128,7 @@ targets:
       - target: Farside
       - { package: FarsideKit, product: FakeMac }
     settings:
-      base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.tests, SUPPORTS_MACCATALYST: YES }
+      base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.richardsutcliffe.farside.tests, SUPPORTS_MACCATALYST: YES, TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Clacks.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Clacks" }
   FarsideUITests:
     type: bundle.ui-testing
     platform: iOS
