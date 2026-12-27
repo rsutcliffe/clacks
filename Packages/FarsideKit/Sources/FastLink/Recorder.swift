@@ -104,7 +104,9 @@ public final class Recorder: @unchecked Sendable {
     }
 
     private func open(_ format: CMFormatDescription, at time: Double) -> Bool {
-        let url = folder.appending(path: files.isEmpty ? "\(name).mov" : "\(name) \(files.count + 1).mov")
+        // Never a name in use: a change of size, or a second recording in the same second, takes the next number.
+        var url = folder.appending(path: "\(name).mov"), number = 1
+        while FileManager.default.fileExists(atPath: url.path) { number += 1; url = folder.appending(path: "\(name) \(number).mov") }
         do {
             let next = try AVAssetWriter(outputURL: url, fileType: .mov)
             next.movieFragmentInterval = CMTime(value: 5, timescale: 1)      // most of it survives if the app is ended

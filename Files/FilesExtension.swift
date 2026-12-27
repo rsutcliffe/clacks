@@ -116,12 +116,18 @@ final class FilesExtension: NSObject, NSFileProviderReplicatedExtension, NSFileP
         nonisolated(unsafe) let each = perThumbnailCompletionHandler
         nonisolated(unsafe) let done = completionHandler
         return work(Int64(itemIdentifiers.count)) { mac, progress in
-            for id in itemIdentifiers {
-                try Task.checkCancellation()
-                // One that cannot be made is left with its plain icon.
-                do { each(id, try await mac.files().thumbnail(try await mac.path(id), size: Int(max(size.width, size.height))), nil) }
-                catch { await mac.failed(error); each(id, nil, Self.spoken(error)) }
-                progress.completedUnitCount += 1
+            // Four at a time: each is a round trip to the Mac, and its SSH server limits how many run at once.
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for (index, id) in itemIdentifiers.enumerated() {
+                    if index >= 4 { try await group.next(); progress.completedUnitCount += 1 }
+                    group.addTask {
+                        try Task.checkCancellation()
+                        // One that cannot be made is left with its plain icon.
+                        do { each(id, try await mac.files().thumbnail(try await mac.path(id), size: Int(max(size.width, size.height))), nil) }
+                        catch { await mac.failed(error); each(id, nil, Self.spoken(error)) }
+                    }
+                }
+                while try await group.next() != nil { progress.completedUnitCount += 1 }
             }
             done(nil)
         } failed: { done($0) }

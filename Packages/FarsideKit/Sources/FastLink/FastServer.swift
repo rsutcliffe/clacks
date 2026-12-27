@@ -17,6 +17,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     /// What has been copied on the Mac since the last time of asking.
     func newClip() -> Clip?
     func setClipboard(_ clip: Clip)
+    /// The same, without keeping the caller waiting. `done` is called once it is set.
+    func setClipboard(_ clip: Clip, done: @escaping @Sendable () -> Void)
     /// Where files from the iPad are put. Nil if none are taken.
     func fileFolder() -> URL?
     /// Takes a file that has arrived there to where the iPad asked. `done` gets where it ended up.
@@ -118,6 +120,27 @@ public struct FastServerStatus: Sendable, Equatable {
     public init() {}
 }
 
+public extension SharedScreen {
+    func setClipboard(_ clip: Clip, done: @escaping @Sendable () -> Void) {
+        setClipboard(clip)
+        done()
+    }
+}
+
+extension FastServerStatus {
+    /// Several windows of one device are one line on the Mac: what they send adds up, and the slowest is what is felt.
+    static func combined(_ all: [FastServerStatus]) -> FastServerStatus {
+        var sum = all.first ?? FastServerStatus()
+        for next in all.dropFirst() {
+            sum.framesPerSecond += next.framesPerSecond
+            sum.megabitsPerSecond += next.megabitsPerSecond
+            sum.encodeMs = max(sum.encodeMs, next.encodeMs)
+            sum.ageMs = max(sum.ageMs, next.ageMs)
+        }
+        return sum
+    }
+}
+
 /// Listens for paired iPads. A new one takes over from the last, so a dropped iPad can always come back.
 public final class FastServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "farside.server", qos: .userInteractive)
@@ -133,7 +156,7 @@ public final class FastServer: @unchecked Sendable {
     /// Also reachable straight over wireless, with no shared network. Takes effect at the next `start`.
     public var peerToPeer = false
     /// The connected device's windows, one visit each. An older app has one, with no number.
-    private var visits: [(session: FastSession, device: String, window: Int?)] = []
+    private var visits: [(session: FastSession, device: String, window: Int?, status: FastServerStatus?)] = []
     /// Oldest first. These have not shown a key yet.
     private var pending: [(link: any Link, address: String)] = []
     public var onStatus: (@MainActor (FastServerStatus) -> Void)?
@@ -310,16 +333,21 @@ public final class FastServer: @unchecked Sendable {
 
     private func begin(_ link: any Link, _ hello: Hello) {
         // Only further windows of the same device stay. Whoever else is told, so two devices do not keep taking the Mac from each other.
-        let stays = { (old: (session: FastSession, device: String, window: Int?)) in
+        let stays = { (old: (session: FastSession, device: String, window: Int?, status: FastServerStatus?)) in
             old.device == hello.deviceName && old.window != nil && hello.window != nil && old.window != hello.window
         }
         visits.filter { !stays($0) }.forEach { $0.session.end() }
         visits.removeAll { !stays($0) }
         let session = FastSession(link, name: hello.deviceName, knowsSizes: hello.knowsSizes, knowsCover: hello.knowsCover, knowsExtras: hello.knowsExtras, knowsCapabilities: speaksCapabilities && hello.knowsCapabilities, screen: makeScreen(), queue: queue)
         session.fingerprint = fingerprint
-        session.onStatus = { [weak self] status in Task { @MainActor in self?.onStatus?(status) } }
+        session.onStatus = { [weak self, weak session] status in
+            guard let self, let i = visits.firstIndex(where: { $0.session === session }) else { return }
+            visits[i].status = status
+            let all = FastServerStatus.combined(visits.compactMap(\.status))
+            Task { @MainActor in self.onStatus?(all) }
+        }
         session.onProblem = { [weak self] in self?.report($0) }
-        visits.append((session, hello.deviceName, hello.window))
+        visits.append((session, hello.deviceName, hello.window, nil))
         session.start()
     }
 
@@ -447,8 +475,7 @@ final class FastSession: @unchecked Sendable {
                 resend()                                       // a still screen sends nothing new by itself
             case .clipboard:
                 guard payload.count <= FastLinkInfo.maxClipboard else { throw LinkError.tooLarge }
-                screen.setClipboard(Clip(text: String(decoding: payload, as: UTF8.self)))
-                if theirs.contains(.quicStreams) { send(.clipAck, Data()) }
+                setClipboard(Clip(text: String(decoding: payload, as: UTF8.self)))
             case .mic:
                 if payload.isEmpty {
                     micDecoder = nil
@@ -484,8 +511,7 @@ final class FastSession: @unchecked Sendable {
                     }
                 }
             case .clip:
-                screen.setClipboard(try Clip.decode(payload))
-                if theirs.contains(.quicStreams) { send(.clipAck, Data()) }
+                setClipboard(try Clip.decode(payload))
             case .useScreenSize:
                 var r = ByteReader(payload)
                 screen.use(try ScreenSize.read(&r))
@@ -776,6 +802,14 @@ final class FastSession: @unchecked Sendable {
         guard knowsSizes, let sizes = screen.sizes(), sizes != sentSizes else { return }
         sentSizes = sizes
         if let message = sizes.encode() { send(.screenSizes, message) }
+    }
+
+    private func setClipboard(_ clip: Clip) {
+        // An older app sends Command-V without waiting to be told, so the clipboard has to be set before the next message is read.
+        guard theirs.contains(.quicStreams) else { return screen.setClipboard(clip) }
+        screen.setClipboard(clip) { [weak self, queue] in
+            queue.async { if let self, !self.closed, !self.ending { self.send(.clipAck, Data()) } }
+        }
     }
 
     private func everySecond() {

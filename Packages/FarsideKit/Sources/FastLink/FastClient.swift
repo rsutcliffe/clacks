@@ -175,14 +175,14 @@ public final class FastClient: @unchecked Sendable {
         await withCheckedContinuation { waiter in
             queue.async { [self] in
                 guard newerHelper, result == nil else { waiter.resume(returning: false); return }
-                taken.append(waiter)
-                queue.asyncAfter(deadline: .now() + 5) { [weak self] in self?.answerTaken(false) }
+                let ask = taken.add { waiter.resume(returning: $0) }
+                queue.asyncAfter(deadline: .now() + 5) { [weak self] in self?.taken.expire(ask) }
             }
         }
     }
-    private var taken: [CheckedContinuation<Bool, Never>] = []
+    private var taken = Waiters()
     private var newerHelper = false
-    private func answerTaken(_ yes: Bool) { taken.forEach { $0.resume(returning: yes) }; taken = [] }
+    private func answerTaken(_ yes: Bool) { taken.answer(yes) }
 
     /// Only after `clipsReady`.
     public func send(_ clip: Clip) throws {
@@ -611,5 +611,25 @@ public enum FastWake {
             queue.asyncAfter(deadline: .now() + 3) { finish(false) }
             connection.start(queue: queue)
         }
+    }
+}
+
+/// Those waiting for one answer from the Mac, each giving up on its own time.
+struct Waiters {
+    private var last = 0
+    private var waiting: [Int: (Bool) -> Void] = [:]
+
+    mutating func add(_ waiter: @escaping (Bool) -> Void) -> Int {
+        last += 1
+        waiting[last] = waiter
+        return last
+    }
+
+    mutating func expire(_ ask: Int) { waiting.removeValue(forKey: ask)?(false) }
+
+    mutating func answer(_ yes: Bool) {
+        let all = waiting.values
+        waiting = [:]
+        all.forEach { $0(yes) }
     }
 }

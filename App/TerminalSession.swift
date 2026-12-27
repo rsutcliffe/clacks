@@ -17,6 +17,7 @@ import Tunnel
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var tunnel: SSHTunnel?
     @ObservationIgnored private var shell: Shell?
+    @ObservationIgnored private var drops = 0
     @ObservationIgnored private var size = (columns: 80, rows: 24)
     @ObservationIgnored private var sizeAtPinch: CGFloat = 0
 
@@ -37,6 +38,9 @@ import Tunnel
     var endedWords: (title: String, detail: String, button: String) {
         ("The shell ended", "Nothing is running in it any more.", "Open Again")
     }
+
+    /// How long to wait before going back after a drop. Nil once it has dropped too often to keep trying.
+    nonisolated static func retryDelay(after drops: Int) -> Double? { drops < 6 ? min(8, pow(2, Double(drops))) : nil }
 
     func start() {
         stopWork()
@@ -100,6 +104,7 @@ import Tunnel
             view.feed(text: "\u{1b}c")                                  // nothing is left over from the shell before
             phase = .live
             takeKeyboard()
+            let wentLive = Date.now
             do {
                 while true {
                     let data = try await shell.read()
@@ -108,9 +113,18 @@ import Tunnel
             } catch {
                 if Task.isCancelled { return }
                 if shell.exited { phase = .ended; view.resignFirstResponder(); return }
-                // The connection went. Away from the screen it waits, and on screen it starts again at once.
+                // The connection went. Away from the screen it waits, and on screen it starts again, more slowly each time.
+                if Date.now.timeIntervalSince(wentLive) > 10 { drops = 0 }
+                guard let delay = Self.retryDelay(after: drops) else {
+                    drops = 0
+                    view.resignFirstResponder()
+                    phase = .problem("The connection keeps dropping.")
+                    return
+                }
+                drops += 1
                 phase = .reconnecting
-                if UIApplication.shared.applicationState == .active { start() }
+                try? await Task.sleep(for: .seconds(delay))
+                if !Task.isCancelled, UIApplication.shared.applicationState == .active { start() }
             }
         } catch {
             if Task.isCancelled { return }

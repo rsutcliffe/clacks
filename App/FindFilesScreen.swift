@@ -19,7 +19,7 @@ struct FindFilesScreen: View {
     @State private var preview: URL?
     @Environment(\.scenePhase) private var phase
 
-    private let folder = URL.temporaryDirectory.appending(path: "found-\(UUID().uuidString)")
+    @State private var folder = URL.temporaryDirectory.appending(path: "found-\(UUID().uuidString)")
 
     var body: some View {
         NavigationStack {

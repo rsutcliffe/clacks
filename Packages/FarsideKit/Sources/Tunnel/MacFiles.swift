@@ -87,6 +87,7 @@ public struct MacFiles: Sendable {
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         var done = 0
+        guard let before = try await info(file)?.size else { throw TunnelError.commandFailed(1) }
         let stream = try await tunnel.converse("/bin/cat \(path(file))")
         defer { stream.close() }
         while let piece = try await Self.watched(stream, { try await Self.next(stream) }) {
@@ -95,8 +96,11 @@ public struct MacFiles: Sendable {
             progress(done)
         }
         // The stream ends the same way when `cat` could not read, so the length is what tells.
-        guard try await info(file)?.size == done else { throw TunnelError.commandFailed(1) }
+        guard Self.isWhole(done, sizeBefore: before) else { throw TunnelError.commandFailed(1) }
     }
+
+    /// A file still being written, such as a log, arrives longer than it was. Shorter means something was lost.
+    static func isWhole(_ received: Int, sizeBefore: Int) -> Bool { received >= sizeBefore }
 
     /// Written beside the file and moved into place, so a lost connection never leaves half of one.
     public func upload(_ url: URL, to file: String, replacing: Bool) async throws {
@@ -116,6 +120,8 @@ public struct MacFiles: Sendable {
                     try await Self.watched(stream) { await withCheckedContinuation { done in stream.write(piece) { done.resume() } } }
                     sent += piece.count
                 }
+                // The file got shorter while it was read. `head` would wait for bytes that are not coming.
+                guard sent == size else { throw TunnelError.commandFailed(1) }
                 _ = try await Self.watched(stream) { try await Self.next(stream) }      // it has finished writing
                 guard try await info(file + ".farside-part")?.size == size else { throw TunnelError.commandFailed(1) }
             }
@@ -148,7 +154,7 @@ public struct MacFiles: Sendable {
         let source = path(file), size = min(max(size, 16), 512)
         // `sips` does pictures. Quick Look does most other things.
         let command = "d=$(/usr/bin/mktemp -d) || exit 1; /usr/bin/sips -s format jpeg -Z \(size) \(source) --out \"$d/t.jpg\" >/dev/null 2>&1; "
-            + "[ -s \"$d/t.jpg\" ] || /usr/bin/qlmanage -t -s \(size) -o \"$d\" \(source) >/dev/null 2>&1; /bin/cat \"$d\"/* 2>/dev/null; /bin/rm -rf \"$d\""
+            + "[ -s \"$d/t.jpg\" ] || { /bin/rm -f \"$d/t.jpg\"; /usr/bin/qlmanage -t -s \(size) -o \"$d\" \(source) >/dev/null 2>&1; }; for f in \"$d\"/*; do [ -s \"$f\" ] && { /bin/cat \"$f\"; break; }; done; /bin/rm -rf \"$d\""
         let made = try await tunnel.run(command, seconds: 30)
         return made.isEmpty ? nil : made
     }
