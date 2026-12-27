@@ -9,7 +9,7 @@ See and control your Mac from an iPad or iPhone. Designed for the iPad first.
 | | Standard | Fast |
 |---|---|---|
 | The Mac needs | Screen Sharing, and Remote Login for the secure tunnel | Clacks Helper |
-| Picture | Lossless, updated where it changes | Hardware HEVC video, up to 60 frames a second |
+| Picture | Lossless, updated where it changes | Hardware HEVC video, up to 120 frames a second |
 | Encryption | SSH tunnel. It can be turned off, with a clear warning. | Always, with a key made when you pair |
 | Clipboard | Text, over the tunnel | Text, pictures and links, both ways |
 | At the Mac's login window | Yes | No, so Clacks uses Standard |

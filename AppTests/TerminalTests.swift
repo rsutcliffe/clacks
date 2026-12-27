@@ -11,3 +11,9 @@ import Testing
         }
     }
 }
+
+struct TerminalRetryTests {
+    @Test func aShellThatKeepsDroppingWaitsLongerAndThenStops() {
+        #expect((0...6).map { TerminalSession.retryDelay(after: $0) } == [1, 2, 4, 8, 8, 8, nil])
+    }
+}

@@ -257,15 +257,24 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
 
     /// Done before it returns, so that a Command-V sent after the clipboard cannot get there first.
     func setClipboard(_ clip: Clip) {
-        DispatchQueue.main.sync { [self] in
-            let item = NSPasteboardItem()
-            if let text = clip.text ?? clip.url { item.setString(text, forType: .string) }
-            if let url = clip.url { item.setString(url, forType: .URL) }
-            for (data, type) in [(clip.rtf, NSPasteboard.PasteboardType.rtf), (clip.html, .html), (clip.png, .png)] { if let data { item.setData(data, forType: type) } }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.writeObjects([item])
-            pasteboardSeen = NSPasteboard.general.changeCount        // do not send it straight back
+        DispatchQueue.main.sync { [self] in put(clip) }
+    }
+
+    func setClipboard(_ clip: Clip, done: @escaping @Sendable () -> Void) {
+        DispatchQueue.main.async { [self] in
+            put(clip)
+            done()
         }
+    }
+
+    private func put(_ clip: Clip) {
+        let item = NSPasteboardItem()
+        if let text = clip.text ?? clip.url { item.setString(text, forType: .string) }
+        if let url = clip.url { item.setString(url, forType: .URL) }
+        for (data, type) in [(clip.rtf, NSPasteboard.PasteboardType.rtf), (clip.html, .html), (clip.png, .png)] { if let data { item.setData(data, forType: type) } }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([item])
+        pasteboardSeen = NSPasteboard.general.changeCount        // do not send it straight back
     }
 
     @MainActor private func followResolution() {

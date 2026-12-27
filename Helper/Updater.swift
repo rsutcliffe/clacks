@@ -58,10 +58,14 @@ import Observation
     private func replace(with release: HelperRelease) async throws {
         guard let team = HelperRelease.ownTeam() else { throw Failure("This copy is not signed, so it cannot check a new one.") }
         let files = FileManager.default, here = Bundle.main.bundleURL
+        guard files.isWritableFile(atPath: here.deletingLastPathComponent().path) else {
+            throw Failure("This account cannot write to the folder that holds Clacks Helper. Move it to the Applications folder in your home folder, then try again.")
+        }
         // A folder on the same disk as the app, so the swap is one move.
         let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: here, create: true)
         defer { try? files.removeItem(at: folder) }
         let (downloaded, response) = try await URLSession.shared.download(from: release.download)
+        defer { try? files.removeItem(at: downloaded) }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure("The download did not arrive.") }
         let unpacked = folder.appending(path: "new")
         try await Self.run("/usr/bin/ditto", ["-x", "-k", downloaded.path, unpacked.path])
