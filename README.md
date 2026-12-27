@@ -36,11 +36,11 @@ Clacks uses Fast when the helper is paired and reachable, and Standard otherwise
 - **Terminal.** A shell on the Mac, from its card or the control bar, over SSH (turn on Remote Login). Where the Mac has `tmux`, you come back to the same shell after leaving Clacks; a switch in Settings turns that off. It is drawn by [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
 - **SSH keys and jump hosts.** This device's SSH key is made in its security chip and never leaves it, and a Mac can be reached through a jump host.
 - **Shortcuts and a widget.** "Connect to Mac" and "Wake Mac" for Shortcuts and Siri, and a Home Screen widget with your Macs.
-- **Files.** Switch on Show in Files for a Mac and its home folder appears in the Files app, over SSH.
+- **Files.** Switch on Show in Files for a Mac and its home folder appears in the Files app, over SSH. A file dropped on the screen can instead go to the front Finder window, or be opened.
 - **Vision Pro.** The same app builds natively for visionOS (`-destination 'generic/platform=visionOS'`).
 - **On a Mac too.** The same app builds for the Mac (`-destination 'platform=macOS,variant=Mac Catalyst'`), to view one Mac from another.
 - **Microphone.** Apps on the Mac can hear you. Click Install next to Clacks Microphone in the helper (it asks for an administrator's password), tap Mic on the iPad, and choose Clacks Microphone as the Mac's microphone. It is Clacks's own driver: nothing else to download.
-- **Files.** With the helper, drag a file onto the Mac's screen, or share it to Clacks from another app, and it lands in Downloads on the Mac.
+- **Files.** With the helper, drag a file onto the Mac's screen, or share it to Clacks from another app, and it lands in Downloads on the Mac. A file dropped on the screen can instead go to the front Finder window, or be opened.
 - **Clipboard.** With the helper, pictures, links and styled text cross as well as plain text, up to 8 MB. What password managers copy stays on the Mac.
 - **A bigger screen.** With a monitor plugged into the iPad, the Mac fills it and the iPad becomes its trackpad, with shortcut buttons you choose.
 - **The Mac's menus.** A Menus button holds the front app's menu bar, so a command is a tap, not a hunt for a small target (with the helper).
@@ -50,7 +50,7 @@ Clacks uses Fast when the helper is paired and reachable, and Standard otherwise
 - **Direct wireless** (off to start): reach a paired Mac with no shared network. Turn it on in Settings and in the helper.
 - **One window.** Show only the front app's window, filling the screen (with the helper).
 - **The Mac's apps.** An Apps button lists what is open (with the helper) and gives Spotlight, Mission Control and desktop switching. The side bar can be tucked into a small tab.
-- **More than one screen.** With the helper, a button in the side bar (or ⌘⌥ and a number) shows each of the Mac's screens in turn.
+- **More than one screen.** With the helper, a button in the side bar (or ⌘⌥ and a number) shows each of the Mac's screens in turn. One of them is Extra screen: choose it and the Mac gains a screen beside its own, shaped like your iPad, for as long as you stay on it. It uses the same unpublished part of macOS as the iPad-shaped screen, and is not offered while that option is on.
 - **At a glance.** Each Mac says whether it is here and ready, with a Wake button when it is not. In Stage Manager a Mac can have a window to itself (hold its picture).
 - **Several Macs.** The control bar shows which Mac you are looking at. Tap its name to switch.
 - **Scrolling** glides after a flick and keeps up with your finger. Its speed is in Settings.
