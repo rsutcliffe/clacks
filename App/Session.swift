@@ -170,7 +170,13 @@ import UniformTypeIdentifiers
     /// Where a Mac's helper listens. Tests move it, so a helper running on the same computer is not in the way.
     static var helperPort = FastLinkInfo.port
 
-    init(_ computer: Computer, store: ComputerStore) {
+    /// Which of this device's windows this is for, the first being 0, and the screen it was opened to show.
+    let window: Int
+    @ObservationIgnored private let opensDisplay: UInt32?
+
+    init(_ computer: Computer, store: ComputerStore, window: Int = 0, display: UInt32? = nil) {
+        self.window = window
+        opensDisplay = display
         self.computer = computer
         self.store = store
         usesTrackpad = PointerChoice.saved.usesTrackpad()
@@ -716,7 +722,9 @@ import UniformTypeIdentifiers
             video.onLost = { [weak client] in client?.requestKeyframe() }
             let shownOn = screen.picture?.window ?? screen.window          // a monitor, when one has the picture
             let view = shownOn?.bounds.size ?? screen.bounds.size
-            if view.width > 0, view.height > 0 { client.viewSize = (Int(view.width), Int(view.height)) }
+            // A further window leaves the Mac's screens as the first one set them.
+            client.window = window
+            if window == 0, view.width > 0, view.height > 0 { client.viewSize = (Int(view.width), Int(view.height)) }
             #if os(visionOS)
             client.framesPerSecond = 90                   // the headset's usual rate; there is no screen to ask
             #else
@@ -760,6 +768,7 @@ import UniformTypeIdentifiers
         case .clipsReady: takesClips = true
         case .filesReady: takesFiles = true; sendWaiting()
         case .filePlacesReady: takesPlaces = true
+        case .micReady where window != 0: break
         case .micReady(let has): canSpeak = has
         case .picturesReady: takesPictures = true
         case .launcherReady: canLaunch = true
@@ -769,9 +778,12 @@ import UniformTypeIdentifiers
         case .sizes(let s): took(s)
         case .covered(let name): covered(name)
         case .locked(let locked): macIsLocked = locked
-        case .soundReady: canSound = true; applySound()
+        case .soundReady where window == 0: canSound = true; applySound()     // one window plays it
+        case .soundReady: break
         case .wakeInfo(let info): learn(info, fromHelper: true)
-        case .displays(let found): displays = found
+        case .displays(let found):
+            if displays == nil, let opensDisplay, opensDisplay != found.current, found.all.contains(where: { $0.id == opensDisplay }) { fast?.show(display: opensDisplay) }
+            displays = found
         case .apps(let found): apps = found
         case .window(let app): windowApp = app
         case .timing(let ms): figures.macDelay = ms

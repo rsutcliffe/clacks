@@ -230,6 +230,9 @@ private struct ControlBar: View {
     @State private var drag: CGPoint?
     @State private var showsWindows = false
     @State private var showsDoctor = false
+    #if os(visionOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     @State private var size = CGSize.zero
     /// Tucked away to a small tab, only when the person says so.
     @AppStorage("barTucked") private var isTucked = false
@@ -374,9 +377,20 @@ private struct ControlBar: View {
         }
     }
 
+    /// Another of the Mac's screens in a window of its own, where windows can stand side by side in the air.
+    private var openBeside: (() -> Void)? {
+        #if os(visionOS)
+        guard session.window == 0, session.route == .fast, let displays = session.displays, displays.all.count > 1, let next = displays.next else { return nil }
+        let number = min(3, (displays.all.firstIndex(of: next) ?? 0) + 1)
+        return { openWindow(value: MacWindow(mac: session.computer.id, number: number, display: next.id)) }
+        #else
+        return nil
+        #endif
+    }
+
     /// Which Mac this is. Never scrolls out of sight.
     private var nameItem: some View {
-        MacMenu(current: session.computer, macs: macs, stats: $session.showsStats, doctor: { showsDoctor = true }, open: open) {
+        MacMenu(current: session.computer, macs: macs, stats: $session.showsStats, doctor: { showsDoctor = true }, beside: openBeside, open: open) {
             face(session.computer.name.onTwoLines, "desktopcomputer").contentShape(.rect)
         }
         .sheet(isPresented: $showsDoctor) { DoctorSheet(session: session) }
@@ -500,6 +514,7 @@ struct MacMenu<Face: View>: View {
     let macs: [Computer]
     var stats: Binding<Bool>?
     var doctor: (() -> Void)?
+    var beside: (() -> Void)?
     let open: (Computer) -> Void
     @ViewBuilder let face: Face
 
@@ -509,6 +524,7 @@ struct MacMenu<Face: View>: View {
                 ForEach(macs.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }) { Text($0.name).tag($0.id) }
             }.pickerStyle(.inline)
             if let stats { Toggle("Connection stats", systemImage: "chart.xyaxis.line", isOn: stats) }
+            if let beside { Button("Next Screen in a New Window", systemImage: "rectangle.on.rectangle", action: beside) }
             if let doctor { Button("Connection Doctor", systemImage: "stethoscope", action: doctor) }
         } label: { face }.menuOrder(.fixed)
     }

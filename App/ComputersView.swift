@@ -191,7 +191,7 @@ private struct Card: View {
             .buttonStyle(.plain)
             .hoverEffect(.lift)
             .accessibilityLabel("Connect to \(computer.name)")
-            .contextMenu { if hasWindows { Button("Open in New Window", systemImage: "macwindow.badge.plus") { openWindow(value: computer.id) } } }
+            .contextMenu { if hasWindows { Button("Open in New Window", systemImage: "macwindow.badge.plus") { openWindow(value: MacWindow(mac: computer.id)) } } }
             .overlay(alignment: .topLeading) { if let badge { RouteBadge(badge: badge).dynamicTypeSize(...DynamicTypeSize.xxLarge).padding(10).allowsHitTesting(false) } }
             // Over the picture and not inside its button, so hiding it never connects.
             .overlay(alignment: .topTrailing) {

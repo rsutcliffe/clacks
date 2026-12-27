@@ -11,15 +11,22 @@ import SwiftUI
     @UIApplicationDelegateAdaptor private var menuBar: MenuBarDelegate
 
     var body: some Scene {
-        WindowGroup(for: UUID.self) { $mac in Root(store: store, mac: mac) }
+        WindowGroup(for: MacWindow.self) { $opened in Root(store: store, opened: opened) }
             .commandsRemoved()                 // Command-W, Command-N and the rest belong to the Mac
     }
 }
 
+/// What a further window was opened for.
+struct MacWindow: Hashable, Codable {
+    var mac: UUID
+    /// Above 0 for a window that shows another of the Mac's screens beside the first.
+    var number = 0
+    var display: UInt32?
+}
+
 struct Root: View {
     let store: ComputerStore
-    /// The Mac this window was opened for, if it was opened for one.
-    var mac: UUID?
+    var opened: MacWindow?
     @State private var hasOpened = false
     @State private var discovery = Discovery()
     @State private var session: Session?
@@ -83,7 +90,7 @@ struct Root: View {
                 store.sync()
                 discovery.start()
                 if isLocked { unlock() } else { session?.returnToScreen(); terminal?.returnToScreen() }
-                if !hasOpened, let computer = store.computers.first(where: { $0.id == mac }) { open(computer) }
+                if !hasOpened, let computer = store.computers.first(where: { $0.id == opened?.mac }) { open(computer) }
                 hasOpened = true
             case .background:
                 discovery.stop()
@@ -124,7 +131,7 @@ struct Root: View {
     private func show(_ computer: Computer) {
         closeTerminal()
         session?.stop()
-        let next = Session(computer, store: store)
+        let next = Session(computer, store: store, window: opened?.number ?? 0, display: computer.id == opened?.mac ? opened?.display : nil)
         session = next
         next.start()
     }

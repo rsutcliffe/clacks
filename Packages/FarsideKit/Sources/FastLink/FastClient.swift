@@ -100,6 +100,8 @@ public final class FastClient: @unchecked Sendable {
     public var showsHighRange = false
     /// Use less: neither full colour nor high range, and a lower ceiling on the Mac's side. Set before connecting.
     public var travels = false
+    /// Which of this device's windows the connection is for. Set before connecting.
+    public var window = 0
     private var waitingMove: InputEvent?
     private let counting = NSLock()
     private var received = 0
@@ -311,7 +313,7 @@ public final class FastClient: @unchecked Sendable {
     }
 
     private var unreachable: LinkError { .unreachable("The Mac helper is not reachable, or no longer accepts this device.") }
-    private var greeting: Data { Hello(version: FastLinkInfo.version, deviceName: deviceName, knowsCapabilities: speaksCapabilities).encode() }
+    private var greeting: Data { Hello(version: FastLinkInfo.version, deviceName: deviceName, knowsCapabilities: speaksCapabilities, window: window).encode() }
 
     private func listen(to stream: NWConnection) {
         stream.receiveFrames(limit: FastLinkInfo.maxMessage, onMessage: { [weak self] in self?.handle($0, $1) },
