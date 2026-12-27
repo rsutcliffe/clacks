@@ -387,7 +387,7 @@ private struct ControlBar: View {
         Button(action: action) {
             face(nil, symbol)
                 .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                .background(on ? AnyShapeStyle(Color.coral) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 16))
+                .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 16))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -570,7 +570,7 @@ private struct KeyRow: View {
     private func cap(on: Bool = false, @ViewBuilder _ label: () -> some View) -> some View {
         label().padding(.horizontal, 13).frame(minWidth: 46, minHeight: 44)
             .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .background(on ? AnyShapeStyle(Color.coral) : AnyShapeStyle(.primary.opacity(0.1)), in: .rect(cornerRadius: 10))
+            .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.primary.opacity(0.1)), in: .rect(cornerRadius: 10))
             .contentShape(.rect)
     }
 }
