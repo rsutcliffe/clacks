@@ -5,6 +5,8 @@ import CoreGraphics
     private static var screen: VirtualDisplay?      // one for as long as the helper runs
     private static var inUse = false
     private static var owner: ObjectIdentifier?
+    /// Every visit that asked for the screens to be covered. They stay covered until the last has gone.
+    private static var hiding: Set<ObjectIdentifier> = []
 
     /// The new screen's number, or nil when macOS would not make one.
     static func fit(_ sizes: [(width: Int, height: Int)], for visit: AnyObject) async -> CGDirectDisplayID? {
@@ -41,15 +43,15 @@ import CoreGraphics
     }
 
     static func hide(for visit: AnyObject) {
-        owner = ObjectIdentifier(visit)
+        hiding.insert(ObjectIdentifier(visit))
         Curtain.close(VirtualDisplay.online().filter { $0 != screen?.id })
     }
 
     /// Does nothing when a newer visit has taken over.
     static func end(for visit: ObjectIdentifier) {
+        if hiding.remove(visit) != nil, hiding.isEmpty { Curtain.open() }
         guard owner == visit else { return }
         owner = nil
-        Curtain.open()
         if inUse { screen?.park(); inUse = false }
     }
 

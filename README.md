@@ -37,7 +37,7 @@ Clacks uses Fast when the helper is paired and reachable, and Standard otherwise
 - **SSH keys and jump hosts.** This device's SSH key is made in its security chip and never leaves it, and a Mac can be reached through a jump host.
 - **Shortcuts and a widget.** "Connect to Mac" and "Wake Mac" for Shortcuts and Siri, and a Home Screen widget with your Macs.
 - **Files.** Switch on Show in Files for a Mac and its home folder appears in the Files app, over SSH. A file dropped on the screen can instead go to the front Finder window, or be opened.
-- **Vision Pro.** The same app builds natively for visionOS (`-destination 'generic/platform=visionOS'`).
+- **Vision Pro.** The same app builds natively for visionOS (`-destination 'generic/platform=visionOS'`). Where the Mac has more than one screen, its name menu can open the next one in a window of its own (needs the helper; not tried on a headset).
 - **On a Mac too.** The same app builds for the Mac (`-destination 'platform=macOS,variant=Mac Catalyst'`), to view one Mac from another.
 - **Microphone.** Apps on the Mac can hear you. Click Install next to Clacks Microphone in the helper (it asks for an administrator's password), tap Mic on the iPad, and choose Clacks Microphone as the Mac's microphone. It is Clacks's own driver: nothing else to download.
 - **Files.** With the helper, drag a file onto the Mac's screen, or share it to Clacks from another app, and it lands in Downloads on the Mac. A file dropped on the screen can instead go to the front Finder window, or be opened.

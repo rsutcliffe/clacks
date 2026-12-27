@@ -282,12 +282,16 @@ struct Hello: Equatable {
     /// Sound and waking.
     var knowsExtras = true
     var knowsCapabilities = true
+    /// Which of the device's windows this is, the first being 0. Nil from an older app, which has one.
+    var window: Int? = nil
+    private static let windowMark: UInt8 = 8, windows = 4
     // Older helpers look only at the last byte for sizes, so later marks go before it.
     private static let sizesMark: UInt8 = 2, coverMark: UInt8 = 3, extrasMark: UInt8 = 4, capabilitiesMark: UInt8 = 5
 
     func encode() -> Data {
         var w = ByteWriter()
         w.u32(version); w.bytes(Data(deviceName.utf8.prefix(124)))
+        if let window, (0..<Self.windows).contains(window) { w.u8(Self.windowMark + UInt8(window)) }
         if knowsCapabilities { w.u8(Self.capabilitiesMark) }
         if knowsExtras { w.u8(Self.extrasMark) }
         if knowsCover { w.u8(Self.coverMark) }
@@ -299,7 +303,8 @@ struct Hello: Equatable {
         let version = try r.u32()
         let marks = r.remaining.reversed().prefix { $0 < 32 }
         return Hello(version: version, deviceName: try cleanName(r.remaining), knowsSizes: r.remaining.last == sizesMark,
-                     knowsCover: marks.contains(coverMark), knowsExtras: marks.contains(extrasMark), knowsCapabilities: marks.contains(capabilitiesMark))
+                     knowsCover: marks.contains(coverMark), knowsExtras: marks.contains(extrasMark), knowsCapabilities: marks.contains(capabilitiesMark),
+                     window: marks.first { $0 >= windowMark && Int($0) < Int(windowMark) + windows }.map { Int($0 - windowMark) })
     }
 }
 

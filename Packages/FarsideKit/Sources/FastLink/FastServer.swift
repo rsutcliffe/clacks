@@ -132,7 +132,8 @@ public final class FastServer: @unchecked Sendable {
     public var identity: QuicIdentity?
     /// Also reachable straight over wireless, with no shared network. Takes effect at the next `start`.
     public var peerToPeer = false
-    private var current: FastSession?
+    /// The connected device's windows, one visit each. An older app has one, with no number.
+    private var visits: [(session: FastSession, device: String, window: Int?)] = []
     /// Oldest first. These have not shown a key yet.
     private var pending: [(link: any Link, address: String)] = []
     public var onStatus: (@MainActor (FastServerStatus) -> Void)?
@@ -171,9 +172,9 @@ public final class FastServer: @unchecked Sendable {
     public func stop() { queue.async { self.stopNow() } }
 
     /// Tells the iPad the person at the Mac ended it, so it does not reconnect by itself.
-    public func disconnect() { queue.async { self.current?.end() } }
+    public func disconnect() { queue.async { self.visits.forEach { $0.session.end() } } }
     /// Drops the iPad so that it comes straight back, to a newly made screen.
-    public func reconnect() { queue.async { self.current?.close() } }
+    public func reconnect() { queue.async { self.visits.forEach { $0.session.close() } } }
 
     private func stopNow() {
         listener?.cancel()
@@ -181,11 +182,11 @@ public final class FastServer: @unchecked Sendable {
         quicListener?.cancel()
         quicListener = nil
         fingerprint = nil
-        if let current {
-            current.end()
+        if !visits.isEmpty {
+            visits.forEach { $0.session.end() }
             Task { @MainActor in self.onStatus?(FastServerStatus()) }
         }
-        current = nil
+        visits = []
         pending.forEach { $0.link.cancel() }
         pending = []
     }
@@ -238,7 +239,7 @@ public final class FastServer: @unchecked Sendable {
             guard type == MessageType.hello.rawValue, let hello = try? Hello.decode(payload), hello.version == FastLinkInfo.version
             else { link.cancel(); return }
             begin(link, hello)
-        } else if current?.link === link { current?.handle(type, payload) }
+        } else { visit(link)?.handle(type, payload) }
     }
 
     private func accept(_ connection: NWConnection) {
@@ -286,7 +287,7 @@ public final class FastServer: @unchecked Sendable {
                         && (stream === link.bulk && [.clip, .clipboard, .filePlace, .fileStart, .fileData, .fileEnd].contains(kind)
                             || stream === link.sound && kind == .mic)
                     guard link.control === stream || ownStream else { removePending(link); link.cancel(); return }
-                    if type == MessageType.hello.rawValue, waiting.hello == nil, current?.link !== link { waiting.hello = payload } else { received(type, payload, on: link); return }
+                    if type == MessageType.hello.rawValue, waiting.hello == nil, visit(link) == nil { waiting.hello = payload } else { received(type, payload, on: link); return }
                 }
                 // Greeted once every stream is here, so that no picture goes by the wrong one.
                 if link.control != nil, link.video != nil, link.sound != nil, let hello = waiting.hello {
@@ -308,21 +309,28 @@ public final class FastServer: @unchecked Sendable {
     private final class Visit: @unchecked Sendable { var hello: Data? }
 
     private func begin(_ link: any Link, _ hello: Hello) {
-        current?.end()                                   // told, so two devices do not keep taking the Mac from each other
+        // Only further windows of the same device stay. Whoever else is told, so two devices do not keep taking the Mac from each other.
+        let stays = { (old: (session: FastSession, device: String, window: Int?)) in
+            old.device == hello.deviceName && old.window != nil && hello.window != nil && old.window != hello.window
+        }
+        visits.filter { !stays($0) }.forEach { $0.session.end() }
+        visits.removeAll { !stays($0) }
         let session = FastSession(link, name: hello.deviceName, knowsSizes: hello.knowsSizes, knowsCover: hello.knowsCover, knowsExtras: hello.knowsExtras, knowsCapabilities: speaksCapabilities && hello.knowsCapabilities, screen: makeScreen(), queue: queue)
         session.fingerprint = fingerprint
         session.onStatus = { [weak self] status in Task { @MainActor in self?.onStatus?(status) } }
         session.onProblem = { [weak self] in self?.report($0) }
-        current = session
+        visits.append((session, hello.deviceName, hello.window))
         session.start()
     }
 
+    private func visit(_ link: any Link) -> FastSession? { visits.first { $0.session.link === link }?.session }
+
     private func ended(_ link: any Link) {
         if removePending(link) { link.cancel() }
-        guard current?.link === link else { return }
-        current?.close()
-        current = nil
-        Task { @MainActor in self.onStatus?(FastServerStatus()) }
+        guard let gone = visit(link) else { return }
+        gone.close()
+        visits.removeAll { $0.session === gone }
+        if visits.isEmpty { Task { @MainActor in self.onStatus?(FastServerStatus()) } }
     }
 }
 

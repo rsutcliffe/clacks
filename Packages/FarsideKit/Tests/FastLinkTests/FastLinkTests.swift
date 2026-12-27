@@ -897,6 +897,30 @@ private final class Decoder: @unchecked Sendable {
         #expect(frames.now >= settled + 2)      // the change, and the sharper look at it
     }
 
+    @Test func furtherWindowsOfOneDeviceStayAndTheSameWindowTakesItsOwnPlace() async throws {
+        let key = PairedKey.make(), desktop = FakeDesktop(width: 640, height: 400), ended = Box(0)
+        let server = FastServer(port: 47_984, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        var clients: [FastClient] = []
+        defer { clients.forEach { $0.close() } }
+        func open(_ window: Int) async throws {
+            let client = FastClient(host: "127.0.0.1", port: 47_984, key: key, deviceName: "Vision") { _ in }
+            client.window = window
+            clients.append(client)
+            try await client.connect(timeout: 20)
+            Task { try? await client.waitUntilEnded(); ended.change { $0 += 1 } }
+        }
+        try await open(0)
+        try await open(1)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(ended.now == 0)
+        try await open(1)
+        for _ in 0..<250 where ended.now == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(ended.now == 1)
+    }
+
     @Test func aProofBoundToOneSessionIsNoUseInAnother() {
         let key = PairedKey.make(), print = Data(repeating: 1, count: 32), first = Data(repeating: 2, count: 32), second = Data(repeating: 3, count: 32)
         let bound = Quic.proof(key, fingerprint: print, session: first)
