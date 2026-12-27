@@ -9,7 +9,8 @@ import Observation
     private(set) var isBusy = false
     @ObservationIgnored private var daily: Task<Void, Never>?
 
-    private static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    static let running = HelperVersion(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
+                                       build: Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0)
 
     init() {
         daily = Task { [weak self] in
@@ -28,8 +29,8 @@ import Observation
         do {
             let (data, response) = try await URLSession.shared.data(from: HelperRelease.latest)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure("GitHub did not answer. Try again later.") }
-            available = try HelperRelease.newer(than: Self.current, in: data)
-            message = asked && available == nil ? "This is the newest version, \(Self.current)." : nil
+            available = try HelperRelease.newer(than: Self.running.version, in: data)
+            message = asked && available == nil ? HelperRelease.nothingNewer(than: Self.running) : nil
         } catch {
             if asked { message = "Could not check for updates: \(error.localizedDescription)" }
         }

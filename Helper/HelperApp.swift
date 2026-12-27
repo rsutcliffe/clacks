@@ -57,6 +57,7 @@ private struct Panel: View {
                 Button("Check for Updates") { Task { await updater.check(asked: true) } }.disabled(updater.isBusy)
                 Button("Quit") { NSApp.terminate(nil) }
             }
+            Text("Version \(Updater.running.version) (build \(String(Updater.running.build)))").font(.caption).foregroundStyle(.secondary)
         }
         .padding(16)
         .frame(width: 380)
