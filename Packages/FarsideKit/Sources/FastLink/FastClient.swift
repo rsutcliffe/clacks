@@ -17,6 +17,8 @@ public enum FastEvent: Sendable {
     case filesReady
     /// A sent file can also go to the front Finder window, or be opened.
     case filePlacesReady
+    /// The Mac does not let the helper click and type.
+    case inputBlocked
     /// The helper takes mouse movements and a pencil.
     case preciseReady
     /// The helper can send pictures of the open windows.
@@ -399,6 +401,7 @@ public final class FastClient: @unchecked Sendable {
             switch MessageType(rawValue: type) {
             case .heartbeat: break
             case .clipAck: answerTaken(true)
+            case .health: if payload.first == 0 { onEvent(.inputBlocked) }
             case .pong:
                 if let sent = pinged { pinged = nil; onEvent(.roundTrip(Int((DispatchTime.now().uptimeNanoseconds - sent.uptimeNanoseconds) / 1_000_000))) }
             case .videoConfig:

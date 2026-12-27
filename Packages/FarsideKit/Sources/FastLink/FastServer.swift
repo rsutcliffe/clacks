@@ -23,6 +23,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     func deliver(_ file: URL, to place: FilePlace, done: @escaping @Sendable (URL) -> Void)
     /// Captures at this fraction of full width and height, for a slow link.
     func shrink(_ factor: Double)
+    /// False when the Mac does not let this click and type, which otherwise fails without a word.
+    func takesInput() -> Bool
     /// Whether there is somewhere to play the iPad's microphone.
     var hasMicrophone: Bool { get }
     /// Samples as for sound, or nil when the iPad has stopped speaking.
@@ -90,6 +92,7 @@ extension SharedScreen {
     public func fileFolder() -> URL? { nil }
     public func deliver(_ file: URL, to place: FilePlace, done: @escaping @Sendable (URL) -> Void) { done(file) }
     public func shrink(_ factor: Double) {}
+    public func takesInput() -> Bool { true }
     public var hasMicrophone: Bool { false }
     public func speak(_ data: Data?) {}
     public func showWindow(app: UInt32) {}
@@ -483,6 +486,7 @@ final class FastSession: @unchecked Sendable {
             case .capabilities:
                 theirs = try Capabilities.decode(payload)
                 if theirs.contains(.helperVersion), let version = screen.helperVersion() { send(.helperVersion, Data(version.text.utf8)) }
+                if theirs.contains(.health) { send(.health, Data([screen.takesInput() ? 1 : 0])) }
                 sendLocked()
                 sendDisplays()
                 sendApps()

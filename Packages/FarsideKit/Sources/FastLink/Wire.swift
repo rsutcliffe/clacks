@@ -59,6 +59,7 @@ enum MessageType: UInt8 {
     case ping, pong                           // timing the link, only to a helper that says it answers
     case clipAck                              // the clipboard is set, to a client that knows `quicStreams`
     case filePlace                            // where the next file should end up, only to a helper that says it asks
+    case health                               // one byte: whether the Mac lets the helper click and type
 }
 
 /// Which Clacks Helper is running, or is carried in the app: `1.0 251`, the version and then the build.
@@ -265,7 +266,8 @@ struct Capabilities: OptionSet, Equatable {
     static let quicStreams = Capabilities(rawValue: 1 << 20)
     /// A sent file can go to the front Finder window, or be opened.
     static let filePlaces = Capabilities(rawValue: 1 << 21)
-    static let mine: Capabilities = [.filePlaces, .quicStreams, .ping, .helperVersion, .launcher, .pictures, .compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing, .menus]
+    static let health = Capabilities(rawValue: 1 << 22)
+    static let mine: Capabilities = [.health, .filePlaces, .quicStreams, .ping, .helperVersion, .launcher, .pictures, .compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing, .menus]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }

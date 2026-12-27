@@ -229,6 +229,7 @@ private struct ControlBar: View {
     @AppStorage("barPlace") private var place = 0.5
     @State private var drag: CGPoint?
     @State private var showsWindows = false
+    @State private var showsDoctor = false
     @State private var size = CGSize.zero
     /// Tucked away to a small tab, only when the person says so.
     @AppStorage("barTucked") private var isTucked = false
@@ -375,9 +376,10 @@ private struct ControlBar: View {
 
     /// Which Mac this is. Never scrolls out of sight.
     private var nameItem: some View {
-        MacMenu(current: session.computer, macs: macs, stats: $session.showsStats, open: open) {
+        MacMenu(current: session.computer, macs: macs, stats: $session.showsStats, doctor: { showsDoctor = true }, open: open) {
             face(session.computer.name.onTwoLines, "desktopcomputer").contentShape(.rect)
         }
+        .sheet(isPresented: $showsDoctor) { DoctorSheet(session: session) }
         .buttonStyle(.plain).hoverEffect(.highlight)
         .accessibilityLabel(macs.count > 1 ? "\(session.computer.name), switch to another Mac" : session.computer.name)
     }
@@ -497,6 +499,7 @@ struct MacMenu<Face: View>: View {
     let current: Computer
     let macs: [Computer]
     var stats: Binding<Bool>?
+    var doctor: (() -> Void)?
     let open: (Computer) -> Void
     @ViewBuilder let face: Face
 
@@ -506,6 +509,7 @@ struct MacMenu<Face: View>: View {
                 ForEach(macs.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }) { Text($0.name).tag($0.id) }
             }.pickerStyle(.inline)
             if let stats { Toggle("Connection stats", systemImage: "chart.xyaxis.line", isOn: stats) }
+            if let doctor { Button("Connection Doctor", systemImage: "stethoscope", action: doctor) }
         } label: { face }.menuOrder(.fixed)
     }
 }

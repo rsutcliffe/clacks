@@ -142,6 +142,10 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var filePlace = FilePlace.downloads
     /// Files have been dropped on the Mac's screen and it is being asked where they should go.
     var asksWhereToSend = false
+    /// The Mac does not let its helper click and type.
+    private(set) var inputBlocked = false
+    /// The Connection Doctor is open, so the figures are wanted though their card may not be.
+    @ObservationIgnored var measures = false
     @ObservationIgnored private var dropped: [URL] = []
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var run = 0            // events from an earlier connection are ignored
@@ -357,6 +361,7 @@ import UniformTypeIdentifiers
         takesClips = false
         takesFiles = false
         takesPlaces = false
+        inputBlocked = false
         takesPrecise = false
         takesPictures = false
         windowPictures = [:]
@@ -779,7 +784,13 @@ import UniformTypeIdentifiers
             next.quicPin = fingerprint
             next.quicStreams = streams
             if next != computer { save(next) }
+        case .inputBlocked:
+            inputBlocked = true
+            toast = .failure("Clicks and typing are blocked. Allow Clacks Helper under Accessibility on the Mac.")
         case .helperVersion(let version):
+            if HelperSetup.standing(installed: version, bundled: HelperSetup.bundled) == .older {
+                toast = .success("\(computer.name) has an older Clacks Helper. Update it in this Mac's settings.")
+            }
             var next = computer
             next.helperVersion = version
             if next != computer { save(next) }
@@ -877,9 +888,13 @@ import UniformTypeIdentifiers
             figures.framesPerSecond = frames == 0 ? nil : Int((Double(frames) / seconds).rounded())
             let bytes = (fast?.takeBytes() ?? 0) + (standard?.takeBytes() ?? 0)
             figures.bytesPerSecond = Int(Double(bytes) / seconds)
-            if showsStats, ticks.isMultiple(of: 3) { await timeRoundTrip() }
+            if showsStats || measures, ticks.isMultiple(of: 3) { await timeRoundTrip() }
             ticks += 1
         }
+    }
+
+    func helperAnswers() async -> Bool {
+        await Reach.first(MacRoute.addresses(of: computer), port: Int(Self.helperPort)) != nil
     }
 
     /// Over the link itself where there is one. Otherwise how long the address in use takes to answer a new
