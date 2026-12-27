@@ -8,6 +8,6 @@ if [ -f "$zip" ]; then mv "$zip" "$aside"; trap 'mv "$aside" "$zip"; xcodegen ge
 if grep -rniE 'IntentDescription\(".*mac' App Widgets; then echo "Apple rejects \"Mac\" in an intent description (ITMS-90626)" >&2; exit 1; fi
 xcodegen generate >/dev/null
 xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination 'generic/platform=iOS' -archivePath build/Clacks.xcarchive -jobs 4 -allowProvisioningUpdates -skipPackagePluginValidation archive
-app=build/Clacks.xcarchive/Products/Applications/Farside.app
+app=build/Clacks.xcarchive/Products/Applications/Clacks.app
 if find "$app" -name '*Helper*' -o -name '*.driver' | grep -q .; then echo "Mac code found in $app" >&2; exit 1; fi
 echo "Store archive: build/Clacks.xcarchive"
