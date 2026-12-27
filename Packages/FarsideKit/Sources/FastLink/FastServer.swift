@@ -19,6 +19,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     func setClipboard(_ clip: Clip)
     /// Where files from the iPad are put. Nil if none are taken.
     func fileFolder() -> URL?
+    /// Takes a file that has arrived there to where the iPad asked. `done` gets where it ended up.
+    func deliver(_ file: URL, to place: FilePlace, done: @escaping @Sendable (URL) -> Void)
     /// Whether there is somewhere to play the iPad's microphone.
     var hasMicrophone: Bool { get }
     /// Samples as for sound, or nil when the iPad has stopped speaking.
@@ -84,6 +86,7 @@ extension SharedScreen {
     public func runningApps() -> RunningApps? { nil }
     public func activate(app: UInt32) {}
     public func fileFolder() -> URL? { nil }
+    public func deliver(_ file: URL, to place: FilePlace, done: @escaping @Sendable (URL) -> Void) { done(file) }
     public var hasMicrophone: Bool { false }
     public func speak(_ data: Data?) {}
     public func showWindow(app: UInt32) {}
@@ -274,7 +277,7 @@ public final class FastServer: @unchecked Sendable {
                     // Only the proof opens the way. After it, some things have a stream of their own.
                     let kind = MessageType(rawValue: type)
                     let ownStream = link.control != nil
-                        && (stream === link.bulk && [.clip, .clipboard, .fileStart, .fileData, .fileEnd].contains(kind)
+                        && (stream === link.bulk && [.clip, .clipboard, .filePlace, .fileStart, .fileData, .fileEnd].contains(kind)
                             || stream === link.sound && kind == .mic)
                     guard link.control === stream || ownStream else { removePending(link); link.cancel(); return }
                     if type == MessageType.hello.rawValue, waiting.hello == nil, current?.link !== link { waiting.hello = payload } else { received(type, payload, on: link); return }
@@ -335,6 +338,7 @@ final class FastSession: @unchecked Sendable {
     private var listed: Set<String> = []
     private var isListing = false
     private var incoming: FileTransfer.Incoming?
+    private var filePlace = FilePlace.downloads
     private var micDecoder: SoundCodec.Decoder?
     private var sentArea = Data()
     private let knowsCover: Bool
@@ -436,6 +440,8 @@ final class FastSession: @unchecked Sendable {
                     if micDecoder == nil { micDecoder = SoundCodec.Decoder() }
                     if let data = micDecoder?.decode(payload), !data.isEmpty { screen.speak(data) }
                 }
+            case .filePlace:
+                filePlace = payload.first.flatMap(FilePlace.init) ?? .downloads
             case .fileStart:
                 var r = ByteReader(payload)
                 let id = try r.u32(), size = UInt64(try r.u32()) << 32 | UInt64(try r.u32())
@@ -449,7 +455,17 @@ final class FastSession: @unchecked Sendable {
             case .fileEnd:
                 var r = ByteReader(payload)
                 let id = try r.u32()
-                if let file = incoming, file.id == id { incoming = nil; fileDone(id, file.finish()) }
+                if let file = incoming, file.id == id {
+                    incoming = nil
+                    let place = filePlace
+                    filePlace = .downloads
+                    let name = file.finish()
+                    guard let name, place != .downloads, let folder = screen.fileFolder() else { fileDone(id, name); break }
+                    screen.deliver(folder.appending(path: name), to: place) { [weak self, queue] url in
+                        // The folder comes back with the name, after a slash, so the iPad can say where it went.
+                        queue.async { self?.fileDone(id, url.lastPathComponent + "/" + url.deletingLastPathComponent().lastPathComponent) }
+                    }
+                }
             case .clip:
                 screen.setClipboard(try Clip.decode(payload))
                 if theirs.contains(.quicStreams) { send(.clipAck, Data()) }

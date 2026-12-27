@@ -3,7 +3,7 @@ import Tunnel
 import UniformTypeIdentifiers
 
 /// Shows a Mac's home folder in the Files app.
-final class FilesExtension: NSObject, NSFileProviderReplicatedExtension, @unchecked Sendable {
+final class FilesExtension: NSObject, NSFileProviderReplicatedExtension, NSFileProviderThumbnailing, @unchecked Sendable {
     private let mac: MacLink
 
     required init(domain: NSFileProviderDomain) {
@@ -20,7 +20,7 @@ final class FilesExtension: NSObject, NSFileProviderReplicatedExtension, @unchec
         let mac = mac
         let task = Task {
             do { try await body(mac, progress); progress.completedUnitCount = progress.totalUnitCount }
-            catch { failed(Self.spoken(error)) }
+            catch { await mac.failed(error); failed(Self.spoken(error)) }
         }
         progress.cancellationHandler = { task.cancel() }
         return progress
@@ -110,6 +110,23 @@ final class FilesExtension: NSObject, NSFileProviderReplicatedExtension, @unchec
         } failed: { done($0) }
     }
 
+    func fetchThumbnails(for itemIdentifiers: [NSFileProviderItemIdentifier], requestedSize size: CGSize,
+                         perThumbnailCompletionHandler: @escaping (NSFileProviderItemIdentifier, Data?, (any Error)?) -> Void,
+                         completionHandler: @escaping ((any Error)?) -> Void) -> Progress {
+        nonisolated(unsafe) let each = perThumbnailCompletionHandler
+        nonisolated(unsafe) let done = completionHandler
+        return work(Int64(itemIdentifiers.count)) { mac, progress in
+            for id in itemIdentifiers {
+                try Task.checkCancellation()
+                // One that cannot be made is left with its plain icon.
+                do { each(id, try await mac.files().thumbnail(try await mac.path(id), size: Int(max(size.width, size.height))), nil) }
+                catch { await mac.failed(error); each(id, nil, Self.spoken(error)) }
+                progress.completedUnitCount += 1
+            }
+            done(nil)
+        } failed: { done($0) }
+    }
+
     func enumerator(for container: NSFileProviderItemIdentifier, request: NSFileProviderRequest) throws -> any NSFileProviderEnumerator {
         // The Mac's Trash is its own business.
         guard container != .trashContainer else { throw NSFileProviderError(.noSuchItem) }
@@ -130,7 +147,10 @@ private final class FolderList: NSObject, NSFileProviderEnumerator, @unchecked S
             do {
                 if container != .workingSet { observer.didEnumerate(try await mac.children(container)) }
                 observer.finishEnumerating(upTo: nil)
-            } catch { observer.finishEnumeratingWithError(FilesExtension.spoken(error)) }
+            } catch {
+                await mac.failed(error)
+                observer.finishEnumeratingWithError(FilesExtension.spoken(error))
+            }
         }
     }
 

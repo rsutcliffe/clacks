@@ -52,6 +52,12 @@ struct ViewerView: View {
         .confirmationDialog("Install Clacks Helper on \(session.computer.name)?", isPresented: $session.asksToInstallHelper, titleVisibility: .visible) {
             Button("Install") { session.installHelper() }
         } message: { Text(HelperSetup.whatHappens) }
+        .alert("Send to \(session.computer.name)", isPresented: $session.asksWhereToSend) {
+            Button("Downloads") { session.sendDropped(to: .downloads) }
+            Button("Front Finder window") { session.sendDropped(to: .frontWindow) }
+            Button("Open it on the Mac") { session.sendDropped(to: .open) }
+            Button("Cancel", role: .cancel) { session.sendDropped(to: nil) }
+        }
         .alert("Password for \(session.computer.name)", isPresented: asking(.password)) {
             SecureField("Mac password", text: $password)
             Button("Cancel", role: .cancel) { password = "" }

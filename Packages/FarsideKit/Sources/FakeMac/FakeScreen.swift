@@ -219,6 +219,10 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     public var hasMicrophone = false
     public func speak(_ data: Data?) { if let data { desktop.note("heard \(data.count > 0)") } else { desktop.note("microphone off") } }
     public func fileFolder() -> URL? { folder }
+    public func deliver(_ file: URL, to place: FilePlace, done: @escaping @Sendable (URL) -> Void) {
+        desktop.note("deliver \(place) \(file.lastPathComponent)")
+        done(file)
+    }
 
     public func newClip() -> Clip? {
         if let clip = desktop.takeCopied() { return clip }

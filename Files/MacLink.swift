@@ -18,15 +18,10 @@ actor MacLink {
 
     func close() { tunnel?.close(); tunnel = nil }
 
-    /// Makes sure of the connection first, and makes a new one if the old one has gone.
+    /// The connection in use, or a new one if that has gone.
     func files() async throws -> MacFiles {
-        if let old = tunnel {
-            if (try? await old.run("true")) != nil { return MacFiles(old) }
-            old.close()
-            // Another request may have made a new one while this one was waiting. That one is left alone.
-            if tunnel === old { tunnel = nil }
-        }
-        if let tunnel { return MacFiles(tunnel) }
+        if let tunnel, tunnel.isOpen { return MacFiles(tunnel) }
+        close()
         let opening = opening ?? Task { [domain] in
             guard let mac = try FilesMac.read(domain) else { throw NSFileProviderError(.notAuthenticated) }
             return try await mac.connect()
@@ -36,6 +31,11 @@ actor MacLink {
         let made = try await opening.value
         tunnel = made
         return MacFiles(made)
+    }
+
+    /// A connection can be dead without this end having heard. One that fails a request is not used again.
+    func failed(_ error: any Error) {
+        if case TunnelError.closed = error { close() }
     }
 
     private func keep() { if let saved { try? JSONEncoder().encode(names.paths).write(to: saved, options: .atomic) } }

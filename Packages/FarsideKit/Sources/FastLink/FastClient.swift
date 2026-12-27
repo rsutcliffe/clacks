@@ -15,6 +15,8 @@ public enum FastEvent: Sendable {
     case clipsReady
     /// The helper takes files.
     case filesReady
+    /// A sent file can also go to the front Finder window, or be opened.
+    case filePlacesReady
     /// The helper takes mouse movements and a pencil.
     case preciseReady
     /// The helper can send pictures of the open windows.
@@ -190,8 +192,9 @@ public final class FastClient: @unchecked Sendable {
     }
     private var micEncoder: SoundCodec.Encoder?
 
-    /// Only after `filesReady`, and one at a time. Returns the name the Mac saved it under.
-    public func send(file url: URL) async throws -> String {
+    /// Only after `filesReady`, and one at a time. Returns the name the Mac saved it under. With a `place` other
+    /// than Downloads, which needs `filePlacesReady`, the name is followed by a slash and the folder it went to.
+    public func send(file url: URL, to place: FilePlace = .downloads) async throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let size = try handle.seekToEnd()
@@ -200,6 +203,7 @@ public final class FastClient: @unchecked Sendable {
         let id = UInt32.random(in: 1 ... .max)
         var start = ByteWriter()
         start.u32(id); start.u32(UInt32(size >> 32)); start.u32(UInt32(truncatingIfNeeded: size)); start.bytes(Data(url.lastPathComponent.utf8))
+        if place != .downloads { try await sent(.filePlace, Data([place.rawValue])) }
         try await sent(.fileStart, start.data)
         while let piece = try handle.read(upToCount: FileTransfer.chunk), !piece.isEmpty {
             try Task.checkCancellation()
@@ -437,6 +441,7 @@ public final class FastClient: @unchecked Sendable {
                 if !theirs.contains(.helperVersion) { onEvent(.helperVersion(nil)) }
                 if theirs.contains(.clips) { onEvent(.clipsReady) }
                 if theirs.contains(.files) { onEvent(.filesReady) }
+                if theirs.contains([.files, .filePlaces]) { onEvent(.filePlacesReady) }
                 if theirs.contains(.precise) { onEvent(.preciseReady) }
                 if theirs.contains(.pictures) { onEvent(.picturesReady) }
                 if theirs.contains(.launcher) { onEvent(.launcherReady) }

@@ -143,6 +143,10 @@ targets:
     type: application
     platform: macOS
     sources: [Helper, Shared]
+    entitlements:
+      path: Helper/ClacksHelper.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true      # asking Finder for its front folder
     dependencies:
       - { package: FarsideKit, product: FastLink }
       - { target: FarsideMicrophone, embed: true, link: false, copy: { destination: resources } }
@@ -163,6 +167,7 @@ targets:
         LSApplicationCategoryType: public.app-category.utilities
         LSUIElement: true
         NSLocalNetworkUsageDescription: Clacks Helper lets your paired iPad find and use this Mac.
+        NSAppleEventsUsageDescription: Clacks Helper asks Finder which folder is in front, to put a file from your iPad there.
         NSBonjourServices: [_farside._tcp]
   FarsideMicrophone:
     type: bundle

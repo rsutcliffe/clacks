@@ -1,5 +1,10 @@
 import Foundation
 
+/// Where a file sent from the iPad ends up. It arrives in Downloads either way.
+public enum FilePlace: UInt8, Sendable {
+    case downloads, frontWindow, open
+}
+
 /// One file at a time, from the iPad into a folder on the Mac, in pieces so that typing is not held up.
 enum FileTransfer {
     static let chunk = 256 * 1024

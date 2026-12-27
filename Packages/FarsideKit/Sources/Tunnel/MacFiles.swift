@@ -1,4 +1,5 @@
 import Foundation
+import RFB
 
 public struct MacFile: Sendable, Equatable {
     public let name: String
@@ -26,12 +27,13 @@ public struct MacFiles: Sendable {
     static func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
     private func path(_ relative: String) -> String { relative.isEmpty ? root : root + "/" + Self.quoted(relative) }
 
-    // %p is the kind and permissions, %z the size, %m when it changed. A slash cannot be part of a name.
-    private static let format = "-exec /usr/bin/stat -L -f '%p/%z/%m/%N' {} +"
+    // %p is the kind and permissions, %z the size, %m when it changed. A name may hold a new line but never a
+    // slash, so a slash and a new line can only be the end of one file's entry.
+    private static let format = "-exec /usr/bin/stat -L -f '%p/%z/%m/%N/' {} +"
 
     static func parse(_ output: Data) -> [MacFile] {
-        String(decoding: output, as: UTF8.self).split(separator: "\n").compactMap { line in
-            let parts = line.split(separator: "/", omittingEmptySubsequences: false)
+        String(decoding: output, as: UTF8.self).components(separatedBy: "/\n").compactMap { record in
+            let parts = record.split(separator: "/", omittingEmptySubsequences: false)
             guard parts.count >= 4, let mode = Int(parts[0], radix: 8), let size = Int(parts[1]), let time = TimeInterval(parts[2]) else { return nil }
             let name = String(parts.last!)
             return name.isEmpty ? nil : MacFile(name: name, isFolder: mode & 0o170000 == 0o040000, size: size, modified: Date(timeIntervalSince1970: time))
@@ -50,20 +52,20 @@ public struct MacFiles: Sendable {
         Self.parse(try await tunnel.run("/usr/bin/find \(path(file)) -maxdepth 0 \(Self.format)")).first
     }
 
+    /// One command sends the whole file.
     public func download(_ file: String, to url: URL, progress: @Sendable (Int) -> Void = { _ in }) async throws {
         try Data().write(to: url)
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         var done = 0
-        while true {
-            try Task.checkCancellation()
-            let piece = try await tunnel.run("/usr/bin/tail -c +\(done + 1) \(path(file)) | /usr/bin/head -c \(Self.chunk)", seconds: 60)
+        let stream = try await tunnel.converse("/bin/cat \(path(file))")
+        defer { stream.close() }
+        while let piece = try await Self.watched(stream, { try await Self.next(stream) }) {
             try handle.write(contentsOf: piece)
             done += piece.count
             progress(done)
-            if piece.count < Self.chunk { break }
         }
-        // A pipe reports success even when `tail` could not read, so the length is what tells.
+        // The stream ends the same way when `cat` could not read, so the length is what tells.
         guard try await info(file)?.size == done else { throw TunnelError.commandFailed(1) }
     }
 
@@ -71,12 +73,22 @@ public struct MacFiles: Sendable {
     public func upload(_ url: URL, to file: String, replacing: Bool) async throws {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        let size = Int(try handle.seekToEnd())
+        try handle.seek(toOffset: 0)
         let part = path(file + ".farside-part")
         do {
             _ = try await tunnel.run(": > \(part)")
-            while let piece = try handle.read(upToCount: Self.chunk), !piece.isEmpty {
-                try Task.checkCancellation()
-                _ = try await tunnel.run("/bin/cat >> \(part)", input: piece, seconds: 60)
+            if size > 0 {
+                // `head` stops by itself after the last byte, so the end does not have to be signalled.
+                let stream = try await tunnel.converse("/usr/bin/head -c \(size) > \(part)")
+                defer { stream.close() }
+                var sent = 0
+                while sent < size, let piece = try handle.read(upToCount: min(Self.chunk, size - sent)), !piece.isEmpty {
+                    try await Self.watched(stream) { await withCheckedContinuation { done in stream.write(piece) { done.resume() } } }
+                    sent += piece.count
+                }
+                _ = try await Self.watched(stream) { try await Self.next(stream) }      // it has finished writing
+                guard try await info(file + ".farside-part")?.size == size else { throw TunnelError.commandFailed(1) }
             }
             let check = replacing ? "" : "[ ! -e \(path(file)) ] && "
             // Saving through a link changes the file it points to, and leaves the link.
@@ -86,6 +98,30 @@ public struct MacFiles: Sendable {
             _ = try? await tunnel.run("/bin/rm -f \(part)")
             throw error
         }
+    }
+
+    /// The next bytes, or nil once the command has ended.
+    private static func next(_ stream: any ByteTransport) async throws -> Data? {
+        do { return try await stream.read() } catch RFBError.closed { return nil }
+    }
+
+    /// Closes the stream if a step takes a minute, or the work is called off, so that nothing waits for ever.
+    private static func watched<T: Sendable>(_ stream: any ByteTransport, _ step: () async throws -> T) async throws -> T {
+        let late = Task { try await Task.sleep(for: .seconds(60)); stream.close() }
+        defer { late.cancel() }
+        let result = try await withTaskCancellationHandler { try await step() } onCancel: { stream.close() }
+        try Task.checkCancellation()
+        return result
+    }
+
+    /// A small picture of a file, made by the Mac. Nil when the Mac can make none.
+    public func thumbnail(_ file: String, size: Int) async throws -> Data? {
+        let source = path(file), size = min(max(size, 16), 512)
+        // `sips` does pictures. Quick Look does most other things.
+        let command = "d=$(/usr/bin/mktemp -d) || exit 1; /usr/bin/sips -s format jpeg -Z \(size) \(source) --out \"$d/t.jpg\" >/dev/null 2>&1; "
+            + "[ -s \"$d/t.jpg\" ] || /usr/bin/qlmanage -t -s \(size) -o \"$d\" \(source) >/dev/null 2>&1; /bin/cat \"$d\"/* 2>/dev/null; /bin/rm -rf \"$d\""
+        let made = try await tunnel.run(command, seconds: 30)
+        return made.isEmpty ? nil : made
     }
 
     public func makeFolder(_ folder: String) async throws { _ = try await tunnel.run("/bin/mkdir \(path(folder))") }

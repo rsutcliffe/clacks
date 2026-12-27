@@ -171,6 +171,20 @@ private final class Pixels: @unchecked Sendable {
         try await files.trash("other")
         #expect(try FileManager.default.contentsOfDirectory(atPath: bin.path).count == 1)
         #expect(try await files.list("").map(\.name) == ["a folder"])
+
+        // A new line in a name, and nothing at all in a file.
+        let lines = "two\nlines\n"
+        try Data().write(to: source)
+        try await files.upload(source, to: lines, replacing: false)
+        #expect(try await files.list("").map(\.name).sorted() == ["a folder", lines])
+        #expect(try await files.info(lines)?.size == 0)
+        try await files.download(lines, to: back)
+        #expect(try Data(contentsOf: back).isEmpty)
+
+        // The Mac makes a small picture of a picture.
+        let picture = root.appending(path: "picture.png")
+        try FileManager.default.copyItem(atPath: "/System/Library/CoreServices/DefaultDesktop.heic", toPath: picture.path)
+        #expect((try await files.thumbnail("picture.png", size: 64))?.isEmpty == false)
     }
 
     @Test func screenSharingAndCommandsThroughTheTunnel() async throws {
