@@ -116,7 +116,7 @@ private struct StatsCard: View {
                 Button { session.showsStats = false } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(minWidth: 44, minHeight: 32).contentShape(.rect) }
                     .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel("Hide connection stats")
             }
-            row("Route", session.route.map { $0 == .fast ? "Helper, encrypted" : $0 == .secure ? "Screen Sharing, encrypted" : "Screen Sharing, not encrypted" })
+            row("Route", session.routeText)
             row("Frames a second", session.figures.framesPerSecond.map(String.init) ?? "0")
             row("Receiving", session.figures.bytesPerSecond.map { "\(Int64($0).formatted(.byteCount(style: .binary)))/s" })
             row("Picture", session.size.width > 0 ? "\(Int(session.size.width)) by \(Int(session.size.height))".replacing(",", with: "") : nil)

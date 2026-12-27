@@ -78,6 +78,8 @@ public final class FastClient: @unchecked Sendable {
     private let streams: Bool
     /// Set when the Mac was found by looking nearby, and is reached through its announcement and not an address.
     private let nearby: NWEndpoint?
+    /// The cable's interface, to which the connection is then held.
+    private let cable: NWInterface?
     private let deviceName: String
     private let queue = DispatchQueue(label: "farside.client", qos: .userInteractive)
     private let onEvent: @Sendable (FastEvent) -> Void
@@ -111,8 +113,8 @@ public final class FastClient: @unchecked Sendable {
 
     /// With `quic`, the fingerprint the helper gave on an earlier visit, it connects that way instead.
     /// `streams` says the helper takes the extra stream and the bound proof, as `.quic` said on an earlier visit.
-    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, quic: Data? = nil, streams: Bool = false, nearby: NWEndpoint? = nil, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
-        self.host = host; self.port = port; self.key = key; pin = quic; self.streams = streams; self.nearby = nearby
+    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, quic: Data? = nil, streams: Bool = false, nearby: NWEndpoint? = nil, cable: NWInterface? = nil, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
+        self.host = host; self.port = port; self.key = key; pin = quic; self.streams = streams; self.nearby = nearby; self.cable = cable
         self.deviceName = deviceName
         self.onEvent = onEvent
     }
@@ -322,7 +324,8 @@ public final class FastClient: @unchecked Sendable {
 
     private func beginTCP() {
         let parameters = linkParameters(keys: [key])
-        parameters.includePeerToPeer = nearby != nil
+        parameters.includePeerToPeer = nearby != nil && cable == nil
+        parameters.requiredInterface = cable
         let connection = NWConnection(to: nearby ?? .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!), using: parameters)
         self.connection = connection
         link = connection
@@ -553,9 +556,10 @@ extension FastClient {
         return nil
     }
 
-    private static func answers(_ endpoint: NWEndpoint, key: PairedKey, timeout: Double) async -> Bool {
+    static func answers(_ endpoint: NWEndpoint, key: PairedKey, timeout: Double, through interface: NWInterface? = nil) async -> Bool {
         let parameters = linkParameters(keys: [key])
-        parameters.includePeerToPeer = true
+        parameters.includePeerToPeer = interface == nil
+        parameters.requiredInterface = interface
         let connection = NWConnection(to: endpoint, using: parameters)
         let queue = DispatchQueue(label: "farside.answers")
         return await withCheckedContinuation { continuation in

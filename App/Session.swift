@@ -144,6 +144,11 @@ import UniformTypeIdentifiers
     var asksWhereToSend = false
     /// The Mac does not let its helper click and type.
     private(set) var inputBlocked = false
+    /// Connected by a cable rather than a network.
+    private(set) var overCable = false
+    var routeText: String? {
+        route.map { $0 == .fast ? (overCable ? "Helper over the cable, encrypted" : "Helper, encrypted") : $0 == .secure ? "Screen Sharing, encrypted" : "Screen Sharing, not encrypted" }
+    }
     /// The Connection Doctor is open, so the figures are wanted though their card may not be.
     @ObservationIgnored var measures = false
     @ObservationIgnored private var dropped: [URL] = []
@@ -711,10 +716,15 @@ import UniformTypeIdentifiers
         // QUIC first where the helper has offered it, then the first way in: some networks let nothing else through.
         var ways: [Data?] = computer.quicPin.map { [$0, nil] } ?? [nil]
         var nearby: NWEndpoint?, looksNearby = UserDefaults.standard.bool(forKey: "directWireless")
+        // A cable to the Mac, where there is one, comes before any network.
+        var cable: NWInterface?
+        let usual = ways
+        overCable = false
+        if let found = await Cable.find(key: key) { nearby = found.endpoint; cable = found.interface; ways = [nil] }
         while true {
             guard self.run == run else { throw CancellationError() }
             let pin = ways.isEmpty ? nil : ways.removeFirst()
-            let client = FastClient(host: host, port: Self.helperPort, key: key, quic: pin, streams: computer.quicStreams == true, nearby: nearby, deviceName: UIDevice.current.name) { [weak self] event in
+            let client = FastClient(host: host, port: Self.helperPort, key: key, quic: pin, streams: computer.quicStreams == true, nearby: nearby, cable: cable, deviceName: UIDevice.current.name) { [weak self] event in
                 if case .frame(let sample) = event { video.recorder?.add(sample); video.decoder.decode(sample); return }        // straight to the decoder, never through the main thread
                 if case .sound(let data) = event { video.recorder?.add(sound: data); sound.add(data); return }
                 DispatchQueue.main.async { if let self, self.run == run { self.received(event) } }
@@ -737,8 +747,12 @@ import UniformTypeIdentifiers
             }
             fast = client
             do {
-                try await client.connect(timeout: nearby != nil ? 8 : pin == nil ? 3 : 1.5)
+                try await client.connect(timeout: cable != nil ? 3 : nearby != nil ? 8 : pin == nil ? 3 : 1.5)
+                overCable = cable != nil
                 break
+            } catch where cable != nil && !Task.isCancelled {
+                client.close()
+                cable = nil; nearby = nil; ways = usual
             } catch where !ways.isEmpty && !Task.isCancelled {
                 client.close()
             } catch where looksNearby && !Task.isCancelled {

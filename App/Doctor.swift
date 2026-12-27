@@ -12,7 +12,7 @@ struct DoctorSheet: View {
         NavigationStack {
             List {
                 Section("Connection") {
-                    row("Route", session.route.map { $0 == .fast ? "Helper, encrypted" : $0 == .secure ? "Screen Sharing, encrypted" : "Screen Sharing, not encrypted" })
+                    row("Route", session.routeText)
                     row("Picture", session.size.width > 0 ? "\(Int(session.size.width)) by \(Int(session.size.height))".replacing(",", with: "") : nil)
                     row("Helper", HelperSetup.standing(installed: session.computer.helperVersion, bundled: HelperSetup.bundled).rawValue)
                 }
