@@ -42,6 +42,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     /// Set while one app's window is shown on its own.
     private var alone: (app: UInt32, window: CGWindowID, frame: CGRect)?
     private var tuned = (rate: 60, fullColour: false, highRange: false)
+    private var shrunk = 1.0
 
     /// Stands in the list of screens for one that is made when it is chosen.
     private static let extraScreen = CGDirectDisplayID.max
@@ -61,7 +62,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             width = max(Int(window.frame.width * density), 2)
             height = max(Int(window.frame.height * density), 2)
         }
-        let scale = min(1, Double(FastPicture.longestEdge) / Double(max(width, height)))
+        let scale = min(1, Double(FastPicture.longestEdge) / Double(max(width, height))) * lock.withLock { shrunk }
         let c = SCStreamConfiguration()
         c.width = Int(Double(width) * scale) / 2 * 2
         c.height = Int(Double(height) * scale) / 2 * 2
@@ -150,6 +151,11 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
             size = (0, 0)                     // the same size, but captured differently
             followResolution()
         }
+    }
+
+    func shrink(_ factor: Double) {
+        lock.withLock { shrunk = factor }
+        Task { @MainActor in followResolution() }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
