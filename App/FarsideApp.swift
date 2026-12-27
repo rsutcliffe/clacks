@@ -32,6 +32,8 @@ struct Root: View {
     @State private var session: Session?
     /// A shell, on its own or over the screen being viewed.
     @State private var terminal: TerminalSession?
+    /// The Mac whose files are being searched.
+    @State private var finding: Computer?
     @State private var isUnlocked = false
     @State private var lockProblem: String?
     /// Asked for while locked. Opened once the person has been recognised.
@@ -44,15 +46,16 @@ struct Root: View {
     private var isLocked: Bool { needsUnlock && !isUnlocked }
 
     var body: some View {
-        ComputersView(store: store, discovery: discovery, isCovered: session != nil || terminal != nil, connect: open, terminal: openTerminal)
+        ComputersView(store: store, discovery: discovery, isCovered: session != nil || terminal != nil || finding != nil, connect: open, terminal: openTerminal, files: openFiles)
         // Not `item:`, which would close and open the whole screen again when switching Macs.
-        .fullScreenCover(isPresented: Binding(get: { session != nil || terminal != nil }, set: { if !$0 { close() } })) {
+        .fullScreenCover(isPresented: Binding(get: { session != nil || terminal != nil || finding != nil }, set: { if !$0 { close() } })) {
             ZStack {
                 Color(red: 0.055, green: 0.06, blue: 0.075).ignoresSafeArea()
                 if let session {
                     ViewerView(session: session, macs: store.computers, open: open, close: close, openTerminal: { openTerminal(session.computer) })
                         .id(session.id).accessibilityHidden(terminal != nil)
                 }
+                if let finding { FindFilesScreen(computer: finding, close: close) }
                 if let terminal { TerminalScreen(session: terminal, close: closeTerminal).id(terminal.id) }
             }
             .overlay { cover }
@@ -130,13 +133,19 @@ struct Root: View {
 
     private func show(_ computer: Computer) {
         closeTerminal()
+        finding = nil
         session?.stop()
         let next = Session(computer, store: store, window: opened?.number ?? 0, display: computer.id == opened?.mac ? opened?.display : nil)
         session = next
         next.start()
     }
 
-    private func close() { closeTerminal(); session?.stop(); session = nil }
+    private func close() { closeTerminal(); finding = nil; session?.stop(); session = nil }
+
+    private func openFiles(_ computer: Computer) {
+        guard !isLocked else { return }
+        allowed(computer) { finding = $0 }
+    }
 
     private func openTerminal(_ computer: Computer) {
         guard !isLocked, terminal == nil else { return }

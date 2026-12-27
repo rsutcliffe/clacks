@@ -7,6 +7,7 @@ struct ComputersView: View {
     let isCovered: Bool
     let connect: (Computer) -> Void
     let terminal: (Computer) -> Void
+    let files: (Computer) -> Void
 
     @State private var editing: Computer?
     @State private var showsSettings = false
@@ -55,7 +56,7 @@ struct ComputersView: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 320, maximum: 460), spacing: 20, alignment: .top)], spacing: 20) {
                             ForEach(store.computers) { computer in
                                 Card(computer: computer, picture: store.lastScreen(computer.id), status: Discovery.status(of: computer, in: discovery.found), route: route(to: computer), isBlurred: computer.isBlurred(byDefault: blursByDefault),
-                                     connect: { connect(computer) }, edit: { editing = computer }, terminal: { terminal(computer) }, blur: { toggleBlur(computer) }) {
+                                     connect: { connect(computer) }, edit: { editing = computer }, terminal: { terminal(computer) }, files: { files(computer) }, blur: { toggleBlur(computer) }) {
                                     Session.wake(computer, among: store.computers)
                                     toast = .success("Asked \(computer.name) to wake")
                                 }
@@ -167,6 +168,7 @@ private struct Card: View {
     let connect: () -> Void
     let edit: () -> Void
     let terminal: () -> Void
+    let files: () -> Void
     let blur: () -> Void
     let wake: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
@@ -216,11 +218,11 @@ private struct Card: View {
                 .lineLimit(textSize.isAccessibilitySize ? nil : 1)
                 RowOrStack(spacing: 8) {
                     if route == .unreachable || (route == nil && status == .unseen), computer.hardwareAddresses?.isEmpty == false {
-                        Button(action: wake) { Image(systemName: "power").font(.subheadline.weight(.medium)).frame(minWidth: 24, minHeight: 24) }
-                            .buttonStyle(.bordered).buttonBorderShape(.capsule).accessibilityLabel("Wake \(computer.name)")
+                        icon("power", wake).accessibilityLabel("Wake \(computer.name)")
                     }
                     action("Terminal", "terminal", terminal).accessibilityLabel("Terminal on \(computer.name)")
-                    action("Details", "info.circle", edit).accessibilityLabel("Details for \(computer.name)")
+                    action("Files", "doc.text.magnifyingglass", files).accessibilityLabel("Find files on \(computer.name)")
+                    icon("info.circle", edit).accessibilityLabel("Details for \(computer.name)")
                 }
                 .padding(.top, 8)
             }
@@ -232,6 +234,11 @@ private struct Card: View {
         .background(Color(.secondarySystemBackground))
         .clipShape(.rect(cornerRadius: 22))
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.primary.opacity(0.08)) }
+    }
+
+    private func icon(_ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Image(systemName: symbol).font(.subheadline.weight(.medium)).frame(minWidth: 24, minHeight: 24) }
+            .buttonStyle(.bordered).buttonBorderShape(.capsule)
     }
 
     private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {

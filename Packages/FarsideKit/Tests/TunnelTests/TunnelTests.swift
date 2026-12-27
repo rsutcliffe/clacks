@@ -358,3 +358,20 @@ private final class Pixels: @unchecked Sendable {
     }
 }
 #endif
+
+@Test func aSearchReplyKeepsOnlyFilesThatAreNotHidden() {
+    let reply = """
+    /Users/a b
+    100644/5/100//Users/a b/Documents/tax 2025.pdf/
+    40755/96/100//Users/a b/Documents/tax/
+    100644/1/100//Users/a b/.cache/tax/
+    100644/1/100//Users/a b/Library/tax.plist/
+    100644/1/100//Users/other/tax/
+    100644/7/100//Users/a b/two
+    lines.txt/
+
+    """
+    let found = MacFiles.found(Data(reply.utf8))
+    #expect(found.map(\.path) == ["Documents/tax 2025.pdf", "two\nlines.txt"])
+    #expect(found.first?.file.name == "tax 2025.pdf" && found.first?.file.size == 5)
+}
