@@ -197,70 +197,89 @@ private struct Card: View {
             .overlay(alignment: .topTrailing) {
                 if picture != nil {
                     Button(action: blur) {
-                        Image(systemName: isBlurred ? "eye.slash.fill" : "eye.fill").font(.body).dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                            .frame(width: 44, height: 44).background(.regularMaterial, in: .circle)
+                        // A padlock, as unblurring asks who you are. Drawn smaller than the area that takes the tap.
+                        Image(systemName: isBlurred ? "lock.fill" : "lock.open.fill").font(.footnote.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                            .frame(width: 32, height: 32).background(.regularMaterial, in: .circle)
+                            .frame(width: 44, height: 44).contentShape(.circle)
                     }
-                    .buttonStyle(.plain).hoverEffect(.highlight).padding(8)
+                    .buttonStyle(.plain).hoverEffect(.highlight).padding(4)
                     .accessibilityLabel(isBlurred ? "Show the picture of \(computer.name)" : "Blur the picture of \(computer.name)")
                 }
             }
-            Rectangle().fill(badge?.colour ?? .clear).frame(height: 3).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(computer.name).font(.title3.weight(.semibold)).lineLimit(2)
-                if let condition {
+                // One line each, so that every card is the same height. The largest text sizes may wrap.
+                Group {
+                    Text(computer.name).font(.title3.weight(.semibold)).minimumScaleFactor(0.85)
                     Label(condition.words, systemImage: condition.symbol).font(.subheadline).foregroundStyle(.secondary)
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
                 }
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
-                RowOrStack(spacing: 10) {
+                .lineLimit(textSize.isAccessibilitySize ? nil : 1)
+                RowOrStack(spacing: 8) {
                     if route == .unreachable || (route == nil && status == .unseen), computer.hardwareAddresses?.isEmpty == false {
-                        action("Wake", "power", wake).accessibilityLabel("Wake \(computer.name)")
+                        Button(action: wake) { Image(systemName: "power").font(.subheadline.weight(.medium)).frame(minWidth: 24, minHeight: 24) }
+                            .buttonStyle(.bordered).buttonBorderShape(.capsule).accessibilityLabel("Wake \(computer.name)")
                     }
                     action("Terminal", "terminal", terminal).accessibilityLabel("Terminal on \(computer.name)")
                     action("Details", "info.circle", edit).accessibilityLabel("Details for \(computer.name)")
                 }
-                .padding(.top, 10)
+                .padding(.top, 8)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
+            .padding(16)
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(Color(.secondarySystemBackground))
-        .clipShape(.rect(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.1)) }
+        .clipShape(.rect(cornerRadius: 22))
+        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.primary.opacity(0.08)) }
     }
 
     private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Label(title, systemImage: symbol).lineLimit(1).frame(maxWidth: .infinity, minHeight: 30) }
-            .buttonStyle(.bordered)
+        Button(action: run) { Label(title, systemImage: symbol).font(.subheadline.weight(.medium)).lineLimit(1).frame(maxWidth: .infinity, minHeight: 24) }
+            .buttonStyle(.bordered).buttonBorderShape(.capsule)
     }
 
     private var badge: RouteBadge.Badge? {
-        switch route {
-        case .local: .init(words: "Local network", symbol: "wifi", colour: .green)
-        case .mesh: .init(words: MacRoute.meshName(of: computer), symbol: "globe", colour: .blue)
-        case .unreachable: .init(words: "Not reachable", symbol: "moon.zzz", colour: .gray)
-        case nil: nil
+        route.map { route in
+            let words = CardWords.badge(route, meshName: MacRoute.meshName(of: computer))
+            return switch route {
+            case .local: .init(words: words, symbol: "wifi", colour: .green)
+            case .mesh: .init(words: words, symbol: "globe", colour: .blue)
+            case .unreachable: .init(words: words, symbol: "moon.zzz.fill", colour: .gray)
+            }
         }
     }
 
-    /// What the badge does not already say.
-    private var condition: (words: String, symbol: String)? {
-        let away = MacRoute.meshAddresses(of: computer).isEmpty ? "" : " · also on \(MacRoute.meshName(of: computer))"
+    private var condition: (words: String, symbol: String) {
+        CardWords.condition(status: status, route: route, mesh: MacRoute.meshAddresses(of: computer).isEmpty ? nil : MacRoute.meshName(of: computer))
+    }
+
+    private var detail: String {
+        guard let last = computer.lastUsed else { return computer.host }
+        return "Used \(last.formatted(.relative(presentation: .named)))"
+    }
+}
+
+/// What a card says about reaching its Mac, short enough for one line.
+enum CardWords {
+    static func badge(_ route: MacRoute, meshName: String) -> String {
+        switch route { case .local: "Local"; case .mesh: meshName; case .unreachable: "Offline" }
+    }
+
+    /// What the badge does not already say. `mesh` names the other way to it, where there is one.
+    static func condition(status: Discovery.Status?, route: MacRoute?, mesh: String?) -> (words: String, symbol: String) {
+        let away = route == .mesh ? "" : mesh.map { " · \($0)" } ?? ""
         switch status {
         case .helperReady: return ("Helper ready" + away, "bolt.fill")
         case .online: return ("Screen Sharing" + away, "display")
         default: break
         }
         return switch route {
-        case .local: ("Answers on this network" + away, "checkmark.circle")
-        case .mesh: ("Away from this network", "checkmark.circle")
-        default: nil
+        case .local: ("Online" + away, "checkmark.circle")
+        case .mesh: ("Remote", "checkmark.circle")
+        case .unreachable: ("Asleep or off", "powersleep")
+        case nil: ("Checking", "ellipsis.circle")
         }
-    }
-
-    private var detail: String {
-        guard let last = computer.lastUsed else { return computer.host }
-        return "Used \(last.formatted(.relative(presentation: .named)))"
     }
 }
 
@@ -270,11 +289,9 @@ private struct RouteBadge: View {
     let badge: Badge
 
     var body: some View {
-        Label(badge.words, systemImage: badge.symbol)
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 12).padding(.vertical, 6)
+        Label { Text(badge.words) } icon: { Image(systemName: badge.symbol).foregroundStyle(badge.colour) }
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 10).padding(.vertical, 6)
             .background(.regularMaterial, in: .capsule)
-            .background(badge.colour.opacity(0.5), in: .capsule)
-            .overlay { Capsule().strokeBorder(badge.colour, lineWidth: 1.5) }
     }
 }
