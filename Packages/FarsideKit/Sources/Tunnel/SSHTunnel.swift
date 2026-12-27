@@ -196,6 +196,9 @@ public final class SSHTunnel: @unchecked Sendable {
         } catch { throw channel.isActive ? TunnelError.forwardRefused : TunnelError.closed }
     }
 
+    /// Whether the connection is still there, as far as this end has heard.
+    public var isOpen: Bool { channel.isActive }
+
     /// Runs one command and returns what it printed.
     public func run(_ command: String, input: Data = Data(), seconds: Int = 10) async throws -> Data {
         let done = channel.eventLoop.makePromise(of: Data.self)
