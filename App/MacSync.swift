@@ -79,6 +79,7 @@ private extension Computer {
         if usesTunnel && identity != nil { movedElsewhere = nil }
         isPaired = isPaired || other.isPaired
         quicPin = quicPin ?? other.quicPin
+        quicStreams = quicStreams ?? other.quicStreams
         helperVersion = helperVersion ?? other.helperVersion
         helperWakes = helperWakes ?? other.helperWakes
         blursPicture = blursPicture ?? other.blursPicture

@@ -48,7 +48,7 @@ public enum FastEvent: Sendable {
     /// The box being typed in on the Mac, or none.
     case typingAt(CGRect?)
     /// The fingerprint to come back with over QUIC.
-    case quic(Data)
+    case quic(Data, streams: Bool)
     /// Milliseconds from capture on the Mac to a frame reaching here. An older helper never sends it.
     case timing(Int)
     /// The menus of the app at the front. An older helper never sends them.
@@ -71,6 +71,7 @@ public final class FastClient: @unchecked Sendable {
     private let host: String, port: UInt16, key: PairedKey
     /// Set when this client comes in over QUIC.
     private let pin: Data?
+    private let streams: Bool
     /// Set when the Mac was found by looking nearby, and is reached through its announcement and not an address.
     private let nearby: NWEndpoint?
     private let deviceName: String
@@ -101,8 +102,9 @@ public final class FastClient: @unchecked Sendable {
     public func takeBytes() -> Int { counting.withLock { defer { received = 0 }; return received } }
 
     /// With `quic`, the fingerprint the helper gave on an earlier visit, it connects that way instead.
-    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, quic: Data? = nil, nearby: NWEndpoint? = nil, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
-        self.host = host; self.port = port; self.key = key; pin = quic; self.nearby = nearby
+    /// `streams` says the helper takes the extra stream and the bound proof, as `.quic` said on an earlier visit.
+    public init(host: String, port: UInt16 = FastLinkInfo.port, key: PairedKey, quic: Data? = nil, streams: Bool = false, nearby: NWEndpoint? = nil, deviceName: String, onEvent: @escaping @Sendable (FastEvent) -> Void) {
+        self.host = host; self.port = port; self.key = key; pin = quic; self.streams = streams; self.nearby = nearby
         self.deviceName = deviceName
         self.onEvent = onEvent
     }
@@ -157,6 +159,20 @@ public final class FastClient: @unchecked Sendable {
     }
     private var answersPings = false
     private var pinged: DispatchTime?
+
+    /// Waits until the Mac says the clipboard just sent is set. False with a helper too old to say, or after five seconds.
+    public func clipboardTaken() async -> Bool {
+        await withCheckedContinuation { waiter in
+            queue.async { [self] in
+                guard newerHelper, result == nil else { waiter.resume(returning: false); return }
+                taken.append(waiter)
+                queue.asyncAfter(deadline: .now() + 5) { [weak self] in self?.answerTaken(false) }
+            }
+        }
+    }
+    private var taken: [CheckedContinuation<Bool, Never>] = []
+    private var newerHelper = false
+    private func answerTaken(_ yes: Bool) { taken.forEach { $0.resume(returning: yes) }; taken = [] }
 
     /// Only after `clipsReady`.
     public func send(_ clip: Clip) throws {
@@ -326,18 +342,24 @@ public final class FastClient: @unchecked Sendable {
             guard let self, let quic else { return }
             switch state {
             case .ready where quic.control == nil:
-                var streams: [NWConnection] = []
-                for _ in 0..<3 {
+                var opened: [NWConnection] = []
+                for _ in 0..<(self.streams ? 4 : 3) {
                     guard let stream = NWConnection(from: quic.group) else { finish(.failure(unreachable)); return }
                     stream.start(queue: queue)
                     listen(to: stream)
                     quic.hold(stream)
-                    streams.append(stream)
+                    opened.append(stream)
                 }
-                quic.control = streams[0]
-                streams[1].send(frame(.channel, Data([Quic.video])), done: nil)
-                streams[2].send(frame(.channel, Data([Quic.sound])), done: nil)
-                send(.proof, Quic.proof(key, fingerprint: pin))
+                quic.control = opened[0]
+                opened[1].send(frame(.channel, Data([Quic.video])), done: nil)
+                opened[2].send(frame(.channel, Data([Quic.sound])), done: nil)
+                // An older helper takes the microphone on the first stream only, and knows no fourth.
+                if self.streams {
+                    quic.sound = opened[2]
+                    quic.bulk = opened[3]
+                    opened[3].send(frame(.channel, Data([Quic.bulk])), done: nil)
+                }
+                send(.proof, Quic.proof(key, fingerprint: pin, session: self.streams ? Quic.session(of: quic.group) : nil))
                 send(.hello, greeting)
             case .failed: finish(.failure(unreachable))
             default: break                                           // waiting passes by itself here; the time limit covers the rest
@@ -359,6 +381,7 @@ public final class FastClient: @unchecked Sendable {
         ending = nil
         fileWaiter.values.forEach { $0.resume(throwing: LinkError.closed) }
         fileWaiter = [:]
+        answerTaken(false)
     }
 
     private func handle(_ type: UInt8, _ payload: Data) {
@@ -369,6 +392,7 @@ public final class FastClient: @unchecked Sendable {
         do {
             switch MessageType(rawValue: type) {
             case .heartbeat: break
+            case .clipAck: answerTaken(true)
             case .pong:
                 if let sent = pinged { pinged = nil; onEvent(.roundTrip(Int((DispatchTime.now().uptimeNanoseconds - sent.uptimeNanoseconds) / 1_000_000))) }
             case .videoConfig:
@@ -406,6 +430,7 @@ public final class FastClient: @unchecked Sendable {
                 let theirs = try Capabilities.decode(payload)
                 if theirs.contains(.compressedSound) { soundDecoder = SoundCodec.Decoder() }
                 answersPings = theirs.contains(.ping)
+                newerHelper = theirs.contains(.quicStreams)
                 var mine = Capabilities.mine
                 if soundDecoder == nil { mine.remove(.compressedSound) }
                 send(.capabilities, mine.encode())
@@ -435,7 +460,7 @@ public final class FastClient: @unchecked Sendable {
                 if let data = soundDecoder?.decode(payload), !data.isEmpty { onEvent(.sound(data)) }
             case .quic:
                 guard payload.count == 32 else { throw LinkError.unexpected }
-                onEvent(.quic(Data(payload)))
+                onEvent(.quic(Data(payload), streams: newerHelper))
             case .focus: onEvent(.typingAt(try FieldArea.decode(payload)))
             case .menus: onEvent(.menus(try MenuWire.bar(payload)))
             case .menuItems:

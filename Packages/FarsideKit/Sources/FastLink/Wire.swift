@@ -57,6 +57,7 @@ enum MessageType: UInt8 {
     case wantApplications, applications, launch    // every installed app, and opening one of them
     case helperVersion                        // which Clacks Helper this is
     case ping, pong                           // timing the link, only to a helper that says it answers
+    case clipAck                              // the clipboard is set, to a client that knows `quicStreams`
 }
 
 /// Which Clacks Helper is running, or is carried in the app: `1.0 251`, the version and then the build.
@@ -258,7 +259,10 @@ struct Capabilities: OptionSet, Equatable {
     static let launcher = Capabilities(rawValue: 1 << 17)
     static let helperVersion = Capabilities(rawValue: 1 << 18)
     static let ping = Capabilities(rawValue: 1 << 19)
-    static let mine: Capabilities = [.ping, .helperVersion, .launcher, .pictures, .compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing, .menus]
+    /// A stream of their own for the clipboard and files, the microphone beside the sound, the proof bound to
+    /// the QUIC session, and word back once the clipboard is set.
+    static let quicStreams = Capabilities(rawValue: 1 << 20)
+    static let mine: Capabilities = [.quicStreams, .ping, .helperVersion, .launcher, .pictures, .compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing, .menus]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }

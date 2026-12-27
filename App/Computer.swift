@@ -39,6 +39,8 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     var helperVersion: HelperVersion?
     /// The fingerprint of its helper's certificate, for coming back over QUIC.
     var quicPin: Data?
+    /// The helper takes the extra QUIC stream and the bound proof.
+    var quicStreams: Bool?
     /// A machine to go through first, written as name@address:port.
     var jumpHost: String?
     var jumpIdentity: HostIdentity?
