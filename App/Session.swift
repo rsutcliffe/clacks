@@ -718,6 +718,10 @@ import UniformTypeIdentifiers
             client.framesPerSecond = shownOn?.screen.maximumFramesPerSecond ?? 60
             client.showsHighRange = (shownOn?.screen.potentialEDRHeadroom ?? 1) > 1
             #endif
+            if UserDefaults.standard.bool(forKey: "travelMode") {
+                client.travels = true
+                client.framesPerSecond = max(30, client.framesPerSecond / 2)
+            }
             fast = client
             do {
                 try await client.connect(timeout: nearby != nil ? 8 : pin == nil ? 3 : 1.5)

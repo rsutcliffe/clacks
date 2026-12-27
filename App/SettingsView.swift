@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage("scrollSpeed") private var scrollSpeed = 1.0
     @AppStorage("followTyping") private var followTyping = false
     @AppStorage("smoothMotion") private var smoothMotion = false
+    @AppStorage("travelMode") private var travelMode = false
     @AppStorage("directWireless") private var directWireless = false
     @AppStorage("sizePerApp") private var sizePerApp = false
     @AppStorage("blursPictures") private var blursPictures = false
@@ -59,6 +60,9 @@ struct SettingsView: View {
                 Section {
                     Toggle("Remember screen size for each app", isOn: $sizePerApp)
                 } header: { Text("Screen size") } footer: { Text("A size you choose is kept for the app in front, and comes back when you pick that app here. Switching apps on the Mac itself changes nothing. Needs the Clacks Helper.") }
+                Section {
+                    Toggle("Travel mode", isOn: $travelMode)
+                } header: { Text("Slow or costly networks") } footer: { Text("Uses less data: half as many pictures a second, lighter colour and a lower limit. Takes effect at the next connection. Needs the Clacks Helper.") }
                 Section {
                     Toggle("Smooth motion", isOn: $smoothMotion)
                 } header: { Text("Picture") } footer: { Text("Holds a picture for one screen refresh when they arrive bunched, so movement looks steadier at the cost of a little delay. Takes effect at the next connection. Needs the Clacks Helper.") }

@@ -21,6 +21,8 @@ public protocol SharedScreen: AnyObject, Sendable {
     func fileFolder() -> URL?
     /// Takes a file that has arrived there to where the iPad asked. `done` gets where it ended up.
     func deliver(_ file: URL, to place: FilePlace, done: @escaping @Sendable (URL) -> Void)
+    /// Captures at this fraction of full width and height, for a slow link.
+    func shrink(_ factor: Double)
     /// Whether there is somewhere to play the iPad's microphone.
     var hasMicrophone: Bool { get }
     /// Samples as for sound, or nil when the iPad has stopped speaking.
@@ -87,6 +89,7 @@ extension SharedScreen {
     public func activate(app: UInt32) {}
     public func fileFolder() -> URL? { nil }
     public func deliver(_ file: URL, to place: FilePlace, done: @escaping @Sendable (URL) -> Void) { done(file) }
+    public func shrink(_ factor: Double) {}
     public var hasMicrophone: Bool { false }
     public func speak(_ data: Data?) {}
     public func showWindow(app: UInt32) {}
@@ -358,6 +361,8 @@ final class FastSession: @unchecked Sendable {
     private struct Captured: @unchecked Sendable { var image: CVPixelBuffer; var time: CMTime }
     private var pacer = FramePacer<Captured>()
     private var bitrate = BitrateController()
+    private var captureSize = SizeController()
+    private var lastMoved = DispatchTime.now(), sharpened = true, boosted = false
     private var encoder: VideoEncoder?
     private var frameRate = 60, fullColour = false
     private var lastFrame: Captured?
@@ -381,7 +386,7 @@ final class FastSession: @unchecked Sendable {
                 try await screen.start(onFrame: { [weak self] image, time in
                     let frame = Captured(image: image, time: time)
                     guard let self else { return }
-                    queue.async { self.captured(frame) }
+                    queue.async { self.lastMoved = .now(); self.sharpened = false; self.captured(frame) }
                 }, onEnd: { [weak self] in
                     guard let self else { return }
                     queue.async { self.close() }
@@ -402,6 +407,7 @@ final class FastSession: @unchecked Sendable {
         every(0.5) { if let clip = $0.screen.newClip() { $0.send(clip) } }
         every(1) { $0.everySecond() }
         every(0.3) { $0.sendArea(); $0.sendWindow() }
+        every(0.1) { $0.sharpen() }
         sendCover()                                       // before the sizes, so a remembered one is not applied under a cover
         sendSizes()
         if let shape = screen.pointerShape(fresh: true) { send(.pointerShape, shape.encode()) }
@@ -501,6 +507,8 @@ final class FastSession: @unchecked Sendable {
                 guard (24...240).contains(rate) else { throw LinkError.unexpected }
                 frameRate = min(rate, 120)
                 fullColour = flags & 1 != 0
+                // Travel mode: the iPad asks for less, so as to use less.
+                if flags & 4 != 0 { bitrate = BitrateController(start: 6_000_000, cap: 8_000_000); encoder?.setBitrate(bitrate.current) }
                 screen.tune(framesPerSecond: frameRate, fullColour: fullColour, highRange: flags & 2 != 0)
                 resend()                                       // a still screen would keep the old picture
             case .window:
@@ -636,8 +644,19 @@ final class FastSession: @unchecked Sendable {
         }
     }
 
+    /// On a slow link the last thing drawn is soft. Once the screen stops, it is sent once more with room to be sharp.
+    private func sharpen() {
+        guard !sharpened, pacer.inFlight == 0, bitrate.current <= 4 * BitrateController.floor,
+              DispatchTime.now().uptimeNanoseconds - lastMoved.uptimeNanoseconds > 300_000_000 else { return }
+        sharpened = true
+        boosted = true
+        encoder?.setBitrate(bitrate.cap)
+        resend()
+    }
+
     private func encoded(_ encoded: EncodedFrame?, _ captured: Captured, _ ms: Double) {
         guard !closed else { return }
+        if boosted { boosted = false; encoder?.setBitrate(bitrate.current) }
         guard let encoded else {
             encoder?.needsKeyframe = true
             if let next = pacer.finished() { encode(next) }
@@ -764,6 +783,7 @@ final class FastSession: @unchecked Sendable {
         onStatus?(status)
         if let next = bitrate.update(averageMs: roundTrips.average, fastestMs: roundTrips.fastest, frames: roundTrips.count,
                                      sentBitsPerSecond: Double(bytesThisSecond) * 8) { encoder?.setBitrate(next) }
+        if let factor = captureSize.update(bitrate: bitrate.current, cap: bitrate.cap) { screen.shrink(factor) }
         pacer.limit = FramePacer<Captured>.window(roundTripMs: bitrate.bestRoundTrip, framesPerSecond: frameRate)
         // The confirmation's own way back is taken off, leaving capture to arrival.
         if theirs.contains(.timing), ages.count > 0, bitrate.bestRoundTrip.isFinite {

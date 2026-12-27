@@ -96,6 +96,8 @@ public final class FastClient: @unchecked Sendable {
     public var framesPerSecond = 60
     /// Whether the viewer's screen can go brighter than white. Set before connecting.
     public var showsHighRange = false
+    /// Use less: neither full colour nor high range, and a lower ceiling on the Mac's side. Set before connecting.
+    public var travels = false
     private var waitingMove: InputEvent?
     private let counting = NSLock()
     private var received = 0
@@ -452,7 +454,7 @@ public final class FastClient: @unchecked Sendable {
                 }
                 if theirs.contains(.viewer) {
                     var w = ByteWriter()
-                    w.u16(UInt16(clamping: framesPerSecond)); w.u8((FullColour.canDecode ? 1 : 0) | (showsHighRange ? 2 : 0))
+                    w.u16(UInt16(clamping: framesPerSecond)); w.u8(travels ? 4 : (FullColour.canDecode ? 1 : 0) | (showsHighRange ? 2 : 0))
                     send(.viewer, w.data)
                 }
             case .applications: onEvent(.applications(try ApplicationsWire.decode(payload)))

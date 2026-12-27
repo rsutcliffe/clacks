@@ -73,6 +73,23 @@ struct BitrateController {
     }
 }
 
+/// Captures a smaller picture when the link stays too slow for a sharp full one, and the full one again once it
+/// has stayed fast. Slow to move either way, because each change is a new keyframe.
+struct SizeController {
+    private static let steps = [1.0, 0.75, 0.5]
+    private var step = 0, slow = 0, fast = 0
+
+    /// Feed one second's bitrate. Returns the new fraction of full width and height when it changes.
+    mutating func update(bitrate: Int, cap: Int) -> Double? {
+        slow = bitrate <= 2 * BitrateController.floor ? slow + 1 : 0
+        fast = bitrate >= min(4 * BitrateController.floor, cap) ? fast + 1 : 0
+        if slow >= 5, step < Self.steps.count - 1 { step += 1 } else if fast >= 10, step > 0 { step -= 1 } else { return nil }
+        slow = 0
+        fast = 0
+        return Self.steps[step]
+    }
+}
+
 /// Timings for one stage, summarised for the log and the statistics line.
 public struct LatencyStats: Sendable {
     private var samples: [Double] = []

@@ -868,6 +868,35 @@ private final class Decoder: @unchecked Sendable {
         await #expect(throws: LinkError.self) { try await fooled.connect(timeout: 2) }
     }
 
+    @Test func aLinkThatStaysSlowGetsASmallerPictureAndAFastOneTheFullPictureAgain() {
+        var size = SizeController()
+        for _ in 0..<4 { #expect(size.update(bitrate: 3_000_000, cap: 80_000_000) == nil) }
+        #expect(size.update(bitrate: 3_000_000, cap: 80_000_000) == 0.75)
+        for _ in 0..<5 { _ = size.update(bitrate: 3_000_000, cap: 80_000_000) }
+        for _ in 0..<20 { #expect(size.update(bitrate: 3_000_000, cap: 80_000_000) == nil) }   // never below half
+        for _ in 0..<9 { #expect(size.update(bitrate: 20_000_000, cap: 80_000_000) == nil) }
+        #expect(size.update(bitrate: 20_000_000, cap: 80_000_000) == 0.75)
+        for _ in 0..<9 { _ = size.update(bitrate: 8_000_000, cap: 8_000_000) }
+        #expect(size.update(bitrate: 8_000_000, cap: 8_000_000) == 1)      // travel mode's own ceiling counts as fast
+    }
+
+    @Test func inTravelModeAStillScreenIsSentOnceMore() async throws {
+        let key = PairedKey.make(), desktop = FakeDesktop(width: 640, height: 400), frames = Box(0)
+        let server = FastServer(port: 47_983, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [key])
+        let client = FastClient(host: "127.0.0.1", port: 47_983, key: key, deviceName: "iPad") { if case .frame = $0 { frames.change { $0 += 1 } } }
+        client.travels = true
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect(timeout: 20)
+        for _ in 0..<500 where frames.now == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .seconds(1))
+        let settled = frames.now
+        desktop.resize()
+        try await Task.sleep(for: .seconds(1))
+        #expect(frames.now >= settled + 2)      // the change, and the sharper look at it
+    }
+
     @Test func aProofBoundToOneSessionIsNoUseInAnother() {
         let key = PairedKey.make(), print = Data(repeating: 1, count: 32), first = Data(repeating: 2, count: 32), second = Data(repeating: 3, count: 32)
         let bound = Quic.proof(key, fingerprint: print, session: first)
