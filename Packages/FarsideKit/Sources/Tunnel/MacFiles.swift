@@ -11,6 +11,12 @@ public struct MacFile: Sendable, Equatable {
     }
 }
 
+/// A file that a search turned up, and where it is from the home folder.
+public struct MacFound: Sendable, Equatable {
+    public let path: String
+    public let file: MacFile
+}
+
 /// The Mac's files, read and changed by ordinary commands over SSH. Paths are relative to `root`, the home folder.
 public struct MacFiles: Sendable {
     private let tunnel: SSHTunnel
@@ -46,6 +52,29 @@ public struct MacFiles: Sendable {
         // `ls` first, so that a folder the Mac will not let this read is an error and not an empty one.
         let command = "cd \(path(folder)) && /bin/ls . >/dev/null && { /usr/bin/find . -mindepth 1 -maxdepth 1 ! -name '.*' \\( ! -type l -o -exec test -e {} \\; \\) \(Self.format) ; true; }"
         return Self.parse(try await tunnel.run(command, seconds: 30))
+    }
+
+    /// Files under `root` whose name holds `words`, as the Mac's Spotlight knows them.
+    public func search(_ words: String) async throws -> [MacFound] {
+        // shortcut: the first 200 the Mac names, in no particular order; page them if that is ever too few.
+        // Hidden files and Library go before the cut, so that they do not use it up. The first line is where this is.
+        let command = "cd -P \(root) && /bin/echo \"$PWD\" && /usr/bin/mdfind -onlyin \"$PWD\" -name \(Self.quoted(words)) "
+            + "| /usr/bin/grep -v -e '/\\.' | /usr/bin/grep -v -F \"$PWD/Library/\" | /usr/bin/head -n 200 | /usr/bin/tr '\\n' '\\0' "
+            + "| /usr/bin/xargs -0 /usr/bin/stat -L -f '%p/%z/%m/%N/' 2>/dev/null; true"
+        return Self.found(try await tunnel.run(command, seconds: 30))
+    }
+
+    static func found(_ output: Data) -> [MacFound] {
+        let text = String(decoding: output, as: UTF8.self)
+        guard let end = text.firstIndex(of: "\n") else { return [] }
+        let home = String(text[..<end]) + "/"
+        return text[text.index(after: end)...].components(separatedBy: "/\n").compactMap { record in
+            let parts = record.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: false)
+            guard parts.count == 4, parts[3].hasPrefix(home), let file = parse(Data((record + "/\n").utf8)).first, !file.isFolder else { return nil }
+            let path = String(parts[3].dropFirst(home.count))
+            if path.hasPrefix("Library/") || path.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { return nil }
+            return MacFound(path: path, file: file)
+        }
     }
 
     public func info(_ file: String) async throws -> MacFile? {
