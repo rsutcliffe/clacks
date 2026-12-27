@@ -48,10 +48,6 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private static let extraScreen = CGDirectDisplayID.max
     private var viewer = (width: 1194, height: 834)
 
-    /// Stands in the list of screens for one that is made when it is chosen.
-    private static let extraScreen = CGDirectDisplayID.max
-    private var viewer = (width: 1194, height: 834)
-
     struct Options: Sendable { var fitsViewer = false, hidesScreen = false, highRange = false }
 
     init(display: CGDirectDisplayID, options: Options = Options()) { shown = display; self.options = options }
