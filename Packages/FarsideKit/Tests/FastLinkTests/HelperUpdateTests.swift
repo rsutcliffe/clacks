@@ -20,6 +20,12 @@ struct HelperUpdateTests {
         #expect(throws: (any Error).self) { try HelperRelease.newer(than: "1.0", in: Data("not json".utf8)) }
     }
 
+    @Test func nothingNewerDoesNotClaimToBeNewest() {
+        let text = HelperRelease.nothingNewer(than: HelperVersion(version: "1.0", build: 2612271455))
+        #expect(text.contains("1.0 (build 2612271455)"))
+        #expect(!text.contains("newest"))
+    }
+
     @Test func onlyATeamIdentifierGoesIntoARequirement() throws {
         let text = try #require(HelperRelease.requirement("a.b", team: "ABCDE12345"))
         var made: SecRequirement?

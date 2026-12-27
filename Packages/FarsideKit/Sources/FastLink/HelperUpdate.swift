@@ -21,6 +21,11 @@ public struct HelperRelease: Equatable, Sendable {
         return HelperRelease(version: version, download: asset.browser_download_url)
     }
 
+    /// What to say when GitHub lists nothing newer. A build made since the last release can still be newer, and only the iPad's copy knows it.
+    public static func nothingNewer(than running: HelperVersion) -> String {
+        "No newer release on GitHub. This is \(running.version) (build \(running.build)). Clacks on your iPad may carry a newer build."
+    }
+
     static func isVersion(_ a: String, newerThan b: String) -> Bool {
         let numbers = { (text: String) in text.split(separator: ".").map { Int($0) ?? 0 } }
         var x = numbers(a), y = numbers(b)

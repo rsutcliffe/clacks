@@ -815,7 +815,7 @@ import UniformTypeIdentifiers
             toast = .failure("Clicks and typing are blocked. Allow Clacks Helper under Accessibility on the Mac.")
         case .helperVersion(let version):
             if HelperSetup.standing(installed: version, bundled: HelperSetup.bundled) == .older {
-                toast = .success("\(computer.name) has an older Clacks Helper. Update it in this Mac's settings.")
+                toast = .failure("\(computer.name) has an older Clacks Helper. Update it in this Mac's settings.")
             }
             var next = computer
             next.helperVersion = version
