@@ -122,6 +122,8 @@ import UniformTypeIdentifiers
     @ObservationIgnored private let store: ComputerStore
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var fast: FastClient?
+    /// The address that last answered.
+    @ObservationIgnored private var reached: String?
     @ObservationIgnored private var standard: RFBClient?
     @ObservationIgnored private var tunnel: SSHTunnel?
     @ObservationIgnored private var sizer: ScreenSizer?
@@ -447,10 +449,13 @@ import UniformTypeIdentifiers
     /// The address that answers, of the one saved and those the Mac's helper said were its own. Local ones go first.
     private func reachableHost(port: Int) async -> String {
         let all = MacRoute.addresses(of: computer)
+        reached = nil
         guard all.count > 1 else { return computer.host }
-        if let host = await Reach.first(all, port: port) { return host }
+        var found = await Reach.first(all, port: port)
         // Nothing on that port, as when the helper is not running: one that answers SSH refuses at once, not after a wait.
-        return await Reach.first(all, port: computer.sshPort) ?? computer.host
+        if found == nil { found = await Reach.first(all, port: computer.sshPort) }
+        reached = found
+        return found ?? computer.host
     }
     private func reachableHost(port: UInt16) async -> String { await reachableHost(port: Int(port)) }
 
@@ -753,6 +758,7 @@ import UniformTypeIdentifiers
         case .apps(let found): apps = found
         case .window(let app): windowApp = app
         case .timing(let ms): figures.macDelay = ms
+        case .roundTrip(let ms): figures.roundTrip = ms
         case .menus(let found): menuBar = found
         case .menuItems(let path, let found): answerMenu(path, found)
         case .typingAt(let area): if let area { screen.follow(area) }
@@ -858,19 +864,20 @@ import UniformTypeIdentifiers
             figures.framesPerSecond = frames == 0 ? nil : Int((Double(frames) / seconds).rounded())
             let bytes = (fast?.takeBytes() ?? 0) + (standard?.takeBytes() ?? 0)
             figures.bytesPerSecond = Int(Double(bytes) / seconds)
-            if showsStats, ticks.isMultiple(of: 3) { figures.roundTrip = await timeRoundTrip() }
+            if showsStats, ticks.isMultiple(of: 3) { await timeRoundTrip() }
             ticks += 1
         }
     }
 
-    /// How long the Mac takes to answer a new connection, in milliseconds. Not known through a jump host.
-    private func timeRoundTrip() async -> Int? {
-        guard (computer.jumpHost ?? "").isEmpty else { return nil }
+    /// Over the link itself where there is one. Otherwise how long the address in use takes to answer a new
+    /// connection, which is not known through a jump host.
+    private func timeRoundTrip() async {
+        if route == .fast, await fast?.ping() == true { return }
+        guard (computer.jumpHost ?? "").isEmpty else { figures.roundTrip = nil; return }
         let port = route == .fast ? Int(Self.helperPort) : route == .secure ? computer.sshPort : computer.screenSharingPort
-        let host = await reachableHost(port: port)
+        let host = reached ?? computer.host
         let began = ContinuousClock.now
-        guard await Reach.first([host], port: port) != nil else { return nil }
-        return Int((ContinuousClock.now - began) / .milliseconds(1))
+        figures.roundTrip = await Reach.first([host], port: port) == nil ? nil : Int((ContinuousClock.now - began) / .milliseconds(1))
     }
 
     private func wasSlow() {

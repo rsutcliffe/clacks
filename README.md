@@ -11,7 +11,7 @@ See and control your Mac from an iPad or iPhone. Designed for the iPad first.
 | The Mac needs | Screen Sharing, and Remote Login for the secure tunnel | Clacks Helper |
 | Picture | Lossless, updated where it changes | Hardware HEVC video, up to 60 frames a second |
 | Encryption | SSH tunnel. It can be turned off, with a clear warning. | Always, with a key made when you pair |
-| Clipboard | Text, over the tunnel | Text, both ways |
+| Clipboard | Text, over the tunnel | Text, pictures and links, both ways |
 | At the Mac's login window | Yes | No, so Clacks uses Standard |
 
 Clacks uses Fast when the helper is paired and reachable, and Standard otherwise. If Standard would not be encrypted on a paired Mac, it asks you first. The control bar shows which one is in use.
@@ -101,12 +101,12 @@ You need Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The app
 echo "DEVELOPMENT_TEAM = YOURTEAMID" > Local.xcconfig
 ./Scripts/package-helper.sh   # optional: puts the helper inside the app
 xcodegen generate
-open Clacks.xcodeproj
+open Farside.xcodeproj
 ```
 
 Xcode asks once to trust the build plugin that SwiftTerm runs. From the command line, add `-skipPackagePluginValidation` to `xcodebuild`.
 
-The **Clacks** scheme is the app. The **Clacks Helper** scheme is the menu bar app.
+The **Farside** scheme is the app. The **Farside Helper** scheme is the menu bar app.
 
 ## Try it without a Mac to control
 

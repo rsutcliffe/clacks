@@ -1,3 +1,4 @@
+import os
 import AVFoundation
 import CoreMedia
 import FakeMac
@@ -767,6 +768,20 @@ private final class Decoder: @unchecked Sendable {
         try await client.connect()
         try await Task.sleep(for: .milliseconds(500))
         #expect(heard.now == HelperVersion(version: "1.0", build: 251))
+    }
+
+    @Test func aRoundTripIsTimedOverTheLinkItself() async throws {
+        let key = PairedKey.make(), desktop = FakeDesktop(width: 640, height: 400), heard = OSAllocatedUnfairLock<Int?>(initialState: nil)
+        let server = FastServer(port: 47_981, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [key])
+        let client = FastClient(host: "127.0.0.1", port: 47_981, key: key, deviceName: "iPad") { if case .roundTrip(let ms) = $0 { heard.withLock { $0 = ms } } }
+        defer { server.stop(); client.close() }
+        try await Task.sleep(for: .milliseconds(300))
+        try await client.connect()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await client.ping())
+        try await Task.sleep(for: .milliseconds(500))
+        #expect((heard.withLock { $0 } ?? -1) >= 0)
     }
 
     @Test func theAddressThatAnswersIsUsed() async throws {

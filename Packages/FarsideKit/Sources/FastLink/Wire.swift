@@ -56,6 +56,7 @@ enum MessageType: UInt8 {
     case wantPictures, picture               // a small picture of each open app's front window
     case wantApplications, applications, launch    // every installed app, and opening one of them
     case helperVersion                        // which Clacks Helper this is
+    case ping, pong                           // timing the link, only to a helper that says it answers
 }
 
 /// Which Clacks Helper is running, or is carried in the app: `1.0 251`, the version and then the build.
@@ -256,7 +257,8 @@ struct Capabilities: OptionSet, Equatable {
     static let pictures = Capabilities(rawValue: 1 << 16)
     static let launcher = Capabilities(rawValue: 1 << 17)
     static let helperVersion = Capabilities(rawValue: 1 << 18)
-    static let mine: Capabilities = [.helperVersion, .launcher, .pictures, .compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing, .menus]
+    static let ping = Capabilities(rawValue: 1 << 19)
+    static let mine: Capabilities = [.ping, .helperVersion, .launcher, .pictures, .compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing, .menus]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }

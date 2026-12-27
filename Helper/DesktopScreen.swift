@@ -38,6 +38,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var field: CGRect?
     private var menus: MacMenuBar?
     private let menuReader = DispatchQueue(label: "farside.menubar", qos: .utility)
+    private let fieldReader = DispatchQueue(label: "farside.field", qos: .userInitiated)
     /// Set while one app's window is shown on its own.
     private var alone: (app: UInt32, window: CGWindowID, frame: CGRect)?
     private var tuned = (rate: 60, fullColour: false, highRange: false)
@@ -241,8 +242,9 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
 
     func newClip() -> Clip? { lock.withLock { defer { copied = nil }; return copied } }
 
+    /// Done before it returns, so that a Command-V sent after the clipboard cannot get there first.
     func setClipboard(_ clip: Clip) {
-        DispatchQueue.main.async { [self] in
+        DispatchQueue.main.sync { [self] in
             let item = NSPasteboardItem()
             if let text = clip.text ?? clip.url { item.setString(text, forType: .string) }
             if let url = clip.url { item.setString(url, forType: .URL) }
@@ -318,16 +320,19 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     // MARK: Typing
 
     /// Only where the box is, never what is in it.
+    /// Asked of another app, which may be slow to answer, so it is done off the main thread.
     @MainActor private func readField() {
-        let found = Self.focusedField().map { box in
-            let screen = self.area
-            return CGRect(x: (box.minX - screen.minX) / screen.width, y: (box.minY - screen.minY) / screen.height, width: box.width / screen.width, height: box.height / screen.height)
+        let screen = area
+        fieldReader.async { [weak self] in
+            let found = Self.focusedField().map { box in
+                CGRect(x: (box.minX - screen.minX) / screen.width, y: (box.minY - screen.minY) / screen.height, width: box.width / screen.width, height: box.height / screen.height)
+            }
+            let onIt = found.map { CGRect(x: 0, y: 0, width: 1, height: 1).contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? false
+            self?.lock.withLock { self?.field = onIt ? found : nil }
         }
-        let onIt = found.map { CGRect(x: 0, y: 0, width: 1, height: 1).contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? false
-        lock.withLock { field = onIt ? found : nil }
     }
 
-    @MainActor private static func focusedField() -> CGRect? {
+    private static func focusedField() -> CGRect? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.05)                 // a busy app must not hold up the picture
         func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {

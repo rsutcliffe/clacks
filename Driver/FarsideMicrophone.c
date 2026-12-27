@@ -10,6 +10,9 @@ enum { kDevice = 2, kInput = 3, kOutput = 4 };
 #define RATE 48000.0
 #define RING 65536                  // frames, a little over a second
 #define PERIOD 16384                // frames between clock time stamps
+#define SAFETY 256                  // frames a reader keeps behind the writer
+// Where a frame sits in the ring. Unsigned, so that a time before the start stays inside it.
+#define AT(t) (((UInt64)(t) & (RING - 1)) * 2)
 
 static float ring[RING * 2];
 static _Atomic SInt64 writtenEnd;   // the sample time after the last frame written
@@ -60,8 +63,8 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress 
         // A microphone only: it is never offered as where the Mac's own sound should go.
         case kAudioDevicePropertyDeviceCanBeDefaultDevice: PUT(UInt32, input);
         case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: PUT(UInt32, 0);
+        case kAudioDevicePropertySafetyOffset: PUT(UInt32, SAFETY);
         case kAudioDevicePropertyLatency:
-        case kAudioDevicePropertySafetyOffset:
         case kAudioDevicePropertyIsHidden: PUT(UInt32, 0);
         case kAudioDevicePropertyNominalSampleRate: PUT(Float64, RATE);
         case kAudioDevicePropertyAvailableNominalSampleRates: PUT(AudioValueRange, { RATE, RATE });
@@ -149,7 +152,9 @@ static OSStatus stopIO(AudioServerPlugInDriverRef d, AudioObjectID device, UInt3
 }
 
 static OSStatus zeroTimeStamp(AudioServerPlugInDriverRef d, AudioObjectID device, UInt32 client, Float64 *sampleTime, UInt64 *hostTime, UInt64 *seed) {
-    if (mach_absolute_time() >= anchor + (UInt64)((ticks + 1) * ticksPerPeriod)) ticks += 1;
+    // Worked out from the time, so that nothing is left to catch up after the Mac has slept.
+    UInt64 now = mach_absolute_time();
+    if (now > anchor) ticks = (UInt64)((now - anchor) / ticksPerPeriod);
     *sampleTime = (Float64)ticks * PERIOD;
     *hostTime = anchor + (UInt64)(ticks * ticksPerPeriod);
     *seed = 1;
@@ -169,14 +174,14 @@ static OSStatus doIO(AudioServerPlugInDriverRef d, AudioObjectID device, AudioOb
     if (operation == kAudioServerPlugInIOOperationWriteMix) {
         SInt64 start = (SInt64)cycle->mOutputTime.mSampleTime;
         // Silence whatever was skipped, so an older sound is not heard again.
-        for (SInt64 t = start - RING > end ? start - RING : end; t < start; t++) ring[t % RING * 2] = ring[t % RING * 2 + 1] = 0;
-        for (UInt32 i = 0; i < frames; i++) memcpy(&ring[(start + i) % RING * 2], &samples[i * 2], 2 * sizeof(float));
+        for (SInt64 t = start - RING > end ? start - RING : end; t < start; t++) ring[AT(t)] = ring[AT(t) + 1] = 0;
+        for (UInt32 i = 0; i < frames; i++) memcpy(&ring[AT(start + i)], &samples[i * 2], 2 * sizeof(float));
         atomic_store(&writtenEnd, start + frames);
     } else if (operation == kAudioServerPlugInIOOperationReadInput) {
         SInt64 start = (SInt64)cycle->mInputTime.mSampleTime;
         for (UInt32 i = 0; i < frames; i++) {
             SInt64 t = start + i;
-            if (t >= 0 && t < end && t >= end - RING) memcpy(&samples[i * 2], &ring[t % RING * 2], 2 * sizeof(float));
+            if (t >= 0 && t < end && t >= end - RING) memcpy(&samples[i * 2], &ring[AT(t)], 2 * sizeof(float));
             else samples[i * 2] = samples[i * 2 + 1] = 0;
         }
     }
