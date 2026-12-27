@@ -216,7 +216,8 @@ private struct Card: View {
                 .lineLimit(textSize.isAccessibilitySize ? nil : 1)
                 RowOrStack(spacing: 8) {
                     if route == .unreachable || (route == nil && status == .unseen), computer.hardwareAddresses?.isEmpty == false {
-                        action("Wake", "power", wake).accessibilityLabel("Wake \(computer.name)")
+                        Button(action: wake) { Image(systemName: "power").font(.subheadline.weight(.medium)).frame(minWidth: 24, minHeight: 24) }
+                            .buttonStyle(.bordered).buttonBorderShape(.capsule).accessibilityLabel("Wake \(computer.name)")
                     }
                     action("Terminal", "terminal", terminal).accessibilityLabel("Terminal on \(computer.name)")
                     action("Details", "info.circle", edit).accessibilityLabel("Details for \(computer.name)")
