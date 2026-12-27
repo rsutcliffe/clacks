@@ -43,6 +43,10 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private var alone: (app: UInt32, window: CGWindowID, frame: CGRect)?
     private var tuned = (rate: 60, fullColour: false, highRange: false)
 
+    /// Stands in the list of screens for one that is made when it is chosen.
+    private static let extraScreen = CGDirectDisplayID.max
+    private var viewer = (width: 1194, height: 834)
+
     struct Options: Sendable { var fitsViewer = false, hidesScreen = false, highRange = false }
 
     init(display: CGDirectDisplayID, options: Options = Options()) { shown = display; self.options = options }
@@ -129,6 +133,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     }
 
     func fit(width: Int, height: Int) {
+        lock.withLock { viewer = (width, height) }
         guard options.fitsViewer else { return }
         Task { @MainActor in
             guard let id = await Stage.fit(FittedScreen.sizes(width: width, height: height), for: self), !lock.withLock({ stopped }) else { return }
@@ -263,6 +268,8 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         Task {
             guard let stream = lock.withLock({ self.stream }),
                   let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return }
+            // A screen just made may not be listed yet. Measuring it again in a moment tries again.
+            if window == nil, !content.displays.contains(where: { $0.displayID == display }) { await MainActor.run { size = (0, 0) }; return }
             // The filter holds the old measurements, so it is made again.
             if let window, let one = content.windows.first(where: { $0.windowID == window }) {
                 try? await stream.updateContentFilter(SCContentFilter(desktopIndependentWindow: one))
@@ -327,18 +334,25 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         let found = NSScreen.screens.compactMap { screen in
             (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { Displays.One(id: $0.uint32Value, name: screen.localizedName) }
         }
-        lock.withLock { screens = found }
+        // The virtual screen is offered as "Extra screen", not under its own number. Not while it fits the iPad.
+        var listed = found.filter { $0.id != Stage.id }
+        if !options.fitsViewer, VirtualDisplay.missing == nil { listed.append(Displays.One(id: Self.extraScreen, name: "Extra screen")) }
+        lock.withLock { screens = listed }
     }
 
     /// Not offered while a screen is made to fit the iPad, because the others then show the same as it.
     func displays() -> Displays? {
         lock.withLock {
-            guard screens.count > 1, screens.contains(where: { $0.id == shown }) else { return nil }
-            return Displays(current: shown, all: screens)
+            // A screen that is not one of the listed ones is the extra one.
+            let current = screens.contains(where: { $0.id == shown }) ? shown : Self.extraScreen
+            guard screens.count > 1, screens.contains(where: { $0.id == current }) else { return nil }
+            return Displays(current: current, all: screens)
         }
     }
 
     func show(display id: UInt32) {
+        if id == Self.extraScreen { return extend() }
+        Task { @MainActor in Stage.rest(for: self) }
         let known = lock.withLock {
             guard screens.contains(where: { $0.id == id }) else { return false }
             shown = id
@@ -556,6 +570,19 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     }
 
     // MARK: Input
+
+    /// One screen more, beside the Mac's own, shaped like the iPad.
+    private func extend() {
+        guard !options.fitsViewer else { return }
+        let (viewer, rate) = lock.withLock { (self.viewer, tuned.rate) }
+        Task { @MainActor in
+            guard let id = await Stage.extend(FittedScreen.sizes(width: viewer.width, height: viewer.height), rate: rate, for: self),
+                  !lock.withLock({ stopped }) else { return }
+            lock.withLock { shown = id; alone = nil }
+            size = (0, 0)
+            followResolution()
+        }
+    }
 
     func handle(_ event: InputEvent) {
         let bounds = area

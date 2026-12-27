@@ -37,7 +37,11 @@ final class VirtualDisplay {
         }
         for _ in 0..<50 where !online().contains(display.id) { RunLoop.main.run(until: .now + 0.1) }
         guard online().contains(display.id) else { end("A screen was made, but it never appeared.", 1) }
-        end("A screen was made and appeared. It goes away as this command ends.", 0)
+        let size = (width: 1194, height: 834)
+        guard display.shape([size], rate: 120), display.extend(preferred: size) else { end("A screen was made, but could not be put beside the main one.", 1) }
+        RunLoop.main.run(until: .now + 1)
+        let rate = CGDisplayCopyDisplayMode(display.id)?.refreshRate ?? 0
+        end("A screen was made and put beside the main one, at \(CGDisplayBounds(display.id)), \(Int(rate)) Hz. It goes away as this command ends.", 0)
     }
 
     init?() {
@@ -54,26 +58,43 @@ final class VirtualDisplay {
     }
 
     /// `sizes` are in points, the first one preferred. Each has twice as many pixels.
-    func shape(_ sizes: [(width: Int, height: Int)]) -> Bool {
+    func shape(_ sizes: [(width: Int, height: Int)], rate: Int = 60) -> Bool {
         let settings = CGVirtualDisplaySettings()
         settings.hiDPI = 1
-        settings.modes = sizes.map { CGVirtualDisplayMode(width: UInt($0.width), height: UInt($0.height), refreshRate: 60) }
+        let rates = rate > 60 ? [120.0, 60.0] : [60.0]
+        settings.modes = rates.flatMap { rate in sizes.map { CGVirtualDisplayMode(width: UInt($0.width), height: UInt($0.height), refreshRate: rate) } }
         return screen.apply(settings)
     }
 
     /// Picks the preferred size and puts the Mac's own screens onto this one. False until macOS has noticed it.
     func takeOver(preferred: (width: Int, height: Int)) -> Bool {
         let others = Self.online().filter { $0 != id }
-        guard Self.online().contains(id) else { return false }
-        // Asking to unmirror a screen that is not mirrored is an error, so only when it is.
-        if CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay, !configure({ CGConfigureDisplayMirrorOfDisplay($0, id, kCGNullDirectDisplay) }) { return false }
-        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-        let modes = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] ?? []
-        guard let mode = modes.first(where: { $0.width == preferred.width && $0.height == preferred.height && $0.pixelWidth == preferred.width * 2 }) else { return false }
+        guard let mode = unmirrored(preferred) else { return false }
         return configure { config in
             CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
             for other in others { CGConfigureDisplayMirrorOfDisplay(config, other, id) }
         }
+    }
+
+    /// Picks the preferred size and puts this screen to the right of the main one, as one screen more.
+    func extend(preferred: (width: Int, height: Int)) -> Bool {
+        guard let mode = unmirrored(preferred) else { return false }
+        let main = CGDisplayBounds(CGMainDisplayID())
+        return configure { config in
+            CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
+            CGConfigureDisplayOrigin(config, id, Int32(main.maxX), Int32(main.minY))
+        }
+    }
+
+    /// This screen on its own, and its quickest mode of that size. Nil until macOS has noticed it.
+    private func unmirrored(_ preferred: (width: Int, height: Int)) -> CGDisplayMode? {
+        guard Self.online().contains(id) else { return nil }
+        // Asking to unmirror a screen that is not mirrored is an error, so only when it is.
+        if CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay, !configure({ CGConfigureDisplayMirrorOfDisplay($0, id, kCGNullDirectDisplay) }) { return nil }
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        let modes = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] ?? []
+        return modes.filter { $0.width == preferred.width && $0.height == preferred.height && $0.pixelWidth == preferred.width * 2 }
+            .max { $0.refreshRate < $1.refreshRate }
     }
 
     /// Gives the Mac's screens back and tucks this one behind the main one.
