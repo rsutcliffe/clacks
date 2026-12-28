@@ -75,6 +75,15 @@ public enum FittedScreen {
     }
 }
 
+public enum FittedWindow {
+    /// The size for one app's window on the Mac: the viewer's, or as much of that shape as the screen has room for.
+    public static func size(viewer: (width: Int, height: Int), room: CGSize) -> CGSize {
+        let wide = Double(max(viewer.width, 1)), tall = Double(max(viewer.height, 1))
+        let scale = min(1, room.width / wide, room.height / tall)
+        return CGSize(width: (wide * scale).rounded(.down), height: (tall * scale).rounded(.down))
+    }
+}
+
 public enum FastPicture {
     /// The helper never sends a picture with a longer edge than this.
     public static let longestEdge = 4096

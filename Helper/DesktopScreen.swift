@@ -41,12 +41,14 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private let fieldReader = DispatchQueue(label: "farside.field", qos: .userInitiated)
     /// Set while one app's window is shown on its own.
     private var alone: (app: UInt32, window: CGWindowID, frame: CGRect)?
+    @MainActor private var resized: ResizedWindow?
     private var tuned = (rate: 60, fullColour: false, highRange: false)
     private var shrunk = 1.0
 
     /// Stands in the list of screens for one that is made when it is chosen.
     private static let extraScreen = CGDirectDisplayID.max
     private var viewer = (width: 1194, height: 834)
+    private var hasFitted = false
 
     struct Options: Sendable { var fitsViewer = false, hidesScreen = false, highRange = false }
 
@@ -125,7 +127,10 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         sound(nil)
         speak(nil)
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
-        DispatchQueue.main.async { self.timer?.invalidate(); self.timer = nil }
+        DispatchQueue.main.async {
+            self.timer?.invalidate(); self.timer = nil
+            self.resized?.restore(); self.resized = nil
+        }
         // Any screen this visit resized, whichever is showing now. The rest are left alone.
         for one in lock.withLock({ screens }) { DisplaySize.restore(one.id, for: self) }
         DisplaySize.restore(display, for: self)
@@ -134,8 +139,9 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     }
 
     func fit(width: Int, height: Int) {
-        lock.withLock { viewer = (width, height) }
-        guard options.fitsViewer else { return }
+        // Sent again when one window is asked for. Only the first one of a visit shapes a screen.
+        let first = lock.withLock { defer { hasFitted = true }; viewer = (width, height); return !hasFitted }
+        guard options.fitsViewer, first else { return }
         Task { @MainActor in
             guard let id = await Stage.fit(FittedScreen.sizes(width: width, height: height), for: self), !lock.withLock({ stopped }) else { return }
             lock.withLock { shown = id }
@@ -437,7 +443,7 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         guard id != 0 else { return setAlone(nil) }
         guard lock.withLock({ open.all.contains { $0.id == id } }),
               let found = Self.windows().first(where: { $0.app == pid_t(bitPattern: id) }) else { return }
-        activate(app: id)
+        bringForward(app: id)
         setAlone((id, found.window, found.frame))
     }
 
@@ -446,6 +452,12 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     private func setAlone(_ next: (app: UInt32, window: CGWindowID, frame: CGRect)?) {
         lock.withLock { alone = next }
         Task { @MainActor in
+            // The window shown before goes back to how it was.
+            if resized?.window != next?.window {
+                resized?.restore()
+                let (viewer, gone) = lock.withLock { (self.viewer, stopped) }
+                resized = gone ? nil : next.flatMap { ResizedWindow(app: pid_t(bitPattern: $0.app), window: $0.window, frame: $0.frame, viewer: viewer) }
+            }
             size = (0, 0)
             followResolution()
         }
@@ -503,6 +515,10 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         guard lock.withLock({ open.all.contains { $0.id == id } }) else { return }
         // Choosing another app while one window is shown moves on to that app's window.
         if let shown = lock.withLock({ alone?.app }), shown != id { showWindow(app: id); return }
+        bringForward(app: id)
+    }
+
+    private func bringForward(app id: UInt32) {
         Task { @MainActor in
             guard let url = NSRunningApplication(processIdentifier: pid_t(bitPattern: id))?.bundleURL else { return }
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())

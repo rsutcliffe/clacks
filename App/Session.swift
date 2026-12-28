@@ -587,7 +587,13 @@ import UniformTypeIdentifiers
         fast?.launch(application: application.id)
         sizeForApp(application.name)
     }
-    func showWindow(app id: UInt32) { fast?.showWindow(app: id) }
+    func showWindow(app id: UInt32) { fast?.showWindow(app: id, viewSize: viewSize) }
+
+    /// How large the picture is shown here, in points. A monitor's, when one has the picture.
+    private var viewSize: (width: Int, height: Int) {
+        let size = (screen.picture?.window ?? screen.window)?.bounds.size ?? screen.bounds.size
+        return (Int(size.width), Int(size.height))
+    }
 
     // MARK: Sound
 
@@ -731,10 +737,10 @@ import UniformTypeIdentifiers
             }
             video.onLost = { [weak client] in client?.requestKeyframe() }
             let shownOn = screen.picture?.window ?? screen.window          // a monitor, when one has the picture
-            let view = shownOn?.bounds.size ?? screen.bounds.size
+            let view = viewSize
             // A further window leaves the Mac's screens as the first one set them.
             client.window = window
-            if window == 0, view.width > 0, view.height > 0 { client.viewSize = (Int(view.width), Int(view.height)) }
+            if window == 0, view.width > 0, view.height > 0 { client.viewSize = view }
             #if os(visionOS)
             client.framesPerSecond = 90                   // the headset's usual rate; there is no screen to ask
             #else

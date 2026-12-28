@@ -264,7 +264,21 @@ public final class FastClient: @unchecked Sendable {
     public func launch(application: String) { queue.async { self.send(.launch, Data(application.utf8)) } }
 
     /// Only after `apps`. 0 shows the whole screen again.
-    public func showWindow(app: UInt32) { queue.async { var w = ByteWriter(); w.u32(app); self.send(.window, w.data) } }
+    /// `viewSize` is the viewer's size now, which the window on the Mac is made to match.
+    public func showWindow(app: UInt32, viewSize: (width: Int, height: Int)? = nil) {
+        queue.async {
+            if let viewSize, app != 0 { self.sendViewSize(viewSize) }
+            var w = ByteWriter(); w.u32(app); self.send(.window, w.data)
+        }
+    }
+
+    /// The helper refuses a size outside these limits and ends the visit, so none is sent.
+    private func sendViewSize(_ size: (width: Int, height: Int)) {
+        guard (200...8_192).contains(size.width), (200...8_192).contains(size.height) else { return }
+        var w = ByteWriter()
+        w.u16(UInt16(size.width)); w.u16(UInt16(size.height))
+        send(.viewSize, w.data)
+    }
 
     /// Only after `menus`. Answered with `menuItems`.
     public func openMenu(_ path: [Int]) { queue.async { if let data = MenuWire.encode(MenuPath(path: path)) { self.send(.openMenu, data) } } }
@@ -455,11 +469,7 @@ public final class FastClient: @unchecked Sendable {
                 if theirs.contains(.precise) { onEvent(.preciseReady) }
                 if theirs.contains(.pictures) { onEvent(.picturesReady) }
                 if theirs.contains(.launcher) { onEvent(.launcherReady) }
-                if theirs.contains(.viewSize), let viewSize {
-                    var w = ByteWriter()
-                    w.u16(UInt16(clamping: viewSize.width)); w.u16(UInt16(clamping: viewSize.height))
-                    send(.viewSize, w.data)
-                }
+                if theirs.contains(.viewSize), let viewSize { sendViewSize(viewSize) }
                 if theirs.contains(.viewer) {
                     var w = ByteWriter()
                     w.u16(UInt16(clamping: framesPerSecond)); w.u8(travels ? 4 : (FullColour.canDecode ? 1 : 0) | (showsHighRange ? 2 : 0))
