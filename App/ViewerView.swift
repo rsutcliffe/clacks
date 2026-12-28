@@ -237,6 +237,7 @@ private struct ControlBar: View {
     /// Tucked away to a small tab, only when the person says so.
     @AppStorage("barTucked") private var isTucked = false
     @AppStorage("barHidden") private var hidden = ""
+    @AppStorage("barOrder") private var order = ""
     private func shows(_ button: BarButton) -> Bool { !BarButton.hidden(hidden).contains(button) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -311,69 +312,93 @@ private struct ControlBar: View {
     }
 
     @ViewBuilder private var controls: some View {
-        if shows(.screen), let displays = session.displays, let next = displays.next, displays.all.count > 1 {
-            item("Screen\n\(displays.position) of \(displays.all.count)", BarButton.screen.symbol) { session.showScreen(next.id) }
-                .accessibilityHint("Shows \(next.name) instead")
-        }
-        if shows(.menus), session.menuBar != nil {
-            face("Menus", BarButton.menus.symbol).contentShape(.rect)
-                .accessibilityHidden(true)
-                .overlay { MenusButton(session: session) }
-                .opacity(session.isViewOnly ? 0.4 : 1).disabled(session.isViewOnly)
-        }
-        if shows(.windows), session.takesPictures, session.apps != nil {
-            item("Windows", BarButton.windows.symbol) { showsWindows = true }
-                .accessibilityHint("Shows the Mac's open apps with a picture of each")
-                .popover(isPresented: $showsWindows) { WindowsGrid(session: session, close: { showsWindows = false }) }
-        }
-        if shows(.keys) || session.showsKeyboard { item("Keys", BarButton.keys.symbol, on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
-        if shows(.pointer) {
-            item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.togglePointer() }
-                .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
-        }
-        if shows(.lookOnly) || session.isViewOnly { item("Look only", session.isViewOnly ? "eye.fill" : "eye", on: session.isViewOnly) { session.isViewOnly.toggle() } }
-        if shows(.zoom) { item(session.isZoomed ? "Fit" : "Zoom", session.isZoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass") {
-            if session.isZoomed { session.screen.showAll() } else { session.screen.zoom(by: 2) }
-        } }
-        if shows(.unlockMac), session.route == .fast || session.route == .secure {
-            item("Unlock Mac", BarButton.unlockMac.symbol, on: session.macIsLocked == true) { session.unlockMac() }.disabled(session.isViewOnly)
-                .accessibilityHint("Types your password on the Mac's lock screen after Face ID")
-        }
-        if shows(.terminal) { item("Terminal", BarButton.terminal.symbol, action: openTerminal).disabled(session.isViewOnly).accessibilityHint("Opens a shell on the Mac") }
-        AppsMenu(session: session).equatable()
-        if shows(.screenSize) { SizeMenu(session: session).equatable() }
-        if shows(.paste) {
-            item(session.route == .open ? "Type" : "Paste", BarButton.paste.symbol) { session.pasteToMac() }.disabled(session.isViewOnly)
-                .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
-        }
-        if shows(.copy), session.route != .open { item("Copy", BarButton.copy.symbol) { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
-        if let canSpeak = session.canSpeak, shows(.microphone) || session.isSpeaking {
-            item(canSpeak ? (session.isSpeaking ? "Mic on" : "Mic off") : "Set up\non Mac", canSpeak && session.isSpeaking ? "mic.fill" : "mic.slash", on: session.isSpeaking) { session.toggleMic() }
-                .disabled(!canSpeak)
-                .accessibilityLabel(canSpeak ? "Microphone" : "Microphone, install it from Clacks Helper on the Mac")
-                .accessibilityHint("Lets apps on the Mac hear you")
-        }
-        // Shown while recording even if hidden by choice, so it can always be stopped.
-        if session.route == .fast, shows(.record) || session.isRecording {
-            item(session.isRecording ? "Stop recording" : "Record", session.isRecording ? "stop.circle.fill" : "record.circle", on: session.isRecording) { session.toggleRecording() }
-                .accessibilityHint("Saves the Mac's screen to Files")
-        }
-        if !shows(.sound) {
-        } else if session.route == .fast && session.canSound {
-            item(session.usesSound ? "Sound" : "Muted", session.usesSound ? "speaker.wave.2" : "speaker.slash") { session.usesSound.toggle() }
-                .accessibilityHint("Plays the Mac's sound on this device")
-        } else if session.route != nil {
-            item(session.route == .fast ? "Update\nhelper" : "Needs\nhelper", "speaker.slash") {}.disabled(true)
-                .accessibilityLabel(session.route == .fast ? "Sound, update the helper on this Mac to use it" : "Sound, needs the Clacks Helper")
-        }
-        if shows(.lessData), session.route != .fast {
-            item("Less data", BarButton.lessData.symbol, on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
-        }
+        ForEach(BarButton.ordered(order)) { control($0) }
         if let route = session.route {
             face(nil, route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
                 .foregroundStyle(route == .open ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.75)))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(route == .fast ? "Connected through the Mac helper, encrypted" : route == .secure ? "Connected through Screen Sharing, encrypted" : "Connected through Screen Sharing, not encrypted")
+        }
+    }
+
+    @ViewBuilder private func control(_ button: BarButton) -> some View {
+        switch button {
+        case .screen:
+            if shows(.screen), let displays = session.displays, let next = displays.next, displays.all.count > 1 {
+                item("Screen\n\(displays.position) of \(displays.all.count)", BarButton.screen.symbol) { session.showScreen(next.id) }
+                    .accessibilityHint("Shows \(next.name) instead")
+            }
+        case .menus:
+            if shows(.menus), session.menuBar != nil {
+                face("Menus", BarButton.menus.symbol).contentShape(.rect)
+                    .accessibilityHidden(true)
+                    .overlay { MenusButton(session: session) }
+                    .opacity(session.isViewOnly ? 0.4 : 1).disabled(session.isViewOnly)
+            }
+        case .windows:
+            if shows(.windows), session.takesPictures, session.apps != nil {
+                item("Windows", BarButton.windows.symbol) { showsWindows = true }
+                    .accessibilityHint("Shows the Mac's open apps with a picture of each")
+                    .popover(isPresented: $showsWindows) { WindowsGrid(session: session, close: { showsWindows = false }) }
+            }
+        case .keys:
+            if shows(.keys) || session.showsKeyboard { item("Keys", BarButton.keys.symbol, on: session.showsKeyboard) { session.showsKeyboard.toggle() }.disabled(session.isViewOnly) }
+        case .pointer:
+            if shows(.pointer) {
+                item(session.usesTrackpad ? "Trackpad" : "Touch", session.usesTrackpad ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.togglePointer() }
+                    .accessibilityHint("Switches between tapping the screen and moving the pointer like a trackpad")
+            }
+        case .lookOnly:
+            if shows(.lookOnly) || session.isViewOnly { item("Look only", session.isViewOnly ? "eye.fill" : "eye", on: session.isViewOnly) { session.isViewOnly.toggle() } }
+        case .zoom:
+            if shows(.zoom) { item(session.isZoomed ? "Fit" : "Zoom", session.isZoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass") {
+                if session.isZoomed { session.screen.showAll() } else { session.screen.zoom(by: 2) }
+            } }
+        case .unlockMac:
+            if shows(.unlockMac), session.route == .fast || session.route == .secure {
+                item("Unlock Mac", BarButton.unlockMac.symbol, on: session.macIsLocked == true) { session.unlockMac() }.disabled(session.isViewOnly)
+                    .accessibilityHint("Types your password on the Mac's lock screen after Face ID")
+            }
+        case .terminal:
+            if shows(.terminal) { item("Terminal", BarButton.terminal.symbol, action: openTerminal).disabled(session.isViewOnly).accessibilityHint("Opens a shell on the Mac") }
+        case .apps:
+            AppsMenu(session: session).equatable()
+        case .screenSize:
+            if shows(.screenSize) { SizeMenu(session: session).equatable() }
+        case .paste:
+            if shows(.paste) {
+                item(session.route == .open ? "Type" : "Paste", BarButton.paste.symbol) { session.pasteToMac() }.disabled(session.isViewOnly)
+                    .accessibilityHint(session.route == .open ? "Types this device's clipboard on the Mac" : "Pastes this device's clipboard on the Mac")
+            }
+        case .copy:
+            if shows(.copy), session.route != .open { item("Copy", BarButton.copy.symbol) { Task { await session.copyFromMac() } }.accessibilityHint("Copies the Mac's clipboard to this device") }
+        case .microphone:
+            if let canSpeak = session.canSpeak, shows(.microphone) || session.isSpeaking {
+                item(canSpeak ? (session.isSpeaking ? "Mic on" : "Mic off") : "Set up\non Mac", canSpeak && session.isSpeaking ? "mic.fill" : "mic.slash", on: session.isSpeaking) { session.toggleMic() }
+                    .disabled(!canSpeak)
+                    .accessibilityLabel(canSpeak ? "Microphone" : "Microphone, install it from Clacks Helper on the Mac")
+                    .accessibilityHint("Lets apps on the Mac hear you")
+            }
+        case .record:
+            // Shown while recording even if hidden by choice, so it can always be stopped.
+            if session.route == .fast, shows(.record) || session.isRecording {
+                item(session.isRecording ? "Stop recording" : "Record", session.isRecording ? "stop.circle.fill" : "record.circle", on: session.isRecording) { session.toggleRecording() }
+                    .accessibilityHint("Saves the Mac's screen to Files")
+            }
+        case .sound:
+            if !shows(.sound) {
+            } else if session.route == .fast && session.canSound {
+                item(session.usesSound ? "Sound" : "Muted", session.usesSound ? "speaker.wave.2" : "speaker.slash") { session.usesSound.toggle() }
+                    .accessibilityHint("Plays the Mac's sound on this device")
+            } else if session.route != nil {
+                item(session.route == .fast ? "Update\nhelper" : "Needs\nhelper", "speaker.slash") {}.disabled(true)
+                    .accessibilityLabel(session.route == .fast ? "Sound, update the helper on this Mac to use it" : "Sound, needs the Clacks Helper")
+            }
+        case .lessData:
+            if shows(.lessData), session.route != .fast {
+                item("Less data", BarButton.lessData.symbol, on: session.usesReducedColour) { session.usesReducedColour.toggle() }.accessibilityHint("Uses fewer colours, for a slow connection")
+            }
+        case .hide: EmptyView()   // beside Close: see tuckItem
         }
     }
 

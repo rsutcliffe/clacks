@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The control bar's buttons that can be put away. The Mac's name, Apps and Close always stay.
+/// The control bar's buttons, in the order they start in. The Mac's name and Close are not among them, and Apps can be moved but not put away.
 enum BarButton: String, CaseIterable, Identifiable {
-    case screen, menus, windows, keys, pointer, lookOnly, zoom, screenSize, paste, copy, microphone, sound, record, lessData, unlockMac, terminal, hide
+    case screen, menus, windows, keys, pointer, lookOnly, zoom, unlockMac, terminal, apps, screenSize, paste, copy, microphone, record, sound, lessData, hide
 
     var id: Self { self }
     var title: String {
@@ -24,6 +24,7 @@ enum BarButton: String, CaseIterable, Identifiable {
         case .unlockMac: "Unlock Mac"
         case .terminal: "Terminal"
         case .hide: "Hide bar"
+        case .apps: "Apps"
         }
     }
 
@@ -47,26 +48,59 @@ enum BarButton: String, CaseIterable, Identifiable {
         case .unlockMac: "lock.open.rotation"
         case .terminal: "apple.terminal"
         case .hide: "arrow.down.right.and.arrow.up.left.circle"
+        case .apps: "square.grid.2x2"
         }
     }
 
     /// What is saved is what was put away, so a button added later is shown.
-    static func hidden(_ saved: String) -> Set<BarButton> { Set(saved.split(separator: ",").compactMap { BarButton(rawValue: String($0)) }) }
+    static func hidden(_ saved: String) -> Set<BarButton> { Set(parsed(saved)).subtracting([.apps]) }
+
+    /// The buttons that can change places. Hide bar stays beside Close, where it never scrolls away.
+    static var movable: [BarButton] { allCases.filter { $0 != .hide } }
+
+    /// The saved order. A button it does not name goes in after the one it starts behind.
+    static func ordered(_ saved: String) -> [BarButton] {
+        var order: [BarButton] = []
+        for button in parsed(saved) where button != .hide && !order.contains(button) { order.append(button) }
+        for (index, button) in movable.enumerated() where !order.contains(button) {
+            let before = index > 0 ? order.firstIndex(of: movable[index - 1]) : nil
+            order.insert(button, at: before.map { $0 + 1 } ?? 0)
+        }
+        return order
+    }
+
+    static func saved(_ buttons: some Sequence<BarButton>) -> String { buttons.map(\.rawValue).joined(separator: ",") }
+
+    private static func parsed(_ saved: String) -> [BarButton] { saved.split(separator: ",").compactMap { BarButton(rawValue: String($0)) } }
 }
 
+/// The buttons in their order, each with its switch. In a list they can be dragged by the handle.
 struct ButtonChooser: View {
     @AppStorage("barHidden") private var saved = ""
+    @AppStorage("barOrder") private var order = ""
 
     var body: some View {
-        ForEach(BarButton.allCases) { button in
-            Toggle(isOn: Binding(get: { !BarButton.hidden(saved).contains(button) }, set: { shown in
-                var next = BarButton.hidden(saved)
-                if shown { next.remove(button) } else { next.insert(button) }
-                saved = next.map(\.rawValue).sorted().joined(separator: ",")
-            })) {
-                // The text's colour, not the tint.
-                Label { Text(button.title) } icon: { Image(systemName: button.symbol).foregroundStyle(Color.primary) }
+        ForEach(BarButton.ordered(order)) { row($0) }
+            .onMove { from, to in
+                var next = BarButton.ordered(order)
+                next.move(fromOffsets: from, toOffset: to)
+                order = BarButton.saved(next)
             }
+        row(.hide).moveDisabled(true)
+        if BarButton.ordered(order) != BarButton.movable {
+            Button("Reset order", systemImage: "arrow.counterclockwise") { order = "" }
         }
+    }
+
+    private func row(_ button: BarButton) -> some View {
+        Toggle(isOn: Binding(get: { !BarButton.hidden(saved).contains(button) }, set: { shown in
+            var next = BarButton.hidden(saved)
+            if shown { next.remove(button) } else { next.insert(button) }
+            saved = BarButton.saved(next.sorted { $0.rawValue < $1.rawValue })
+        })) {
+            // The text's colour, not the tint.
+            Label { Text(button.title) } icon: { Image(systemName: button.symbol).foregroundStyle(Color.primary) }
+        }
+        .disabled(button == .apps)
     }
 }
