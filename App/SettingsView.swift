@@ -73,7 +73,7 @@ struct SettingsView: View {
                     Toggle("Keep the shell running with tmux", isOn: $keepsShell)
                 } header: { Text("Terminal") } footer: { Text("Where the Mac has tmux, you come back to the same shell after leaving Clacks. Otherwise the shell ends when the connection does. Takes effect the next time a terminal is opened.") }
                 OwnShortcutsSection()
-                Section { ButtonChooser() } header: { Text("Control bar buttons") } footer: { Text("The Mac's name, Apps and Close are always there.") }
+                Section { ButtonChooser() } header: { Text("Control bar buttons") } footer: { Text("Drag a row by its handle to move its button. Along the top or bottom, the first row is on the left. The Mac's name, Apps and Close are always there.") }
                 Section {
                     Toggle("Zoom to what you type in", isOn: $followTyping)
                 } header: { Text("Typing") } footer: { Text("Comes closer to a text box on the Mac when you click in it. Needs the Clacks Helper.") }
@@ -105,6 +105,8 @@ struct SettingsView: View {
                     """).font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            // Shows the handles that move the control bar's rows.
+            .environment(\.editMode, .constant(.active))
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

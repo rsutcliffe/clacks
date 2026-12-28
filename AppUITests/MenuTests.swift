@@ -28,12 +28,13 @@ import XCTest
         app.launchEnvironment = ["CLACKS_FAKE": String(decoding: try JSONEncoder().encode(Fake(vncPort: vncPort, helperPort: helperPort, key: key)), as: UTF8.self),
                                  "CLACKS_OPEN": "Test Mac"]
         // The person's own choices must not decide what the test sees. These are not saved.
-        app.launchArguments = ["-needsUnlock", "NO", "-barTucked", "NO", "-barHidden", "", "-barEdge", "bottom"]
+        app.launchArguments = ["-needsUnlock", "NO", "-barTucked", "NO", "-barHidden", "", "-barEdge", "bottom", "-barOrder", "keys,screen,menus,windows"]
         XCUIDevice.shared.orientation = .landscapeLeft              // short enough that the Apps menu scrolls
         app.launch()
 
         XCTAssert(app.buttons["Apps"].waitForExistence(timeout: 30), "the control bar never appeared")
         XCTAssert(app.buttons["Windows"].waitForExistence(timeout: 30), "the pretend helper did not list its apps")
+        XCTAssertLessThan(app.buttons["Keys"].frame.minX, app.buttons["Windows"].frame.minX, "the bar did not follow the saved order")
 
         // Nothing the bar shows changes while the Mac is left alone, so it must not be built again.
         let builds = app.staticTexts["barBuilds"]
