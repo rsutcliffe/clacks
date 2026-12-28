@@ -13,6 +13,7 @@ struct ComputerEditor: View {
     @State private var asksToRemove = false
     @State private var asksToInstall = false
     @State private var working: String?
+    @State private var asking: Asking?
     @State private var toast: Toast?
     @Environment(\.dismiss) private var dismiss
 
@@ -74,11 +75,10 @@ struct ComputerEditor: View {
                 } footer: { Text("A small card with frames a second, data and reply time, for finding out why this Mac feels slow.") }
                 if FilesShare.isOffered, computer.usesTunnel {
                     Section {
-                        Toggle("Show in Files", isOn: Binding(get: { computer.showsInFiles ?? false }, set: { computer.showsInFiles = $0 }))
-                            .disabled(computer.identity == nil)
+                        Toggle("Show in Files", isOn: Binding(get: { computer.showsInFiles ?? false }, set: { showInFiles($0) }))
+                            .disabled(working != nil)
                     } footer: {
-                        Text(computer.identity == nil ? "Connect to this Mac once first."
-                             : "Puts this Mac's home folder in the Files app. Deleting there moves to the Mac's Trash. For Desktop, Documents and Downloads, the Mac may need Allow full disk access for remote users, under Remote Login.")
+                        Text("Puts this Mac's home folder in the Files app. Deleting there moves to the Mac's Trash. For Desktop, Documents and Downloads, the Mac may need Allow full disk access for remote users, under Remote Login.")
                     }
                 }
                 Section {
@@ -87,7 +87,7 @@ struct ComputerEditor: View {
                             Button(computer.isPaired ? standing.button : "Install Helper") { asksToInstall = true }.disabled(!canInstall)
                             if computer.isPaired { Button("Remove Helper From the Mac", role: .destructive) { uninstall() }.disabled(!canInstall) }
                         }
-                        if !canInstall { Text("To install it from here, turn on the secure tunnel and connect to this Mac once.").font(.subheadline).foregroundStyle(.secondary) }
+                        if !canInstall { Text("To install it from here, turn on the secure tunnel and save this Mac first.").font(.subheadline).foregroundStyle(.secondary) }
                     } else {
                         if !computer.isPaired { VStack(alignment: .leading, spacing: 6) {
                             Text("Smoother with the Clacks Helper").font(.headline)
@@ -126,6 +126,18 @@ struct ComputerEditor: View {
             .confirmationDialog("Remove \(computer.name)?", isPresented: $asksToRemove, titleVisibility: .visible) {
                 Button("Remove", role: .destructive) { remove() }
             } message: { Text("Its password and pairing are deleted from this device. Nothing changes on the Mac.") }
+        }
+        .sheet(item: $asking) { asked in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    TrustQuestion(identity: asked.identity, jump: asked.jump, computer: computer)
+                    RowOrStack {
+                        Button(asked.jump ? "Trust This Jump Host" : "Trust This Mac") { trust(asked) }.prominent()
+                        Button("Cancel") { asking = nil }.buttonStyle(.bordered)
+                    }.controlSize(.large)
+                }.padding(28)
+            }
+            .presentationDetents([.medium, .large])
         }
         .interactiveDismissDisabled()
         .onDisappear { pairing.cancel() }
@@ -170,7 +182,7 @@ struct ComputerEditor: View {
         }
     }
 
-    private var canInstall: Bool { computer.usesTunnel && computer.identity != nil && store.computers.first(where: { $0.id == computer.id }).map { MacRoute.all(of: $0).contains(host) } == true }
+    private var canInstall: Bool { computer.usesTunnel && store.computers.first(where: { $0.id == computer.id }).map { MacRoute.all(of: $0).contains(host) } == true }
 
     private func install() {
         overTunnel("Installing the helper") { tunnel in
@@ -199,8 +211,28 @@ struct ComputerEditor: View {
                 let tunnel = try await HelperSetup.tunnel(to: computer, password: password)
                 defer { tunnel.close() }
                 try await body(tunnel)
+            } catch TunnelError.newHost(let identity) {
+                asking = Asking(identity: identity, jump: false) { overTunnel(doing, body) }
+            } catch TunnelError.newJumpHost(let identity) {
+                asking = Asking(identity: identity, jump: true) { overTunnel(doing, body) }
             } catch { toast = .failure(error.localizedDescription) }
         }
+    }
+
+    /// Trusts what was shown, then does what was asked for.
+    private func trust(_ asked: Asking) {
+        if asked.jump { computer.jumpIdentity = asked.identity } else { computer.identity = asked.identity }
+        asking = nil
+        do {
+            if !isNew { try store.save(computer) }
+            asked.then()
+        } catch { toast = .failure(error.localizedDescription) }
+    }
+
+    /// Files needs to know the Mac before it can be shown there, so a stranger is asked about first.
+    private func showInFiles(_ on: Bool) {
+        guard on, computer.identity == nil else { computer.showsInFiles = on; return }
+        overTunnel("Checking the Mac") { _ in computer.showsInFiles = true }
     }
 
     private func setPaired(_ paired: Bool) throws {
@@ -266,6 +298,14 @@ struct ComputerEditor: View {
     private func remove() {
         do { try store.remove(computer); dismiss() } catch { toast = .failure(error.localizedDescription) }
     }
+}
+
+/// A Mac, or its jump host, waiting to be trusted, and what to do once it is.
+private struct Asking: Identifiable {
+    let id = UUID()
+    let identity: HostIdentity
+    let jump: Bool
+    let then: @MainActor () -> Void
 }
 
 @MainActor @Observable private final class Pairing {
