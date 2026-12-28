@@ -26,7 +26,6 @@ struct StatusCard: View {
     let close: () -> Void
     @State private var username = ""
     @State private var password = ""
-    @State private var showsFingerprint = false
 
     private var asksToTrust: Bool { if case .trust = session.phase { true } else { false } }
 
@@ -74,16 +73,7 @@ struct StatusCard: View {
             buttons("Try Again") { session.start() }
             Button("Connect Without Encryption") { session.connectUnencrypted() }.buttonStyle(.bordered).controlSize(.large)
         case .trust(let identity, false, let jump):
-            title(jump ? "Is this your jump host?" : "Is this your Mac?")
-            detail("This is the first secure connection \(jump ? "through \(session.computer.jump?.host ?? "the jump host")" : "to \(session.computer.name)").")
-            if showsFingerprint {
-                detail("Its fingerprint is:")
-                code(identity.fingerprint)
-                detail("To be certain, run this on \(jump ? "the jump host" : "the Mac") and check that it shows the same:")
-                code("ssh-keygen -lf /etc/ssh/ssh_host_\(kind(identity))_key.pub")
-            } else {
-                Button("Check Fingerprint") { showsFingerprint = true }.buttonStyle(.bordered).controlSize(.large)
-            }
+            TrustQuestion(identity: identity, jump: jump, computer: session.computer)
             buttons(jump ? "Trust This Jump Host" : "Trust This Mac") { session.trust(identity, jump: jump) }
         case .trust(let identity, true, let jump):
             title(jump ? "The jump host's identity has changed" : "This Mac's identity has changed")
@@ -108,12 +98,7 @@ struct StatusCard: View {
     private func field(_ content: () -> some View) -> some View {
         content().padding(.horizontal, 14).frame(minHeight: 48).background(.primary.opacity(0.1), in: .rect(cornerRadius: 12))
     }
-    private func kind(_ identity: HostIdentity) -> String { identity.publicKey.hasPrefix("ssh-ed25519") ? "ed25519" : "ecdsa" }
-    private func code(_ text: String) -> some View {
-        // One line: wrapping would add a hyphen that is not part of it.
-        Text(text).font(.callout.monospaced()).lineLimit(1).minimumScaleFactor(0.5).textSelection(.enabled).padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
-    }
+    private func code(_ text: String) -> some View { FingerprintText(text: text) }
     private func signIn() { if !password.isEmpty { session.signIn(username: username, password: password); password = "" } }
 
     private func waiting(_ text: String) -> some View {
@@ -129,5 +114,38 @@ struct StatusCard: View {
             Button(title, action: action).prominent()
             Button("Close", action: close).buttonStyle(.bordered)
         }.controlSize(.large)
+    }
+}
+
+/// The first time a Mac, or a jump host, is met: who it is, and how to be certain.
+struct TrustQuestion: View {
+    let identity: HostIdentity
+    let jump: Bool
+    let computer: Computer
+    @State private var showsFingerprint = false
+
+    var body: some View {
+        Text(jump ? "Is this your jump host?" : "Is this your Mac?").font(.title2.weight(.bold)).fixedSize(horizontal: false, vertical: true)
+        detail("This is the first secure connection \(jump ? "through \(computer.jump?.host ?? "the jump host")" : "to \(computer.name)").")
+        if showsFingerprint {
+            detail("Its fingerprint is:")
+            FingerprintText(text: identity.fingerprint)
+            detail("To be certain, run this on \(jump ? "the jump host" : "the Mac") and check that it shows the same:")
+            FingerprintText(text: "ssh-keygen -lf /etc/ssh/ssh_host_\(identity.publicKey.hasPrefix("ssh-ed25519") ? "ed25519" : "ecdsa")_key.pub")
+        } else {
+            Button("Check Fingerprint") { showsFingerprint = true }.buttonStyle(.bordered).controlSize(.large)
+        }
+    }
+
+    private func detail(_ text: String) -> some View { Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+}
+
+private struct FingerprintText: View {
+    let text: String
+
+    var body: some View {
+        // One line: wrapping would add a hyphen that is not part of it.
+        Text(text).font(.callout.monospaced()).lineLimit(1).minimumScaleFactor(0.5).textSelection(.enabled).padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
     }
 }
