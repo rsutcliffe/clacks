@@ -101,7 +101,7 @@ You need Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The app
 
 ```bash
 echo "DEVELOPMENT_TEAM = YOURTEAMID" > Local.xcconfig
-./Scripts/package-helper.sh   # optional: puts the helper inside the app
+./Scripts/package-helper.sh   # optional: puts the helper inside the app; later builds keep it up to date
 xcodegen generate
 open Farside.xcodeproj
 ```
