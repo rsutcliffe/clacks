@@ -17,7 +17,7 @@ struct ViewerView: View {
     var body: some View {
         ZStack {
             Color(red: 0.055, green: 0.06, blue: 0.075).ignoresSafeArea()
-            ScreenHost(view: session.screen).ignoresSafeArea()
+            ScreenHost(view: session.screen).ignoresSafeArea(edges: pictureEdges)
                 .opacity(session.phase == .live ? 1 : 0.35)
                 .allowsHitTesting(session.phase == .live)
                 .accessibilityHidden(session.phase != .live)
@@ -74,6 +74,13 @@ struct ViewerView: View {
         .defersSystemGestures(on: .all)
         #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// Not under the window's title bar, whose buttons would cover the other Mac's Apple menu.
+    private var pictureEdges: Edge.Set { [.horizontal, .bottom] }
+    #else
+    private var pictureEdges: Edge.Set { .all }
+    #endif
 
     private func asking(_ question: Session.UnlockQuestion) -> Binding<Bool> {
         Binding(get: { session.unlockQuestion == question }, set: { if !$0 && session.unlockQuestion == question { session.unlockQuestion = nil } })
@@ -505,7 +512,7 @@ private struct SizeMenu: View, Equatable {
             } else if let sizes = session.sizes {
                 let best = session.bestSize, rest = sizes.choices.filter { $0 != best && $0 != sizes.own }
                 Picker("Screen size", selection: Binding(get: { sizes.now }, set: { session.choose($0) })) {
-                    if let best, best != sizes.own { Text("Best for this \(UIDevice.current.model), \(name(best))").tag(best) }
+                    if let best, best != sizes.own { Text("Best for this \(device), \(name(best))").tag(best) }
                     Text("The Mac's own size, \(name(sizes.own))").tag(sizes.own)
                     ForEach(rest, id: \.self) { Text(name($0)).tag($0) }
                 }.pickerStyle(.inline)
@@ -519,6 +526,11 @@ private struct SizeMenu: View, Equatable {
             .accessibilityLabel("Screen size")
             .accessibilityHint("Makes everything on the Mac larger or smaller while you are connected")
     }
+    #if targetEnvironment(macCatalyst)
+    private var device: String { "Mac" }                  // the model says iPad here
+    #else
+    private var device: String { UIDevice.current.model }
+    #endif
     private func name(_ s: ScreenSize) -> String { "\(s.width) by \(s.height)".replacing(",", with: "") }
 }
 

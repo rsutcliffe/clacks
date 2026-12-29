@@ -32,7 +32,7 @@ struct SettingsView: View {
                 } header: { Text("Security") } footer: { Text("Face ID is asked each time you come back to the app; Macs shown in the Files app can be browsed there without it. The idle limit applies to every Mac and takes effect at the next connection. Your Mac's screen is always hidden in the app switcher.") }
                 Section {
                     Toggle("Sync Macs with iCloud", isOn: $syncsMacs).onChange(of: syncsMacs) { store.sync() }
-                } header: { Text("Your devices") } footer: { Text("Keeps the list of Macs the same on your devices, through your own iCloud. Turn it on on each device. Passwords, keys and whether you trust a Mac stay on each device.") }
+                } header: { Text("Your devices") } footer: { Text("Keeps the list of Macs the same on your devices, and which control bar buttons show and in what order, through your own iCloud. Turn it on on each device. Passwords, keys and whether you trust a Mac stay on each device.") }
                 Section {
                     Picker("Fingers on the screen", selection: $pointer) {
                         Text("Automatic").tag(PointerChoice.automatic)

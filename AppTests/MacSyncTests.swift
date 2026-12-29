@@ -15,7 +15,21 @@ private final class PretendCloud: CloudStore {
     private func device() -> ComputerStore {
         let store = ComputerStore(folder: .temporaryDirectory.appending(path: UUID().uuidString), cloud: cloud)
         store.syncs = { true }
+        store.defaults = UserDefaults(suiteName: UUID().uuidString)!     // not what this simulator has saved
         return store
+    }
+
+    @Test func theButtonOrderReachesTheOtherDevice() {
+        let pad = device(), mac = device()
+        pad.defaults.set("zoom,keys", forKey: "barOrder")
+        pad.syncBar()
+        mac.syncBar()
+        #expect(mac.defaults.string(forKey: "barOrder") == "zoom,keys")
+
+        mac.defaults.set("", forKey: "barOrder")            // Reset order
+        mac.syncBar()
+        pad.syncBar()
+        #expect(pad.defaults.string(forKey: "barOrder") == "")
     }
 
     @Test func addingEditingAndRemovingReachTheOtherDevice() throws {
