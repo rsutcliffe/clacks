@@ -330,7 +330,7 @@ private struct ControlBar: View {
             }
         case .menus:
             if shows(.menus), session.menuBar != nil {
-                face("Menus", BarButton.menus.symbol).contentShape(.rect)
+                face(nil, BarButton.menus.symbol).contentShape(.rect)
                     .accessibilityHidden(true)
                     .overlay { MenusButton(session: session) }
                     .opacity(session.isViewOnly ? 0.4 : 1).disabled(session.isViewOnly)
