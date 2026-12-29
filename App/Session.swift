@@ -129,6 +129,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var sizer: ScreenSizer?
     @ObservationIgnored private var pictureCheck: Task<Void, Never>?
     @ObservationIgnored private var sizeAsked: ScreenSize?
+    @ObservationIgnored private var sizeWait: Task<Void, Never>?
     @ObservationIgnored private var sizeBefore = CGSize.zero
     @ObservationIgnored private var everLive = false
     @ObservationIgnored private var acceptsUnencrypted = false
@@ -1008,10 +1009,12 @@ import UniformTypeIdentifiers
         if sizes != next { sizes = next }
         screen.pixelsPerPoint = CGFloat(next.now.pixelWidth) / CGFloat(max(next.now.width, 1))
         if let asked = sizeAsked {
+            // A Mac can answer before it has finished changing, so another size is not yet a refusal.
+            guard next.now == asked else { return }
             sizeAsked = nil
             isChangingSize = false
-            if next.now != asked { toast = .failure("The Mac did not change to \(asked.width) by \(asked.height).") }
-            else if let before { checkPicture(from: before, to: asked) }
+            sizeWait?.cancel()
+            if let before { checkPicture(from: before, to: asked) }
         } else if isFirst, coveredBy == nil, let wanted = usualSize, wanted != next.now, next.all.contains(wanted) { change(to: wanted) }
     }
 
@@ -1067,6 +1070,7 @@ import UniformTypeIdentifiers
         sizeBefore = self.size
         sizeAsked = size
         isChangingSize = true
+        giveUp(on: size)
         if let fast { fast.use(size); return }
         guard let sizer else { return }
         let run = run
@@ -1080,6 +1084,19 @@ import UniformTypeIdentifiers
                 isChangingSize = false
                 toast = .failure(error.localizedDescription)
             }
+        }
+    }
+
+    /// Says so when the Mac has still not taken the size after a while.
+    private func giveUp(on size: ScreenSize) {
+        let run = run
+        sizeWait?.cancel()
+        sizeWait = Task {
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, self.run == run, sizeAsked == size else { return }
+            sizeAsked = nil
+            isChangingSize = false
+            toast = .failure("The Mac did not change to \(size.width) by \(size.height).")
         }
     }
 

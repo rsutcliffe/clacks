@@ -17,7 +17,7 @@ struct ViewerView: View {
     var body: some View {
         ZStack {
             Color(red: 0.055, green: 0.06, blue: 0.075).ignoresSafeArea()
-            ScreenHost(view: session.screen).ignoresSafeArea()
+            ScreenHost(view: session.screen).ignoresSafeArea(edges: pictureEdges)
                 .opacity(session.phase == .live ? 1 : 0.35)
                 .allowsHitTesting(session.phase == .live)
                 .accessibilityHidden(session.phase != .live)
@@ -74,6 +74,13 @@ struct ViewerView: View {
         .defersSystemGestures(on: .all)
         #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// Not under the window's title bar, whose buttons would cover the other Mac's Apple menu.
+    private var pictureEdges: Edge.Set { [.horizontal, .bottom] }
+    #else
+    private var pictureEdges: Edge.Set { .all }
+    #endif
 
     private func asking(_ question: Session.UnlockQuestion) -> Binding<Bool> {
         Binding(get: { session.unlockQuestion == question }, set: { if !$0 && session.unlockQuestion == question { session.unlockQuestion = nil } })
