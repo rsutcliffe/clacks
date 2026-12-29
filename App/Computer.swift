@@ -122,6 +122,9 @@ enum Secrets {
 
     @ObservationIgnored private let cloud: CloudStore?
     @ObservationIgnored var syncs: () -> Bool = { UserDefaults.standard.bool(forKey: "syncsMacs") }
+    /// Where this device keeps the order of the control bar's buttons, and which are shown.
+    @ObservationIgnored var defaults = UserDefaults.standard
+    @ObservationIgnored private var isSyncingBar = false
     /// Removed on another device during this run. A connection still open must not put one back.
     @ObservationIgnored private var removedElsewhere: Set<UUID> = []
 
@@ -137,6 +140,9 @@ enum Secrets {
                 NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.sync() }
                 }
+                NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.syncBar() }
+                }
             }
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -151,6 +157,7 @@ enum Secrets {
     func sync() {
         guard syncs(), let cloud else { return }
         cloud.synchronize()
+        syncBar()
         let merged = MacSync.merge(computers, cloud.dictionaryRepresentation)
         guard merged.computers != computers || !merged.upload.isEmpty else { return }
         let before = computers
@@ -177,6 +184,24 @@ enum Secrets {
         if (try? Secrets.pairedKey(new)) == nil, let key = try? Secrets.pairedKey(old) { try? Secrets.setPairedKey(key, new) }
         try? FileManager.default.moveItem(at: picture(old), to: picture(new))
         loaded[new] = nil
+    }
+
+    /// A change made elsewhere wins. Otherwise a change made here goes to iCloud.
+    func syncBar() {
+        guard syncs(), let cloud, !isSyncingBar else { return }
+        isSyncingBar = true                             // writing a default calls back here
+        defer { isSyncingBar = false }
+        for key in ["barHidden", "barOrder"] {
+            let mine = defaults.string(forKey: key) ?? "", seen = key + "Synced"
+            let theirs = (cloud.dictionaryRepresentation[key] as? Data).map { String(decoding: $0, as: UTF8.self) }
+            if let theirs, theirs != defaults.string(forKey: seen) {
+                defaults.set(theirs, forKey: key)
+                defaults.set(theirs, forKey: seen)
+            } else if mine != theirs ?? "" {
+                cloud.set(Data(mine.utf8), forKey: key)
+                defaults.set(mine, forKey: seen)
+            }
+        }
     }
 
     private func publish(_ mac: SharedMac?, _ id: UUID) {

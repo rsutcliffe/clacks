@@ -505,7 +505,7 @@ private struct SizeMenu: View, Equatable {
             } else if let sizes = session.sizes {
                 let best = session.bestSize, rest = sizes.choices.filter { $0 != best && $0 != sizes.own }
                 Picker("Screen size", selection: Binding(get: { sizes.now }, set: { session.choose($0) })) {
-                    if let best, best != sizes.own { Text("Best for this \(UIDevice.current.model), \(name(best))").tag(best) }
+                    if let best, best != sizes.own { Text("Best for this \(device), \(name(best))").tag(best) }
                     Text("The Mac's own size, \(name(sizes.own))").tag(sizes.own)
                     ForEach(rest, id: \.self) { Text(name($0)).tag($0) }
                 }.pickerStyle(.inline)
@@ -519,6 +519,11 @@ private struct SizeMenu: View, Equatable {
             .accessibilityLabel("Screen size")
             .accessibilityHint("Makes everything on the Mac larger or smaller while you are connected")
     }
+    #if targetEnvironment(macCatalyst)
+    private var device: String { "Mac" }                  // the model says iPad here
+    #else
+    private var device: String { UIDevice.current.model }
+    #endif
     private func name(_ s: ScreenSize) -> String { "\(s.width) by \(s.height)".replacing(",", with: "") }
 }
 

@@ -975,7 +975,15 @@ import UniformTypeIdentifiers
 
     // MARK: Screen size
 
+    #if targetEnvironment(macCatalyst)
+    /// Matched to the display, not to the window, which is often smaller than it could be.
+    var bestSize: ScreenSize? { sizes?.best(for: CGDisplayBounds(CGMainDisplayID()).size) }
+    /// On a Mac the best size is used until the person picks one.
+    private var usualSize: ScreenSize? { computer.screenSize ?? bestSize }
+    #else
     var bestSize: ScreenSize? { sizes?.best(for: screen.bounds.size) }
+    private var usualSize: ScreenSize? { computer.screenSize }
+    #endif
 
     private func findSizes(_ tunnel: SSHTunnel) async {
         let run = run
@@ -1004,7 +1012,7 @@ import UniformTypeIdentifiers
             isChangingSize = false
             if next.now != asked { toast = .failure("The Mac did not change to \(asked.width) by \(asked.height).") }
             else if let before { checkPicture(from: before, to: asked) }
-        } else if isFirst, coveredBy == nil, let wanted = computer.screenSize, wanted != next.now, next.all.contains(wanted) { change(to: wanted) }
+        } else if isFirst, coveredBy == nil, let wanted = usualSize, wanted != next.now, next.all.contains(wanted) { change(to: wanted) }
     }
 
     /// The Mac saying it changed is not enough: the picture arriving here has to change size too.
@@ -1035,7 +1043,11 @@ import UniformTypeIdentifiers
         if sizesByApp, let app = apps?.all.first(where: { $0.id == apps?.current })?.name {
             next.appSizes = (next.appSizes ?? [:]).merging([app: size]) { $1 }
         } else {
+            #if targetEnvironment(macCatalyst)
+            next.screenSize = size                      // nil would mean the best size here, not the Mac's own
+            #else
             next.screenSize = size == sizes.own ? nil : size
+            #endif
         }
         save(next)
         if size != sizes.now { change(to: size) }
@@ -1046,7 +1058,7 @@ import UniformTypeIdentifiers
     /// An app picked here gets the size chosen for it, or else the Mac's usual one, so none carries over from another.
     private func sizeForApp(_ name: String?) {
         guard sizesByApp, let name, let sizes, !isChangingSize, coveredBy == nil else { return }
-        let wanted = computer.appSizes?[name] ?? computer.screenSize ?? sizes.own
+        let wanted = computer.appSizes?[name] ?? usualSize ?? sizes.own
         if wanted != sizes.now, wanted == sizes.own || sizes.all.contains(wanted) { change(to: wanted) }
     }
 
