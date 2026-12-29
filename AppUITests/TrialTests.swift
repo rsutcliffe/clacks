@@ -18,7 +18,7 @@ import XCTest
         app.launchArguments = ["-needsUnlock", "NO", "-barTucked", "NO", "-barHidden", ""] + arguments
         app.launch()
         if connect {
-            XCTAssert(app.descendants(matching: .any)["Connected through the Mac helper, encrypted"].waitForExistence(timeout: 30), "not connected through the helper")
+            XCTAssert(app.buttons["Mac menus"].waitForExistence(timeout: 30), "not connected through the helper")
         }
         return app
     }

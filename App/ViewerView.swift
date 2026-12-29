@@ -313,11 +313,11 @@ private struct ControlBar: View {
 
     @ViewBuilder private var controls: some View {
         ForEach(BarButton.ordered(order)) { control($0) }
-        if let route = session.route {
-            face(nil, route == .fast ? "bolt.fill" : route == .secure ? "lock.fill" : "lock.open.fill")
+        if let route = session.route, route != .fast {       // the helper, the usual way in, needs no mark
+            face(nil, route == .secure ? "lock.fill" : "lock.open.fill")
                 .foregroundStyle(route == .open ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.75)))
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(route == .fast ? "Connected through the Mac helper, encrypted" : route == .secure ? "Connected through Screen Sharing, encrypted" : "Connected through Screen Sharing, not encrypted")
+                .accessibilityLabel(route == .secure ? "Connected through Screen Sharing, encrypted" : "Connected through Screen Sharing, not encrypted")
         }
     }
 
@@ -330,7 +330,7 @@ private struct ControlBar: View {
             }
         case .menus:
             if shows(.menus), session.menuBar != nil {
-                face("Menus", BarButton.menus.symbol).contentShape(.rect)
+                face(nil, BarButton.menus.symbol).contentShape(.rect)
                     .accessibilityHidden(true)
                     .overlay { MenusButton(session: session) }
                     .opacity(session.isViewOnly ? 0.4 : 1).disabled(session.isViewOnly)
