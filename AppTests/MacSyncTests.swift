@@ -19,6 +19,19 @@ private final class PretendCloud: CloudStore {
         return store
     }
 
+    @Test func theLastUseReachesTheOtherDeviceAndOrdersTheList() throws {
+        let pad = device(), phone = device()
+        var studio = Computer(name: "Studio", host: "studio.local"), loft = Computer(name: "Loft", host: "loft.local")
+        studio.lastUsed = Date(timeIntervalSinceReferenceDate: 100)
+        try pad.save(studio)
+        try pad.save(loft)
+        phone.sync()
+        loft.lastUsed = Date(timeIntervalSinceReferenceDate: 200)
+        try phone.save(loft)
+        pad.sync()
+        #expect(pad.computers.lastUsedFirst.map(\.name) == ["Loft", "Studio"])
+    }
+
     @Test func theButtonOrderReachesTheOtherDevice() {
         let pad = device(), mac = device()
         pad.defaults.set("zoom,keys", forKey: "barOrder")

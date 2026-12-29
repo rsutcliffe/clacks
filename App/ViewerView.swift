@@ -558,7 +558,7 @@ struct MacMenu<Face: View>: View {
     var body: some View {
         Menu {
             Picker("Switch to", selection: Binding(get: { current.id }, set: { id in if id != current.id, let next = macs.first(where: { $0.id == id }) { open(next) } })) {
-                ForEach(macs.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }) { Text($0.name).tag($0.id) }
+                ForEach(macs.lastUsedFirst) { Text($0.name).tag($0.id) }
             }.pickerStyle(.inline)
             if let stats { Toggle("Connection stats", systemImage: "chart.xyaxis.line", isOn: stats) }
             if let beside { Button("Next Screen in a New Window", systemImage: "rectangle.on.rectangle", action: beside) }
