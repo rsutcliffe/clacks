@@ -110,6 +110,11 @@ enum Secrets {
     }
 }
 
+extension [Computer] {
+    /// The Mac used last comes first. Those never used keep their order, at the end.
+    var lastUsedFirst: [Computer] { sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) } }
+}
+
 @MainActor @Observable final class ComputerStore {
     private(set) var computers: [Computer] = []
     /// Goes up when a picture changes, so cards load it again.

@@ -18,12 +18,15 @@ struct SharedMac: Codable, Equatable {
     var jumpHost, remoteHost: String?
     var otherHosts, hardwareAddresses: [String]?
     var wakesForNetwork: Bool?
+    /// So that every device lists the Macs in the same order. The latest use anywhere wins.
+    var lastUsed: Date?
 
     init(_ mac: Computer) {
         (name, host, username) = (mac.name, mac.host, mac.username)
         (screenSharingPort, sshPort, usesTunnel, sshSignIn) = (mac.screenSharingPort, mac.sshPort, mac.usesTunnel, mac.sshSignIn)
         (jumpHost, otherHosts, hardwareAddresses, wakesForNetwork) = (mac.jumpHost, mac.otherHosts, mac.hardwareAddresses, mac.wakesForNetwork)
         remoteHost = mac.remoteHost
+        lastUsed = mac.lastUsed
     }
 
     /// How a password would get there.
@@ -55,6 +58,7 @@ struct SharedMac: Codable, Equatable {
         if lead.hardware.isEmpty, !rest.hardware.isEmpty { lead.hardwareAddresses = rest.hardwareAddresses }
         lead.hardwareAddresses = lead.hardwareAddresses ?? rest.hardwareAddresses
         lead.wakesForNetwork = lead.wakesForNetwork ?? rest.wakesForNetwork
+        lead.lastUsed = [lead.lastUsed, rest.lastUsed].compactMap { $0 }.max()
         return lead
     }
 
@@ -67,6 +71,7 @@ struct SharedMac: Codable, Equatable {
         (mac.screenSharingPort, mac.sshPort, mac.usesTunnel, mac.sshSignIn) = (screenSharingPort, sshPort, usesTunnel, sshSignIn)
         (mac.jumpHost, mac.otherHosts, mac.hardwareAddresses, mac.wakesForNetwork) = (jumpHost, otherHosts, hardwareAddresses, wakesForNetwork)
         mac.remoteHost = remoteHost
+        mac.lastUsed = [mac.lastUsed, lastUsed].compactMap { $0 }.max()
     }
 }
 

@@ -54,7 +54,7 @@ struct ComputersView: View {
                     if store.computers.isEmpty { welcome } else {
                         if !summary.isEmpty { Text(summary).font(.subheadline).foregroundStyle(.secondary).padding(.bottom, -20) }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 320, maximum: 460), spacing: 20, alignment: .top)], spacing: 20) {
-                            ForEach(store.computers) { computer in
+                            ForEach(store.computers.lastUsedFirst) { computer in
                                 Card(computer: computer, picture: store.lastScreen(computer.id), status: Discovery.status(of: computer, in: discovery.found), route: route(to: computer), isBlurred: computer.isBlurred(byDefault: blursByDefault),
                                      connect: { connect(computer) }, edit: { editing = computer }, terminal: { terminal(computer) }, files: { files(computer) }, blur: { toggleBlur(computer) }) {
                                     Session.wake(computer, among: store.computers)
