@@ -183,7 +183,15 @@ targets:
         CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
 schemes:
   Farside:
-    build: { targets: { Farside: all } }
+    build:
+      targets: { Farside: all }
+      # The app carries a zipped copy of the helper. A stale one is packaged again; if that fails the zip is
+      # removed, so the build stops instead of shipping it. Output: build/package-helper.log.
+      preActions:
+        - settingsTarget: Farside
+          script: |
+            cd "$SRCROOT" && mkdir -p build
+            env -i HOME="$HOME" PATH="$PATH" DEVELOPER_DIR="$DEVELOPER_DIR" Scripts/package-helper.sh --if-stale >build/package-helper.log 2>&1 || rm -f App/Bundled/FarsideHelper.zip
     test: { targets: [FarsideTests, FarsideUITests] }
   Farside Helper:
     build: { targets: { Farside Helper: all } }
