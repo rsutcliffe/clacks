@@ -1240,7 +1240,8 @@ import UniformTypeIdentifiers
         if let rtf = clip.rtf { item[UTType.rtf.identifier] = rtf }
         if let html = clip.html { item[UTType.html.identifier] = html }
         if let png = clip.png { item[UTType.png.identifier] = png }
-        UIPasteboard.general.items = [item]
+        // Kept off Universal Clipboard: it would hand this back to the Mac, whose helper would send it here again, for ever.
+        UIPasteboard.general.setItems([item], options: [.localOnly: true])
         pasteboardSent = UIPasteboard.general.changeCount        // the Mac already has it
     }
 }
