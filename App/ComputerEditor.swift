@@ -13,6 +13,7 @@ struct ComputerEditor: View {
     @State private var asksToRemove = false
     @State private var asksToInstall = false
     @State private var working: String?
+    @State private var isSaving = false
     @State private var asking: Asking?
     @State private var toast: Toast?
     @Environment(\.dismiss) private var dismiss
@@ -118,7 +119,7 @@ struct ComputerEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(host.isEmpty) }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(host.isEmpty || isSaving) }
             }
             .confirmationDialog("Install Clacks Helper on \(computer.name)?", isPresented: $asksToInstall, titleVisibility: .visible) {
                 Button("Install") { install() }
@@ -278,7 +279,10 @@ struct ComputerEditor: View {
             toast = .failure("Ports are numbers from 1 to 65535.")
             return
         }
-        if let saved = store.computers.first(where: { $0.id == computer.id }), !MacRoute.all(of: saved).contains(computer.host) || saved.sshPort != computer.sshPort { computer.identity = nil }
+        if let saved = store.computers.first(where: { $0.id == computer.id }),
+           !MacRoute.all(of: saved).contains(where: { $0.caseInsensitiveCompare(computer.host) == .orderedSame }) || saved.sshPort != computer.sshPort {
+            computer.identity = nil
+        }
         if !(computer.jumpHost ?? "").isEmpty, computer.jump == nil {
             toast = .failure("Write the jump host as name@address, with :port if it is not 22.")
             return
@@ -289,9 +293,21 @@ struct ComputerEditor: View {
             try store.save(computer)
             if FilesShare.isOffered {
                 let saved = computer
-                Task { do { try await FilesShare.update(saved) } catch { toast = .failure("Files could not be set up: \(error.localizedDescription)") } }
+                isSaving = true
+                Task {
+                    defer { isSaving = false }
+                    do {
+                        try await FilesShare.update(saved)
+                        dismiss()
+                    } catch where saved.showsInFiles != true {
+                        dismiss()
+                    } catch {
+                        toast = .failure("Files could not be set up: \(error.localizedDescription)")
+                    }
+                }
+            } else {
+                dismiss()
             }
-            dismiss()
         } catch { toast = .failure("This Mac could not be saved: \(error.localizedDescription)") }
     }
 

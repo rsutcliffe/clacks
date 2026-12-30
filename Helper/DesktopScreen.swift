@@ -338,6 +338,63 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         }
     }
 
+    // MARK: File search and reading
+
+    func searchFiles(_ query: String) -> [FoundFile] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let rawHome = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+        let home = rawHome.resolvingSymlinksInPath().standardizedFileURL
+        let rawPrefix = rawHome.path.hasSuffix("/") ? rawHome.path : rawHome.path + "/"
+        let homePrefix = home.path.hasSuffix("/") ? home.path : home.path + "/"
+
+        let ask = Process(), heard = Pipe()
+        ask.executableURL = URL(filePath: "/usr/bin/mdfind")
+        ask.arguments = ["-onlyin", home.path, "-name", trimmed]
+        ask.standardOutput = heard
+        ask.standardError = FileHandle.nullDevice
+        guard (try? ask.run()) != nil else { return [] }
+        let data = heard.fileHandleForReading.readDataToEndOfFile()
+        ask.waitUntilExit()
+        guard ask.terminationStatus == 0 else { return [] }
+
+        var results: [FoundFile] = []
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            let path = String(line)
+            if path.hasPrefix(rawPrefix) {
+                let rawParts = path.dropFirst(rawPrefix.count).split(separator: "/")
+                if rawParts.contains(where: { $0.hasPrefix(".") }) || rawParts.first == "Library" { continue }
+            }
+            let resolved = URL(filePath: path).resolvingSymlinksInPath().standardizedFileURL
+            guard resolved.path.hasPrefix(homePrefix), resolved.path.count > homePrefix.count else { continue }
+            let relative = String(resolved.path.dropFirst(homePrefix.count))
+            let parts = relative.split(separator: "/")
+            guard !parts.isEmpty, !parts.contains(where: { $0.hasPrefix(".") }), parts.first != "Library" else { continue }
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolved.path),
+                  attrs[.type] as? FileAttributeType == .typeRegular else { continue }
+            let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+            let modified = (attrs[.modificationDate] as? Date) ?? .distantPast
+            results.append(FoundFile(path: relative, name: resolved.lastPathComponent, size: size, modified: modified))
+            if results.count >= 200 { break }
+        }
+        return results
+    }
+
+    func resolveHomeFile(_ relativePath: String) -> URL? {
+        guard !relativePath.isEmpty, !relativePath.hasPrefix("/"), !relativePath.contains("\0") else { return nil }
+        let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().standardizedFileURL
+        let homePrefix = home.path.hasSuffix("/") ? home.path : home.path + "/"
+        let candidate = FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: relativePath)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        guard candidate.path.hasPrefix(homePrefix), candidate.path.count > homePrefix.count else { return nil }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: candidate.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              FileManager.default.isReadableFile(atPath: candidate.path) else { return nil }
+        return candidate
+    }
+
     private static func frontFinderFolder() -> URL? {
         let ask = Process(), heard = Pipe()
         ask.executableURL = URL(filePath: "/usr/bin/osascript")
@@ -357,9 +414,9 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
         let found = NSScreen.screens.compactMap { screen in
             (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { Displays.One(id: $0.uint32Value, name: screen.localizedName) }
         }
-        // The virtual screen is offered as "Extra screen", not under its own number. Not while it fits the iPad.
-        var listed = found.filter { $0.id != Stage.id }
-        if !options.fitsViewer, VirtualDisplay.missing == nil { listed.append(Displays.One(id: Self.extraScreen, name: "Extra screen")) }
+        // Virtual screens are offered as "Extra screen", not under their own numbers. Not while fitting the iPad.
+        var listed = found.filter { !Stage.ids.contains($0.id) }
+        if !options.fitsViewer, VirtualDisplay.missing == nil, Stage.canExtend(for: self) { listed.append(Displays.One(id: Self.extraScreen, name: "Extra screen")) }
         lock.withLock { screens = listed }
     }
 
@@ -457,6 +514,9 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
                 resized?.restore()
                 let (viewer, gone) = lock.withLock { (self.viewer, stopped) }
                 resized = gone ? nil : next.flatMap { ResizedWindow(app: pid_t(bitPattern: $0.app), window: $0.window, frame: $0.frame, viewer: viewer) }
+                if let updated = resized?.currentFrame {
+                    lock.withLock { if alone?.window == next?.window { alone?.frame = updated } }
+                }
             }
             size = (0, 0)
             followResolution()

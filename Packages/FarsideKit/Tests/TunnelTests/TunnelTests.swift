@@ -13,7 +13,7 @@ private final class SSHServer {
     let port = Int.random(in: 40_000...46_000)
     private let process = Process()
 
-    init(accepting key: SSHKey, hostKeyFrom other: SSHServer? = nil) throws {
+    init(accepting key: SSHKey, hostKeyFrom other: SSHServer? = nil, sftp: Bool = true) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let hostKey = folder.appending(path: "host")
         // Not waitUntilExit, which now and then never returns.
@@ -21,6 +21,7 @@ private final class SSHServer {
         _ = try Process.run(URL(filePath: "/usr/bin/ssh-keygen"), arguments: ["-q", "-t", "ed25519", "-N", "", "-f", hostKey.path]) { _ in made.signal() }
         made.wait()
         try Data((key.publicLine + "\n").utf8).write(to: folder.appending(path: "allowed"))
+        let subsystem = sftp ? "Subsystem sftp /usr/libexec/sftp-server\n" : ""
         let configuration = """
         Port \(port)
         ListenAddress 127.0.0.1
@@ -31,6 +32,7 @@ private final class SSHServer {
         UsePAM no
         PasswordAuthentication no
         KbdInteractiveAuthentication no
+        \(subsystem)
         """
         try Data(configuration.utf8).write(to: folder.appending(path: "config"))
         process.executableURL = URL(filePath: "/usr/sbin/sshd")
@@ -185,6 +187,136 @@ private final class Pixels: @unchecked Sendable {
         let picture = root.appending(path: "picture.png")
         try FileManager.default.copyItem(atPath: "/System/Library/CoreServices/DefaultDesktop.heic", toPath: picture.path)
         #expect((try await files.thumbnail("picture.png", size: 64))?.isEmpty == false)
+    }
+
+    @Test func sftpListsSpecialNamesSymlinksAndSkipsBrokenAndHidden() async throws {
+        try await open { tunnel in
+            let work = URL.temporaryDirectory.appending(path: "farside-sftp-list-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: work) }
+
+            let files = MacFiles(tunnel, root: work.path)
+            let names = ["hello world.txt", #"it's "quoted""#, "line1\nline2", "-rf"]
+            for name in names {
+                try Data(name.utf8).write(to: work.appending(path: name))
+            }
+            try Data("secret".utf8).write(to: work.appending(path: ".hidden"))
+            try await files.makeFolder("sub")
+            try FileManager.default.createSymbolicLink(at: work.appending(path: "file-link"), withDestinationURL: work.appending(path: "hello world.txt"))
+            try FileManager.default.createSymbolicLink(at: work.appending(path: "dir-link"), withDestinationURL: work.appending(path: "sub"))
+            try FileManager.default.createSymbolicLink(atPath: work.appending(path: "broken-link").path, withDestinationPath: "does-not-exist")
+
+            let listed = try await files.list("")
+            let byName = Dictionary(uniqueKeysWithValues: listed.map { ($0.name, $0) })
+            #expect(Set(byName.keys) == Set(names + ["sub", "file-link", "dir-link"]))
+            #expect(byName[".hidden"] == nil)
+            #expect(byName["broken-link"] == nil)
+            #expect(byName["file-link"]?.isFolder == false)
+            #expect(byName["file-link"]?.size == "hello world.txt".utf8.count)
+            #expect(byName["dir-link"]?.isFolder == true)
+            #expect(byName["-rf"]?.size == "-rf".utf8.count)
+        }
+    }
+
+    @Test func sftpInfoDownloadUploadReplaceMoveAndThumbnail() async throws {
+        try await open { tunnel in
+            let work = URL.temporaryDirectory.appending(path: "farside-sftp-ops-\(UUID().uuidString)")
+            let remote = work.appending(path: "remote")
+            let local = work.appending(path: "local")
+            try FileManager.default.createDirectory(at: remote, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: work) }
+
+            let files = MacFiles(tunnel, root: remote.path)
+            try await files.makeFolder("docs")
+            #expect(try await files.info("docs")?.isFolder == true)
+            #expect(try await files.info("missing") == nil)
+
+            let first = Data((0..<400_000).map { UInt8(truncatingIfNeeded: $0 &* 17) })
+            let second = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0 &* 29 + 1) })
+            let src = local.appending(path: "src.bin")
+            let dst = local.appending(path: "dst.bin")
+
+            try first.write(to: src)
+            try await files.upload(src, to: "docs/data.bin", replacing: false)
+            #expect(try await files.info("docs/data.bin")?.size == first.count)
+
+            // Replace atomically overwrites existing file.
+            try second.write(to: src)
+            await #expect(throws: (any Error).self) { try await files.upload(src, to: "docs/data.bin", replacing: false) }
+            try await files.upload(src, to: "docs/data.bin", replacing: true)
+            #expect(try await files.info("docs/data.bin")?.size == second.count)
+
+            // Download tracks progress and cleans up partial file on failure.
+            final class Seen: @unchecked Sendable {
+                private let lock = NSLock()
+                var values: [Int] = []
+                func add(_ n: Int) { lock.withLock { values.append(n) } }
+            }
+            let seen = Seen()
+            try await files.download("docs/data.bin", to: dst) { seen.add($0) }
+            #expect(try Data(contentsOf: dst) == second)
+            #expect(seen.values.last == second.count)
+
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: remote.appending(path: "docs/data.bin").path)
+            await #expect(throws: (any Error).self) { try await files.download("docs/data.bin", to: dst) }
+            #expect(!FileManager.default.fileExists(atPath: dst.path))
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: remote.appending(path: "docs/data.bin").path)
+
+            // Move and case-only rename.
+            try await files.move("docs/data.bin", to: "docs/moved.bin")
+            #expect(try await files.info("docs/data.bin") == nil)
+            #expect(try await files.info("docs/moved.bin")?.size == second.count)
+            try await files.move("docs/moved.bin", to: "docs/Moved.bin")
+            #expect(try await files.list("docs").map(\.name) == ["Moved.bin"])
+
+            // Thumbnail always produces JPEG, including via qlmanage fallback.
+            try FileManager.default.copyItem(atPath: "/System/Library/CoreServices/DefaultDesktop.heic", toPath: remote.appending(path: "photo.heic").path)
+            let photoThumb = try #require(try await files.thumbnail("photo.heic", size: 64))
+            #expect(photoThumb.starts(with: [0xFF, 0xD8, 0xFF]))
+
+            let rtf = "{\\rtf1\\ansi Hello Clacks}"
+            try Data(rtf.utf8).write(to: remote.appending(path: "note.rtf"))
+            let docThumb = try #require(try await files.thumbnail("note.rtf", size: 128))
+            #expect(docThumb.starts(with: [0xFF, 0xD8, 0xFF]))
+        }
+    }
+
+    @Test func macFilesFallsBackToShellWhenSftpIsUnavailable() async throws {
+        let key = SSHKey(), server = try SSHServer(accepting: key, sftp: false)
+        let tunnel = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(key), known: try await identity(server, key))
+        defer { tunnel.close() }
+
+        let root = server.folder.appending(path: "fallback"), local = server.folder.appending(path: "local")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+        let files = MacFiles(tunnel, root: root.path)
+
+        let payload = Data("fallback content".utf8)
+        let src = local.appending(path: "src.txt"), dst = local.appending(path: "dst.txt")
+        try payload.write(to: src)
+        try await files.makeFolder("sub")
+        try await files.upload(src, to: "sub/item.txt", replacing: false)
+        #expect(try await files.list("sub").map(\.name) == ["item.txt"])
+        #expect(try await files.info("sub/item.txt")?.size == payload.count)
+        try await files.download("sub/item.txt", to: dst)
+        #expect(try Data(contentsOf: dst) == payload)
+        try await files.move("sub/item.txt", to: "sub/Item.txt")
+        #expect(try await files.list("sub").map(\.name) == ["Item.txt"])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: root.appending(path: "sub/Item.txt").path)
+        await #expect(throws: (any Error).self) { try await files.download("sub/Item.txt", to: dst) }
+        #expect(!FileManager.default.fileExists(atPath: dst.path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: root.appending(path: "sub/Item.txt").path)
+    }
+
+    @Test func runRespectsConfigurableOutputLimit() async throws {
+        let key = SSHKey(), server = try SSHServer(accepting: key)
+        let tunnel = try await SSHTunnel.connect(host: "127.0.0.1", port: server.port, username: NSUserName(), signIn: .key(key), known: try await identity(server, key))
+        defer { tunnel.close() }
+        let data = Data(repeating: 0x41, count: 2048)
+        #expect(try await tunnel.run("/bin/cat", input: data, limit: 2048) == data)
+        await #expect(throws: (any Error).self) { _ = try await tunnel.run("/bin/cat", input: data, limit: 1024) }
     }
 
     @Test func screenSharingAndCommandsThroughTheTunnel() async throws {

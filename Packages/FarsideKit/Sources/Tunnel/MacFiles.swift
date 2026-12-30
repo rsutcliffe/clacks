@@ -15,16 +15,20 @@ public struct MacFile: Sendable, Equatable {
 public struct MacFound: Sendable, Equatable {
     public let path: String
     public let file: MacFile
+    public init(path: String, file: MacFile) { self.path = path; self.file = file }
 }
 
 /// The Mac's files, read and changed by ordinary commands over SSH. Paths are relative to `root`, the home folder.
 public struct MacFiles: Sendable {
     private let tunnel: SSHTunnel
+    private let rawRoot: String
     private let root: String, trashFolder: String
     private static let chunk = 768 * 1024           // below the most one command may answer with
+    private static let commandLimit = 8 * 1024 * 1024
 
     public init(_ tunnel: SSHTunnel, root: String = "", trash: String? = nil) {
         self.tunnel = tunnel
+        self.rawRoot = root
         self.root = root.isEmpty ? "\"$HOME\"" : Self.quoted(root)
         trashFolder = trash.map(Self.quoted) ?? "\"$HOME/.Trash\""
     }
@@ -32,6 +36,42 @@ public struct MacFiles: Sendable {
     /// One word to the shell, whatever is in it.
     static func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
     private func path(_ relative: String) -> String { relative.isEmpty ? root : root + "/" + Self.quoted(relative) }
+    private func sftpPath(_ relative: String) -> String {
+        if relative.isEmpty { return rawRoot.isEmpty ? "." : rawRoot }
+        if rawRoot.isEmpty { return relative }
+        return rawRoot.hasSuffix("/") ? rawRoot + relative : rawRoot + "/" + relative
+    }
+
+    private func withSFTP<T: Sendable>(
+        _ operation: (SFTPClient) async throws -> T,
+        fallback: () async throws -> T
+    ) async throws -> T {
+        let client: SFTPClient
+        do {
+            client = try await tunnel.sftp()
+        } catch {
+            return try await fallback()
+        }
+        do {
+            return try await operation(client)
+        } catch TunnelError.closed {
+            await tunnel.invalidateSFTP(client)
+            guard tunnel.isOpen else { throw TunnelError.closed }
+            let retry: SFTPClient
+            do {
+                retry = try await tunnel.sftp()
+            } catch {
+                return try await fallback()
+            }
+            do {
+                return try await operation(retry)
+            } catch TunnelError.closed {
+                await tunnel.invalidateSFTP(retry)
+                guard tunnel.isOpen else { throw TunnelError.closed }
+                return try await fallback()
+            }
+        }
+    }
 
     // %p is the kind and permissions, %z the size, %m when it changed. A name may hold a new line but never a
     // slash, so a slash and a new line can only be the end of one file's entry.
@@ -48,10 +88,14 @@ public struct MacFiles: Sendable {
 
     /// Hidden files are left out, as Finder leaves them.
     public func list(_ folder: String) async throws -> [MacFile] {
-        // A broken link makes find complain; that must not lose the rest of the folder.
-        // `ls` first, so that a folder the Mac will not let this read is an error and not an empty one.
-        let command = "cd \(path(folder)) && /bin/ls . >/dev/null && { /usr/bin/find . -mindepth 1 -maxdepth 1 ! -name '.*' \\( ! -type l -o -exec test -e {} \\; \\) \(Self.format) ; true; }"
-        return Self.parse(try await tunnel.run(command, seconds: 30))
+        try await withSFTP { client in
+            try await client.list(sftpPath(folder))
+        } fallback: {
+            // A broken link makes find complain; that must not lose the rest of the folder.
+            // `ls` first, so that a folder the Mac will not let this read is an error and not an empty one.
+            let command = "cd \(path(folder)) && /bin/ls . >/dev/null && { /usr/bin/find . -mindepth 1 -maxdepth 1 ! -name '.*' \\( ! -type l -o -exec test -e {} \\; \\) \(Self.format) ; true; }"
+            return Self.parse(try await tunnel.run(command, seconds: 30, limit: Self.commandLimit))
+        }
     }
 
     /// Files under `root` whose name holds `words`, as the Mac's Spotlight knows them.
@@ -61,7 +105,7 @@ public struct MacFiles: Sendable {
         let command = "cd -P \(root) && /bin/echo \"$PWD\" && /usr/bin/mdfind -onlyin \"$PWD\" -name \(Self.quoted(words)) "
             + "| /usr/bin/grep -v -e '/\\.' | /usr/bin/grep -v -F \"$PWD/Library/\" | /usr/bin/head -n 200 | /usr/bin/tr '\\n' '\\0' "
             + "| /usr/bin/xargs -0 /usr/bin/stat -L -f '%p/%z/%m/%N/' 2>/dev/null; true"
-        return Self.found(try await tunnel.run(command, seconds: 30))
+        return Self.found(try await tunnel.run(command, seconds: 30, limit: Self.commandLimit))
     }
 
     static func found(_ output: Data) -> [MacFound] {
@@ -78,25 +122,55 @@ public struct MacFiles: Sendable {
     }
 
     public func info(_ file: String) async throws -> MacFile? {
+        try await withSFTP { client in
+            do {
+                return try await client.stat(sftpPath(file))
+            } catch TunnelError.commandFailed(let code) where code == Int(SFTPClient.fxNoSuchFile) {
+                return nil
+            }
+        } fallback: {
+            try await infoFallback(file)
+        }
+    }
+
+    private func infoFallback(_ file: String) async throws -> MacFile? {
         Self.parse(try await tunnel.run("/usr/bin/find \(path(file)) -maxdepth 0 \(Self.format)")).first
     }
 
     /// One command sends the whole file.
     public func download(_ file: String, to url: URL, progress: @Sendable (Int) -> Void = { _ in }) async throws {
-        try Data().write(to: url)
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        var done = 0
-        guard let before = try await info(file)?.size else { throw TunnelError.commandFailed(1) }
-        let stream = try await tunnel.converse("/bin/cat \(path(file))")
-        defer { stream.close() }
-        while let piece = try await Self.watched(stream, { try await Self.next(stream) }) {
-            try handle.write(contentsOf: piece)
-            done += piece.count
-            progress(done)
+        try await withSFTP { client in
+            try await client.download(sftpPath(file), to: url, progress: progress)
+        } fallback: {
+            try await downloadFallback(file, to: url, progress: progress)
         }
-        // The stream ends the same way when `cat` could not read, so the length is what tells.
-        guard Self.isWhole(done, sizeBefore: before) else { throw TunnelError.commandFailed(1) }
+    }
+
+    private func downloadFallback(_ file: String, to url: URL, progress: @Sendable (Int) -> Void) async throws {
+        do {
+            try Data().write(to: url)
+            let handle = try FileHandle(forWritingTo: url)
+            do {
+                var done = 0
+                guard let before = try await infoFallback(file)?.size else { throw TunnelError.commandFailed(1) }
+                let stream = try await tunnel.converse("/bin/cat \(path(file))")
+                defer { stream.close() }
+                while let piece = try await Self.watched(stream, { try await Self.next(stream) }) {
+                    try handle.write(contentsOf: piece)
+                    done += piece.count
+                    progress(done)
+                }
+                // The stream ends the same way when `cat` could not read, so the length is what tells.
+                guard Self.isWhole(done, sizeBefore: before) else { throw TunnelError.commandFailed(1) }
+                try handle.close()
+            } catch {
+                try? handle.close()
+                throw error
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
     }
 
     /// A file still being written, such as a log, arrives longer than it was. Shorter means something was lost.
@@ -104,6 +178,14 @@ public struct MacFiles: Sendable {
 
     /// Written beside the file and moved into place, so a lost connection never leaves half of one.
     public func upload(_ url: URL, to file: String, replacing: Bool) async throws {
+        try await withSFTP { client in
+            try await client.upload(url, to: sftpPath(file), replacing: replacing)
+        } fallback: {
+            try await uploadFallback(url, to: file, replacing: replacing)
+        }
+    }
+
+    private func uploadFallback(_ url: URL, to file: String, replacing: Bool) async throws {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let size = Int(try handle.seekToEnd())
@@ -123,7 +205,7 @@ public struct MacFiles: Sendable {
                 // The file got shorter while it was read. `head` would wait for bytes that are not coming.
                 guard sent == size else { throw TunnelError.commandFailed(1) }
                 _ = try await Self.watched(stream) { try await Self.next(stream) }      // it has finished writing
-                guard try await info(file + ".farside-part")?.size == size else { throw TunnelError.commandFailed(1) }
+                guard try await infoFallback(file + ".farside-part")?.size == size else { throw TunnelError.commandFailed(1) }
             }
             let check = replacing ? "" : "[ ! -e \(path(file)) ] && "
             // Saving through a link changes the file it points to, and leaves the link.
@@ -152,19 +234,36 @@ public struct MacFiles: Sendable {
     /// A small picture of a file, made by the Mac. Nil when the Mac can make none.
     public func thumbnail(_ file: String, size: Int) async throws -> Data? {
         let source = path(file), size = min(max(size, 16), 512)
-        // `sips` does pictures. Quick Look does most other things.
-        let command = "d=$(/usr/bin/mktemp -d) || exit 1; /usr/bin/sips -s format jpeg -Z \(size) \(source) --out \"$d/t.jpg\" >/dev/null 2>&1; "
-            + "[ -s \"$d/t.jpg\" ] || { /bin/rm -f \"$d/t.jpg\"; /usr/bin/qlmanage -t -s \(size) -o \"$d\" \(source) >/dev/null 2>&1; }; for f in \"$d\"/*; do [ -s \"$f\" ] && { /bin/cat \"$f\"; break; }; done; /bin/rm -rf \"$d\""
-        let made = try await tunnel.run(command, seconds: 30)
+        // `sips` does pictures directly. Quick Look renders other files to PNG, which `sips` then converts to JPEG.
+        let command = "d=$(/usr/bin/mktemp -d) || exit 1; "
+            + "/usr/bin/sips -s format jpeg -Z \(size) \(source) --out \"$d/t.jpg\" >/dev/null 2>&1; "
+            + "if [ ! -s \"$d/t.jpg\" ]; then "
+            + "/bin/rm -f \"$d/t.jpg\"; "
+            + "/usr/bin/qlmanage -t -s \(size) -o \"$d\" \(source) >/dev/null 2>&1; "
+            + "for f in \"$d\"/*.png; do [ -s \"$f\" ] && { /usr/bin/sips -s format jpeg -Z \(size) \"$f\" --out \"$d/t.jpg\" >/dev/null 2>&1; break; }; done; "
+            + "fi; "
+            + "[ -s \"$d/t.jpg\" ] && /bin/cat \"$d/t.jpg\"; "
+            + "/bin/rm -rf \"$d\""
+        let made = try await tunnel.run(command, seconds: 30, limit: Self.commandLimit)
         return made.isEmpty ? nil : made
     }
 
-    public func makeFolder(_ folder: String) async throws { _ = try await tunnel.run("/bin/mkdir \(path(folder))") }
+    public func makeFolder(_ folder: String) async throws {
+        try await withSFTP { client in
+            try await client.makeFolder(sftpPath(folder))
+        } fallback: {
+            _ = try await tunnel.run("/bin/mkdir \(path(folder))")
+        }
+    }
 
     /// Never over something already there.
     public func move(_ from: String, to: String) async throws {
-        // A change of capitals only: the Mac says the new name exists, but it is the same file.
-        _ = try await tunnel.run("{ [ ! -e \(path(to)) ] || [ \(path(from)) -ef \(path(to)) ]; } && /bin/mv \(path(from)) \(path(to))")
+        try await withSFTP { client in
+            try await client.move(sftpPath(from), to: sftpPath(to))
+        } fallback: {
+            // A change of capitals only: the Mac says the new name exists, but it is the same file.
+            _ = try await tunnel.run("{ [ ! -e \(path(to)) ] || [ \(path(from)) -ef \(path(to)) ]; } && /bin/mv \(path(from)) \(path(to))")
+        }
     }
 
     /// To the Trash, never removed outright.

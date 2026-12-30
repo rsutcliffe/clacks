@@ -44,15 +44,15 @@ final class VirtualDisplay {
         end("A screen was made and put beside the main one, at \(CGDisplayBounds(display.id)), \(Int(rate)) Hz. It goes away as this command ends.", 0)
     }
 
-    init?() {
+    init?(serial: UInt32 = 1, name: String? = nil) {
         guard Self.missing == nil else { return nil }
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.queue = .main
-        descriptor.name = "Clacks"
+        descriptor.name = name ?? (serial == 1 ? "Clacks" : "Clacks \(serial)")
         descriptor.maxPixelsWide = 4096
         descriptor.maxPixelsHigh = 4096
         descriptor.sizeInMillimeters = CGSize(width: 272, height: 190)      // about the density of a laptop screen, so macOS treats it as sharp
-        descriptor.vendorID = 0xF5D; descriptor.productID = 0x1; descriptor.serialNum = 1
+        descriptor.vendorID = 0xF5D; descriptor.productID = 0x1; descriptor.serialNum = serial
         guard let screen = CGVirtualDisplay(descriptor: descriptor) else { return nil }
         self.screen = screen
     }
@@ -76,14 +76,22 @@ final class VirtualDisplay {
         }
     }
 
-    /// Picks the preferred size and puts this screen to the right of the main one, as one screen more.
-    func extend(preferred: (width: Int, height: Int)) -> Bool {
+    /// Picks the preferred size and puts this screen to the right of active displays, as one screen more.
+    func extend(preferred: (width: Int, height: Int), beside originX: Int32? = nil) -> Bool {
         guard let mode = unmirrored(preferred) else { return false }
         let main = CGDisplayBounds(CGMainDisplayID())
+        let x = originX ?? Self.rightmostX(excluding: [id])
         return configure { config in
             CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
-            CGConfigureDisplayOrigin(config, id, Int32(main.maxX), Int32(main.minY))
+            CGConfigureDisplayOrigin(config, id, x, Int32(main.minY))
         }
+    }
+
+    /// Rightmost `maxX` of all currently active non-parked displays, excluding `excluded`.
+    static func rightmostX(excluding excluded: Set<CGDirectDisplayID> = []) -> Int32 {
+        let active = online().filter { !excluded.contains($0) && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+        guard let maxX = active.map({ CGDisplayBounds($0).maxX }).max() else { return 0 }
+        return Int32(maxX)
     }
 
     /// This screen on its own, and its quickest mode of that size. Nil until macOS has noticed it.
@@ -98,10 +106,13 @@ final class VirtualDisplay {
     }
 
     /// Gives the Mac's screens back and tucks this one behind the main one.
-    func park() {
-        let others = Self.online().filter { $0 != id }
-        _ = configure { config in for other in others { CGConfigureDisplayMirrorOfDisplay(config, other, kCGNullDirectDisplay) } }
-        if let main = others.first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? others.first {
+    func park(avoiding virtualIDs: Set<CGDirectDisplayID> = []) {
+        let mirroringMe = Self.online().filter { $0 != id && CGDisplayMirrorsDisplay($0) == id }
+        if !mirroringMe.isEmpty {
+            _ = configure { config in for other in mirroringMe { CGConfigureDisplayMirrorOfDisplay(config, other, kCGNullDirectDisplay) } }
+        }
+        let candidates = Self.online().filter { $0 != id && !virtualIDs.contains($0) && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+        if let main = candidates.first(where: { CGDisplayIsBuiltin($0) != 0 }) ?? candidates.first {
             _ = configure { CGConfigureDisplayMirrorOfDisplay($0, id, main) }
         }
     }

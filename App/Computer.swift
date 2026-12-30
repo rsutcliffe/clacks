@@ -20,6 +20,7 @@ struct Computer: Codable, Identifiable, Equatable, Hashable {
     var isPaired = false
     var reducedColour = false
     var lastUsed: Date?
+    var updatedAt: Date?
     /// Asked for on each visit. Nil leaves the Mac at its own size.
     var screenSize: ScreenSize?
     // Added after the first release, so optional: Macs saved before must still load.
@@ -130,6 +131,8 @@ extension [Computer] {
     /// Where this device keeps the order of the control bar's buttons, and which are shown.
     @ObservationIgnored var defaults = UserDefaults.standard
     @ObservationIgnored private var isSyncingBar = false
+    @ObservationIgnored private var lastBarHidden: String?
+    @ObservationIgnored private var lastBarOrder: String?
     /// Removed on another device during this run. A connection still open must not put one back.
     @ObservationIgnored private var removedElsewhere: Set<UUID> = []
 
@@ -162,7 +165,7 @@ extension [Computer] {
     func sync() {
         guard syncs(), let cloud else { return }
         cloud.synchronize()
-        syncBar()
+        syncBar(fromCloud: true)
         let merged = MacSync.merge(computers, cloud.dictionaryRepresentation)
         guard merged.computers != computers || !merged.upload.isEmpty else { return }
         let before = computers
@@ -177,9 +180,11 @@ extension [Computer] {
             removedElsewhere.insert(mac.id)
             try? forget(mac)
         }
-        // A Mac that moved is no longer trusted, so Files must let it go.
-        for mac in computers where mac.movedElsewhere == true && mac.showsInFiles == true && before.first(where: { $0.id == mac.id }) != mac {
-            Task { try? await FilesShare.update(mac) }
+        // Keep Files in sync when a Mac's connection details change or trust is cleared.
+        if FilesShare.isOffered {
+            for mac in computers where mac.showsInFiles == true && mac.filesDetailsDiffer(from: before.first(where: { $0.id == mac.id })) {
+                Task { try? await FilesShare.update(mac) }
+            }
         }
     }
 
@@ -192,12 +197,15 @@ extension [Computer] {
     }
 
     /// A change made elsewhere wins. Otherwise a change made here goes to iCloud.
-    func syncBar() {
+    func syncBar(fromCloud: Bool = false) {
         guard syncs(), let cloud, !isSyncingBar else { return }
+        let hidden = defaults.string(forKey: "barHidden") ?? ""
+        let order = defaults.string(forKey: "barOrder") ?? ""
+        if !fromCloud, hidden == lastBarHidden, order == lastBarOrder { return }
         isSyncingBar = true                             // writing a default calls back here
         defer { isSyncingBar = false }
         for key in ["barHidden", "barOrder"] {
-            let mine = defaults.string(forKey: key) ?? "", seen = key + "Synced"
+            let mine = key == "barHidden" ? hidden : order, seen = key + "Synced"
             let theirs = (cloud.dictionaryRepresentation[key] as? Data).map { String(decoding: $0, as: UTF8.self) }
             if let theirs, theirs != defaults.string(forKey: seen) {
                 defaults.set(theirs, forKey: key)
@@ -207,6 +215,8 @@ extension [Computer] {
                 defaults.set(mine, forKey: seen)
             }
         }
+        lastBarHidden = defaults.string(forKey: "barHidden") ?? ""
+        lastBarOrder = defaults.string(forKey: "barOrder") ?? ""
     }
 
     private func publish(_ mac: SharedMac?, _ id: UUID) {
@@ -217,6 +227,12 @@ extension [Computer] {
 
     func save(_ computer: Computer) throws {
         guard !removedElsewhere.contains(computer.id) else { return }
+        var computer = computer
+        if let existing = computers.first(where: { $0.id == computer.id }),
+           computer.updatedAt == existing.updatedAt,
+           !SharedMac(existing).hasSameDetails(as: SharedMac(computer)) {
+            computer.updatedAt = .now
+        }
         var next = computers
         if let i = next.firstIndex(where: { $0.id == computer.id }) { next[i] = computer } else { next.append(computer) }
         try write(next)
@@ -269,5 +285,15 @@ extension [Computer] {
         try? image.jpegData(compressionQuality: 0.7)?.write(to: picture(id), options: [.atomic, .completeFileProtection])
         loaded[id] = nil
         pictureVersion += 1
+    }
+}
+
+private extension Computer {
+    func filesDetailsDiffer(from other: Computer?) -> Bool {
+        guard let other else { return true }
+        return host != other.host || remoteHost != other.remoteHost || otherHosts != other.otherHosts
+            || username != other.username || sshPort != other.sshPort || sshSignIn != other.sshSignIn
+            || usesTunnel != other.usesTunnel || jumpHost != other.jumpHost || movedElsewhere != other.movedElsewhere
+            || identity != other.identity || jumpIdentity != other.jumpIdentity
     }
 }

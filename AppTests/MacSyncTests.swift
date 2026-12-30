@@ -4,8 +4,13 @@ import Testing
 @testable import Farside
 
 private final class PretendCloud: CloudStore {
-    var dictionaryRepresentation: [String: Any] = [:]
-    func set(_ data: Data?, forKey key: String) { dictionaryRepresentation[key] = data }
+    var storage: [String: Any] = [:]
+    var reads = 0
+    var dictionaryRepresentation: [String: Any] {
+        reads += 1
+        return storage
+    }
+    func set(_ data: Data?, forKey key: String) { storage[key] = data }
     func synchronize() -> Bool { true }
 }
 
@@ -36,13 +41,33 @@ private final class PretendCloud: CloudStore {
         let pad = device(), mac = device()
         pad.defaults.set("zoom,keys", forKey: "barOrder")
         pad.syncBar()
-        mac.syncBar()
+        mac.syncBar(fromCloud: true)
         #expect(mac.defaults.string(forKey: "barOrder") == "zoom,keys")
 
         mac.defaults.set("", forKey: "barOrder")            // Reset order
         mac.syncBar()
-        pad.syncBar()
+        pad.syncBar(fromCloud: true)
         #expect(pad.defaults.string(forKey: "barOrder") == "")
+    }
+
+    @Test func syncBarIgnoresUnrelatedDefaultsChangesUnlessFromCloud() {
+        let pad = device()
+        pad.defaults.set("zoom,keys", forKey: "barOrder")
+        pad.syncBar()
+        cloud.reads = 0
+
+        pad.defaults.set(2.5, forKey: "scrollSpeed")
+        pad.syncBar()
+        #expect(cloud.reads == 0)
+
+        cloud.set(Data("keys".utf8), forKey: "barOrder")
+        pad.syncBar()
+        #expect(cloud.reads == 0)
+        #expect(pad.defaults.string(forKey: "barOrder") == "zoom,keys")
+
+        pad.syncBar(fromCloud: true)
+        #expect(cloud.reads > 0)
+        #expect(pad.defaults.string(forKey: "barOrder") == "keys")
     }
 
     @Test func addingEditingAndRemovingReachTheOtherDevice() throws {
@@ -170,5 +195,52 @@ private final class PretendCloud: CloudStore {
         pad.syncs = { true }
         pad.sync()
         #expect(cloud.dictionaryRepresentation.count == 1)
+    }
+
+    @Test func newerEditOrUseBeatsStaleCardWithMoreAddresses() throws {
+        var stale = Computer(name: "Old Studio", host: "studio.local", username: "me")
+        stale.otherHosts = ["192.168.1.10", "192.168.1.11", "10.0.0.5"]
+        stale.updatedAt = Date(timeIntervalSinceReferenceDate: 100)
+
+        var edited = Computer(name: "Renamed Studio", host: "studio.local", username: "me")
+        edited.updatedAt = Date(timeIntervalSinceReferenceDate: 200)
+
+        let combinedA = SharedMac(stale).combined(with: SharedMac(edited))
+        let combinedB = SharedMac(edited).combined(with: SharedMac(stale))
+        for combined in [combinedA, combinedB] {
+            #expect(combined.name == "Renamed Studio")
+            #expect(combined.updatedAt == Date(timeIntervalSinceReferenceDate: 200))
+            #expect(Set(combined.otherHosts ?? []) == ["192.168.1.10", "192.168.1.11", "10.0.0.5"])
+        }
+
+        // A newer lastUsed beats an older updatedAt, and equal recency breaks ties by address count.
+        var recentlyUsed = Computer(name: "Used Studio", host: "studio.local", username: "me")
+        recentlyUsed.lastUsed = Date(timeIntervalSinceReferenceDate: 300)
+        #expect(SharedMac(edited).combined(with: SharedMac(recentlyUsed)).name == "Used Studio")
+
+        var olderMoreIPs = Computer(name: "Many IPs", host: "studio.local", username: "me")
+        olderMoreIPs.otherHosts = ["192.168.1.10", "192.168.1.11"]
+        olderMoreIPs.updatedAt = Date(timeIntervalSinceReferenceDate: 200)
+        #expect(SharedMac(edited).combined(with: SharedMac(olderMoreIPs)).name == "Many IPs")
+
+        // Saving a local edit bumps updatedAt so it wins on merge against an unedited card with more LAN IPs.
+        let pad = device(), phone = device()
+        phone.syncs = { false }
+        var padMac = Computer(name: "Old Studio", host: "studio.local", username: "me")
+        padMac.otherHosts = ["192.168.1.10", "192.168.1.11"]
+        try pad.save(padMac)
+
+        var phoneMac = Computer(name: "Studio", host: "studio.local", username: "me")
+        try phone.save(phoneMac)
+        phoneMac.name = "Studio M4"
+        try phone.save(phoneMac)
+        #expect(phone.computers[0].updatedAt != nil)
+
+        phone.syncs = { true }
+        phone.sync()
+        pad.sync()
+        #expect(pad.computers.count == 1)
+        #expect(pad.computers[0].name == "Studio M4")
+        #expect(Set(pad.computers[0].otherHosts ?? []) == ["192.168.1.10", "192.168.1.11"])
     }
 }

@@ -11,6 +11,30 @@ enum Quic {
     /// What a stream after the first is for.
     static let video: UInt8 = 1, sound: UInt8 = 2, bulk: UInt8 = 3
 
+    final class ReplayCache: @unchecked Sendable {
+        private let limit: Int
+        private let lock = NSLock()
+        private var order: [Data] = []
+        private var seen: Set<Data> = []
+
+        init(limit: Int = 256) { self.limit = limit }
+
+        func checkAndInsert(_ nonce: Data) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if seen.contains(nonce) { return false }
+            if order.count >= limit {
+                let evicted = order.removeFirst()
+                seen.remove(evicted)
+            }
+            order.append(nonce)
+            seen.insert(nonce)
+            return true
+        }
+    }
+
+    private static let sharedReplay = ReplayCache()
+
     /// The iPad's proof that it is paired: its key's name, a fresh number, and both bound with the secret to this
     /// certificate and, when `session` is given, to this one QUIC session, so that it cannot be used again.
     static func proof(_ key: PairedKey, fingerprint: Data, session: Data? = nil) -> Data {
@@ -18,14 +42,25 @@ enum Quic {
         return key.id + number + Data(HMAC<SHA256>.authenticationCode(for: signed(fingerprint, number, session), using: SymmetricKey(data: key.secret)))
     }
 
-    /// A proof that is not bound to the session is still taken, from a copy of Clacks of the release before.
-    static func isPaired(_ proof: Data, fingerprint: Data, session: Data?, keys: [PairedKey]) -> Bool {
+    /// A proof that is not bound to the session is still taken once (replay-protected), from a copy of Clacks of the release before.
+    /// Returns the matched `PairedKey.id`, or nil if invalid or replayed.
+    static func isPaired(_ proof: Data, fingerprint: Data, session: Data?, keys: [PairedKey], replay: ReplayCache = sharedReplay) -> Data? {
         let proof = Data(proof)
-        guard proof.count == 16 + 32 + 32, let key = keys.first(where: { $0.id == proof.prefix(16) }) else { return false }
-        let number = Data(proof.dropFirst(16).prefix(32))
-        return ([session, nil] as [Data?]).contains {
-            HMAC<SHA256>.isValidAuthenticationCode(proof.suffix(32), authenticating: signed(fingerprint, number, $0), using: SymmetricKey(data: key.secret))
+        guard proof.count == 16 + 32 + 32, let key = keys.first(where: { $0.id == proof.prefix(16) }) else { return nil }
+        let number = Data(proof.dropFirst(16).prefix(32)), tag = proof.suffix(32)
+        let secret = SymmetricKey(data: key.secret)
+        if let session, HMAC<SHA256>.isValidAuthenticationCode(tag, authenticating: signed(fingerprint, number, session), using: secret) {
+            return key.id
         }
+        if HMAC<SHA256>.isValidAuthenticationCode(tag, authenticating: signed(fingerprint, number, nil), using: secret) {
+            guard replay.checkAndInsert(key.id + fingerprint + number) else { return nil }
+            return key.id
+        }
+        return nil
+    }
+
+    static func isPaired(_ proof: Data, fingerprint: Data, session: Data?, keys: [PairedKey]) -> Bool {
+        isPaired(proof, fingerprint: fingerprint, session: session, keys: keys, replay: sharedReplay) != nil
     }
 
     private static func signed(_ fingerprint: Data, _ number: Data, _ session: Data?) -> Data {
@@ -144,10 +179,12 @@ final class QuicLink: Link, @unchecked Sendable {
         let stream = switch type {
         case .videoConfig, .videoFrame: video ?? control
         case .sound, .soundPacket, .mic: sound ?? control
-        case .clip, .clipboard, .filePlace, .fileStart, .fileData, .fileEnd: bulk ?? control
+        case .clip, .clipboard, .filePlace, .fileStart, .fileData, .fileEnd,
+             .searchFiles, .searchResults, .fetchFile, .fetchFileData, .fetchFileDone:
+            bulk ?? control
         default: control
         }
-        guard let stream else { return }
+        guard let stream else { done?(); return }
         stream.send(data, done: done)
     }
 

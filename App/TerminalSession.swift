@@ -67,6 +67,10 @@ import Tunnel
     func signIn(username: String, password: String) {
         save { $0.username = username.trimmingCharacters(in: .whitespaces) }
         do { try Secrets.setPassword(password, computer.id) } catch { phase = .problem(error.localizedDescription); return }
+        if FilesShare.isOffered, computer.showsInFiles == true {
+            let mac = computer
+            Task { try? await FilesShare.update(mac) }
+        }
         start()
     }
 

@@ -60,6 +60,7 @@ enum MessageType: UInt8 {
     case clipAck                              // the clipboard is set, to a client that knows `quicStreams`
     case filePlace                            // where the next file should end up, only to a helper that says it asks
     case health                               // one byte: whether the Mac lets the helper click and type
+    case searchFiles, searchResults, fetchFile, fetchFileData, fetchFileDone
 }
 
 /// Which Clacks Helper is running, or is carried in the app: `1.0 251`, the version and then the build.
@@ -84,6 +85,7 @@ struct ByteWriter {
     mutating func u16(_ v: UInt16) { u8(UInt8(v >> 8)); u8(UInt8(v & 0xFF)) }
     mutating func u32(_ v: UInt32) { u16(UInt16(v >> 16)); u16(UInt16(v & 0xFFFF)) }
     mutating func i32(_ v: Int32) { u32(UInt32(bitPattern: v)) }
+    mutating func u64(_ v: UInt64) { u32(UInt32(v >> 32)); u32(UInt32(v & 0xFFFF_FFFF)) }
     mutating func bytes(_ d: Data) { data.append(d) }
 }
 
@@ -102,6 +104,7 @@ struct ByteReader {
     mutating func u16() throws -> UInt16 { try bytes(2).reduce(0) { $0 << 8 | UInt16($1) } }
     mutating func u32() throws -> UInt32 { try bytes(4).reduce(0) { $0 << 8 | UInt32($1) } }
     mutating func i32() throws -> Int32 { Int32(bitPattern: try u32()) }
+    mutating func u64() throws -> UInt64 { try bytes(8).reduce(0) { $0 << 8 | UInt64($1) } }
 }
 
 func frame(_ type: MessageType, _ payload: Data = Data()) -> Data {
@@ -267,7 +270,8 @@ struct Capabilities: OptionSet, Equatable {
     /// A sent file can go to the front Finder window, or be opened.
     static let filePlaces = Capabilities(rawValue: 1 << 21)
     static let health = Capabilities(rawValue: 1 << 22)
-    static let mine: Capabilities = [.health, .filePlaces, .quicStreams, .ping, .helperVersion, .launcher, .pictures, .compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing, .menus]
+    static let fileSearch = Capabilities(rawValue: 1 << 23)
+    static let mine: Capabilities = [.fileSearch, .health, .filePlaces, .quicStreams, .ping, .helperVersion, .launcher, .pictures, .compressedSound, .viewSize, .viewer, .addresses, .displays, .quic, .apps, .focus, .window, .clips, .files, .microphone, .precise, .lockState, .timing, .menus]
 
     func encode() -> Data { var w = ByteWriter(); w.u32(rawValue); return w.data }
     static func decode(_ data: Data) throws -> Capabilities { var r = ByteReader(data); return Capabilities(rawValue: try r.u32()) }
@@ -305,6 +309,67 @@ struct Hello: Equatable {
         return Hello(version: version, deviceName: try cleanName(r.remaining), knowsSizes: r.remaining.last == sizesMark,
                      knowsCover: marks.contains(coverMark), knowsExtras: marks.contains(extrasMark), knowsCapabilities: marks.contains(capabilitiesMark),
                      window: marks.first { $0 >= windowMark && Int($0) < Int(windowMark) + windows }.map { Int($0 - windowMark) })
+    }
+}
+
+/// A file found on the Mac by searching. `path` is relative to the user's home folder.
+public struct FoundFile: Equatable, Sendable {
+    public var path: String
+    public var name: String
+    public var size: UInt64
+    public var modified: Date
+    public init(path: String, name: String, size: UInt64, modified: Date) {
+        self.path = path; self.name = name; self.size = size; self.modified = modified
+    }
+}
+
+enum FoundFileWire {
+    static let limit = 200
+    static let maxPath = 1024
+    static let maxName = 512
+
+    static func encode(_ files: [FoundFile]) -> Data {
+        var entries: [(path: Data, name: Data, size: UInt64, modified: UInt64)] = []
+        for file in files where entries.count < limit {
+            let path = Data(file.path.utf8), name = Data(file.name.utf8)
+            guard !path.isEmpty, path.count <= maxPath, name.count <= maxName else { continue }
+            entries.append((path, name, file.size, file.modified.timeIntervalSinceReferenceDate.bitPattern))
+        }
+        var w = ByteWriter()
+        w.u16(UInt16(entries.count))
+        for entry in entries {
+            w.u16(UInt16(entry.path.count)); w.bytes(entry.path)
+            w.u16(UInt16(entry.name.count)); w.bytes(entry.name)
+            w.u64(entry.size)
+            w.u64(entry.modified)
+        }
+        return w.data
+    }
+
+    static func decode(_ data: Data) throws -> [FoundFile] {
+        var r = ByteReader(data)
+        let count = Int(try r.u16())
+        guard count <= limit else { throw LinkError.tooLarge }
+        var files: [FoundFile] = []
+        files.reserveCapacity(count)
+        for _ in 0..<count {
+            let pathLength = Int(try r.u16())
+            guard (1...maxPath).contains(pathLength) else { throw LinkError.tooLarge }
+            let path = cleanFileText(try r.bytes(pathLength))
+            guard !path.isEmpty else { throw LinkError.unexpected }
+            let nameLength = Int(try r.u16())
+            guard nameLength <= maxName else { throw LinkError.tooLarge }
+            let name = cleanFileText(try r.bytes(nameLength))
+            let size = try r.u64()
+            let interval = Double(bitPattern: try r.u64())
+            guard interval.isFinite else { throw LinkError.unexpected }
+            files.append(FoundFile(path: path, name: name, size: size, modified: Date(timeIntervalSinceReferenceDate: interval)))
+        }
+        return files
+    }
+
+    private static func cleanFileText(_ data: Data) -> String {
+        String(decoding: data, as: UTF8.self).filter { !$0.isNewline && $0.unicodeScalars.allSatisfy { $0.value >= 32 } }
     }
 }
 
@@ -386,11 +451,37 @@ func linkParameters(keys: [PairedKey]) -> NWParameters {
 
 private let linkCipher: UInt16 = 0xCCAC      // ECDHE-PSK with ChaCha20-Poly1305
 
+private func decodeHexID(_ hex: String) -> Data? {
+    guard hex.count == 32 else { return nil }
+    var out = Data(capacity: 16)
+    var index = hex.startIndex
+    while index < hex.endIndex {
+        let next = hex.index(index, offsetBy: 2)
+        guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
+        out.append(byte)
+        index = next
+    }
+    return out
+}
+
 extension NWConnection {
     /// True only when the one allowed cipher was really agreed.
     var isProperlyEncrypted: Bool {
         guard let tls = metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else { return false }
         return sec_protocol_metadata_get_negotiated_tls_ciphersuite(tls.securityProtocolMetadata).rawValue == linkCipher
+    }
+
+    /// Negotiated TLS PSK key identity when a single PSK is exposed in metadata; nil otherwise.
+    var pairedKeyID: Data? {
+        guard let tls = metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else { return nil }
+        nonisolated(unsafe) var identities: [Data] = []
+        sec_protocol_metadata_access_pre_shared_keys(tls.securityProtocolMetadata) { _, identity in
+            if let data = (identity as Any) as? DispatchData {
+                identities.append(Data(data))
+            }
+        }
+        guard identities.count == 1, identities[0].count == 32 else { return nil }
+        return decodeHexID(String(decoding: identities[0], as: UTF8.self))
     }
 
     /// Delivers whole messages on the connection's queue until it ends. `onEnd` runs once.

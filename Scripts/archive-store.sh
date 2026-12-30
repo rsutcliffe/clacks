@@ -2,9 +2,10 @@
 # Archives the App Store copy, which carries no Mac code: Apple wants an app to be self-contained.
 set -eu
 cd "$(dirname "$0")/.."
-zip=App/Bundled/FarsideHelper.zip aside=build/helper-aside.zip
+bundled=App/Bundled aside=build/bundled-aside
 mkdir -p build
-if [ -f "$zip" ]; then mv "$zip" "$aside"; trap 'mv "$aside" "$zip"; xcodegen generate >/dev/null' EXIT; fi
+rm -rf "$aside"
+if [ -d "$bundled" ]; then mv "$bundled" "$aside"; trap 'rm -rf "$bundled"; mv "$aside" "$bundled"; xcodegen generate >/dev/null' EXIT; fi
 if grep -rniE 'IntentDescription\(".*mac' App Widgets; then echo "Apple rejects \"Mac\" in an intent description (ITMS-90626)" >&2; exit 1; fi
 xcodegen generate >/dev/null
 xcodebuild -quiet -project Farside.xcodeproj -scheme Farside -destination 'generic/platform=iOS' -archivePath build/Clacks.xcarchive -jobs 4 -allowProvisioningUpdates -skipPackagePluginValidation archive

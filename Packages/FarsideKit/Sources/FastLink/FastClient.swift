@@ -17,6 +17,8 @@ public enum FastEvent: Sendable {
     case filesReady
     /// A sent file can also go to the front Finder window, or be opened.
     case filePlacesReady
+    /// The helper can search and send files from the Mac's home folder.
+    case fileSearchReady
     /// The Mac does not let the helper click and type.
     case inputBlocked
     /// The helper takes mouse movements and a pencil.
@@ -291,6 +293,78 @@ public final class FastClient: @unchecked Sendable {
     /// Only after `soundReady`.
     public func useSound(_ on: Bool) { queue.async { self.send(.setSound, Data([on ? 1 : 0])) } }
 
+    /// Only after `fileSearchReady`. Searches files in the Mac's home folder.
+    public func searchFiles(_ query: String) async throws -> [FoundFile] {
+        let queryData = Data(query.utf8)
+        guard queryData.count <= 256 else { throw LinkError.refused("That search is too long.") }
+        let id = UInt32.random(in: 1 ... .max)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiter in
+                queue.async { [self] in
+                    guard result == nil, link != nil else { waiter.resume(throwing: LinkError.closed); return }
+                    searchWaiters[id] = waiter
+                    var w = ByteWriter(); w.u32(id); w.bytes(queryData)
+                    send(.searchFiles, w.data)
+                }
+            }
+        } onCancel: {
+            queue.async { [self] in
+                searchWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+            }
+        }
+    }
+
+    /// Only after `fileSearchReady`. Downloads a file resolved from `searchFiles` to `destination`.
+    public func fetchFile(
+        _ relativePath: String,
+        to destination: URL,
+        progress: @escaping @Sendable (UInt64) -> Void = { _ in }
+    ) async throws {
+        let pathData = Data(relativePath.utf8)
+        guard !pathData.isEmpty, pathData.count <= FoundFileWire.maxPath else {
+            throw LinkError.refused("That file path is invalid.")
+        }
+        let id = UInt32.random(in: 1 ... .max)
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (started: CheckedContinuation<Void, any Error>) in
+                queue.async { [self] in
+                    guard result == nil, link != nil else {
+                        continuation.finish(throwing: LinkError.closed)
+                        started.resume(throwing: LinkError.closed)
+                        return
+                    }
+                    fetchStreams[id] = continuation
+                    var w = ByteWriter(); w.u32(id); w.bytes(pathData)
+                    send(.fetchFile, w.data)
+                    started.resume()
+                }
+            }
+            var completed = false
+            defer { if !completed { try? FileManager.default.removeItem(at: destination) } }
+            guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
+                throw LinkError.refused("Could not create the destination file.")
+            }
+            let handle = try FileHandle(forWritingTo: destination)
+            var handleOpen = true
+            defer { if handleOpen { try? handle.close() } }
+            var written: UInt64 = 0
+            for try await chunk in stream {
+                try Task.checkCancellation()
+                try handle.write(contentsOf: chunk)
+                written += UInt64(chunk.count)
+                progress(written)
+            }
+            try handle.close()
+            handleOpen = false
+            completed = true
+        } onCancel: {
+            queue.async { [self] in
+                fetchStreams.removeValue(forKey: id)?.finish(throwing: CancellationError())
+            }
+        }
+    }
+
     var isDecodingSound: Bool { queue.sync { soundDecoder != nil } }
 
     /// The decoder lost its place.
@@ -360,8 +434,11 @@ public final class FastClient: @unchecked Sendable {
     }
 
     private func beginQuic(_ pin: Data) {
-        let group = NWConnectionGroup(with: NWMultiplexGroup(to: .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!)),
-                                      using: Quic.calling(pin, queue: queue))
+        let parameters = Quic.calling(pin, queue: queue)
+        parameters.includePeerToPeer = nearby != nil && cable == nil
+        parameters.requiredInterface = cable
+        let endpoint = nearby ?? .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!)
+        let group = NWConnectionGroup(with: NWMultiplexGroup(to: endpoint), using: parameters)
         let quic = QuicLink(group, queue: queue)
         link = quic
         group.newConnectionHandler = { $0.cancel() }                 // the helper opens none
@@ -384,10 +461,18 @@ public final class FastClient: @unchecked Sendable {
                 if self.streams {
                     quic.sound = opened[2]
                     quic.bulk = opened[3]
-                    opened[3].send(frame(.channel, Data([Quic.bulk])), done: nil)
+                    send(.proof, Quic.proof(key, fingerprint: pin, session: Quic.session(of: quic.group)))
+                    let helloData = greeting
+                    opened[3].send(frame(.channel, Data([Quic.bulk]))) { [weak self] in
+                        self?.queue.async {
+                            guard let self, self.result == nil else { return }
+                            self.send(.hello, helloData)
+                        }
+                    }
+                } else {
+                    send(.proof, Quic.proof(key, fingerprint: pin, session: nil))
+                    send(.hello, greeting)
                 }
-                send(.proof, Quic.proof(key, fingerprint: pin, session: self.streams ? Quic.session(of: quic.group) : nil))
-                send(.hello, greeting)
             case .failed: finish(.failure(unreachable))
             default: break                                           // waiting passes by itself here; the time limit covers the rest
             }
@@ -396,6 +481,8 @@ public final class FastClient: @unchecked Sendable {
     }
 
     private var fileWaiter: [UInt32: CheckedContinuation<String, any Error>] = [:]
+    private var searchWaiters: [UInt32: CheckedContinuation<[FoundFile], any Error>] = [:]
+    private var fetchStreams: [UInt32: AsyncThrowingStream<Data, any Error>.Continuation] = [:]
 
     private func finish(_ outcome: Result<Void, any Error>) {
         guard result == nil else { return }
@@ -406,8 +493,13 @@ public final class FastClient: @unchecked Sendable {
         ready = nil
         ending?.resume(with: outcome)
         ending = nil
+        let failureError: any Error = if case .failure(let error) = outcome { error } else { LinkError.closed }
         fileWaiter.values.forEach { $0.resume(throwing: LinkError.closed) }
         fileWaiter = [:]
+        searchWaiters.values.forEach { $0.resume(throwing: failureError) }
+        searchWaiters = [:]
+        fetchStreams.values.forEach { $0.finish(throwing: failureError) }
+        fetchStreams = [:]
         answerTaken(false)
     }
 
@@ -466,6 +558,7 @@ public final class FastClient: @unchecked Sendable {
                 if theirs.contains(.clips) { onEvent(.clipsReady) }
                 if theirs.contains(.files) { onEvent(.filesReady) }
                 if theirs.contains([.files, .filePlaces]) { onEvent(.filePlacesReady) }
+                if theirs.contains(.fileSearch) { onEvent(.fileSearchReady) }
                 if theirs.contains(.precise) { onEvent(.preciseReady) }
                 if theirs.contains(.pictures) { onEvent(.picturesReady) }
                 if theirs.contains(.launcher) { onEvent(.launcherReady) }
@@ -502,6 +595,30 @@ public final class FastClient: @unchecked Sendable {
             case .addresses: onEvent(.addresses(try Reach.decode(payload)))
             case .helperVersion: onEvent(.helperVersion(HelperVersion(text: String(decoding: payload, as: UTF8.self))))
             case .wakeInfo: onEvent(.wakeInfo(try WakeInfo.decode(payload)))
+            case .searchResults:
+                var r = ByteReader(payload)
+                let id = try r.u32()
+                let waiter = searchWaiters.removeValue(forKey: id)
+                do {
+                    let found = try FoundFileWire.decode(r.remaining)
+                    waiter?.resume(returning: found)
+                } catch {
+                    waiter?.resume(throwing: error)
+                    throw error
+                }
+            case .fetchFileData:
+                var r = ByteReader(payload)
+                let id = try r.u32()
+                fetchStreams[id]?.yield(Data(r.remaining))
+            case .fetchFileDone:
+                var r = ByteReader(payload)
+                let id = try r.u32(), status = try r.u8()
+                let continuation = fetchStreams.removeValue(forKey: id)
+                if status == 0 {
+                    continuation?.finish()
+                } else {
+                    continuation?.finish(throwing: LinkError.refused("The Mac could not send that file."))
+                }
             case .ended: finish(.success(()))
             default: throw LinkError.unexpected
             }

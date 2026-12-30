@@ -1,8 +1,9 @@
+import FastLink
 import QuickLook
 import SwiftUI
 import Tunnel
 
-/// Finds files on a Mac by name, over SSH, and brings one here to look at, share or save.
+/// Finds files on a Mac by name, through Clacks Helper or over SSH, and brings one here to look at, share or save.
 /// The Files app on iPad cannot ask an app to search, so this is done here.
 struct FindFilesScreen: View {
     let computer: Computer
@@ -16,6 +17,8 @@ struct FindFilesScreen: View {
     @State private var fetching: (path: String, done: Double)?
     @State private var work: Task<Void, Never>?
     @State private var tunnel: SSHTunnel?
+    @State private var fast: FastClient?
+    @State private var fastCanSearch = false
     @State private var preview: URL?
     @Environment(\.scenePhase) private var phase
 
@@ -46,6 +49,7 @@ struct FindFilesScreen: View {
         .onChange(of: phase) { _, now in if now == .background { preview = nil } }
         .onDisappear {
             work?.cancel()
+            fast?.close()
             tunnel?.close()
             try? FileManager.default.removeItem(at: folder)
         }
@@ -73,7 +77,20 @@ struct FindFilesScreen: View {
             isSearching = true
             defer { isSearching = false }
             results = nil
-            let found = try await files().search(words)
+            let found: [MacFound]
+            if let client = await fastClient() {
+                do {
+                    found = try await client.searchFiles(words).map {
+                        MacFound(path: $0.path, file: MacFile(name: $0.name, isFolder: false, size: Int(clamping: $0.size), modified: $0.modified))
+                    }
+                } catch {
+                    dropFast()
+                    guard computer.usesTunnel else { throw error }
+                    found = try await files().search(words)
+                }
+            } else {
+                found = try await files().search(words)
+            }
             try Task.checkCancellation()
             results = (words, found)
         }
@@ -88,8 +105,22 @@ struct FindFilesScreen: View {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let url = folder.appending(path: found.file.name)
             let size = Double(max(1, found.file.size))
-            try await files().download(found.path, to: url) { done in
-                Task { @MainActor in if fetching?.path == found.path { fetching?.done = min(1, Double(done) / size) } }
+            if let client = await fastClient() {
+                do {
+                    try await client.fetchFile(found.path, to: url) { done in
+                        Task { @MainActor in if fetching?.path == found.path { fetching?.done = min(1, Double(done) / size) } }
+                    }
+                } catch {
+                    dropFast()
+                    guard computer.usesTunnel else { throw error }
+                    try await files().download(found.path, to: url) { done in
+                        Task { @MainActor in if fetching?.path == found.path { fetching?.done = min(1, Double(done) / size) } }
+                    }
+                }
+            } else {
+                try await files().download(found.path, to: url) { done in
+                    Task { @MainActor in if fetching?.path == found.path { fetching?.done = min(1, Double(done) / size) } }
+                }
             }
             try Task.checkCancellation()
             preview = url
@@ -115,6 +146,41 @@ struct FindFilesScreen: View {
         }
     }
 
+    private func dropFast() {
+        fast?.close()
+        fast = nil
+        fastCanSearch = false
+    }
+
+    /// Prefers Clacks Helper when paired and reachable with file-search support, so Remote Login is not required.
+    private func fastClient() async -> FastClient? {
+        if let fast, fastCanSearch { return fast }
+        guard computer.isPaired, let key = try? Secrets.pairedKey(computer.id) else { return nil }
+        let hosts = MacRoute.addresses(of: computer)
+        let host = await Reach.first(hosts, port: Int(Session.helperPort)) ?? computer.host
+        let ways: [Data?] = computer.quicPin.map { [$0, nil] } ?? [nil]
+        for pin in ways {
+            let ready = ReadyBox()
+            let client = FastClient(host: host, port: Session.helperPort, key: key, quic: pin,
+                                    streams: computer.quicStreams == true, deviceName: UIDevice.current.name) { event in
+                if case .fileSearchReady = event { ready.mark() }
+            }
+            do {
+                try await client.connect(timeout: pin == nil ? 2 : 1.5)
+                for _ in 0..<25 where !ready.isReady {
+                    try await Task.sleep(for: .milliseconds(40))
+                }
+                guard ready.isReady, !Task.isCancelled else { client.close(); return nil }
+                fast = client
+                fastCanSearch = true
+                return client
+            } catch {
+                client.close()
+            }
+        }
+        return nil
+    }
+
     private func files() async throws -> MacFiles {
         if let tunnel, tunnel.isOpen { return MacFiles(tunnel) }
         let password = try Secrets.password(computer.id)
@@ -124,4 +190,11 @@ struct FindFilesScreen: View {
         tunnel = made
         return MacFiles(made)
     }
+}
+
+private final class ReadyBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ready = false
+    var isReady: Bool { lock.withLock { ready } }
+    func mark() { lock.withLock { ready = true } }
 }

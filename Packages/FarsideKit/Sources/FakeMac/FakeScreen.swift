@@ -216,12 +216,31 @@ public final class FakeScreen: SharedScreen, @unchecked Sendable {
     public func releaseAll() { desktop.note("released all") }
 
     public var folder: URL?
+    public var searchableFiles: [FoundFile] = []
+    public var fileRoot: URL?
+    public var resolvedFiles: [String: URL] = [:]
     public var hasMicrophone = false
     public func speak(_ data: Data?) { if let data { desktop.note("heard \(data.count > 0)") } else { desktop.note("microphone off") } }
     public func fileFolder() -> URL? { folder }
     public func deliver(_ file: URL, to place: FilePlace, done: @escaping @Sendable (URL) -> Void) {
         desktop.note("deliver \(place) \(file.lastPathComponent)")
         done(file)
+    }
+    public func searchFiles(_ query: String) -> [FoundFile] {
+        guard !query.isEmpty else { return searchableFiles }
+        return searchableFiles.filter {
+            $0.name.localizedCaseInsensitiveContains(query) || $0.path.localizedCaseInsensitiveContains(query)
+        }
+    }
+    public func resolveHomeFile(_ relativePath: String) -> URL? {
+        if let direct = resolvedFiles[relativePath] { return direct }
+        guard let fileRoot, !relativePath.isEmpty, !relativePath.hasPrefix("/"), !relativePath.contains("..") else { return nil }
+        let candidate = fileRoot.appending(path: relativePath).standardizedFileURL
+        let rootStd = fileRoot.standardizedFileURL.path
+        guard candidate.path == rootStd || candidate.path.hasPrefix(rootStd + "/") else { return nil }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir), !isDir.boolValue else { return nil }
+        return candidate
     }
 
     public func newClip() -> Clip? {

@@ -309,6 +309,10 @@ import UniformTypeIdentifiers
         next.username = username.trimmingCharacters(in: .whitespaces)
         save(next)
         do { try Secrets.setPassword(password, computer.id) } catch { toast = .failure(error.localizedDescription) }
+        if FilesShare.isOffered, computer.showsInFiles == true {
+            let mac = computer
+            Task { try? await FilesShare.update(mac) }
+        }
         start()
     }
 
@@ -831,7 +835,7 @@ import UniformTypeIdentifiers
             var next = computer
             next.otherHosts = found.filter { $0 != computer.host }
             if next != computer { save(next) }
-        case .frame, .sound: break
+        case .frame, .sound, .fileSearchReady: break
         }
     }
 

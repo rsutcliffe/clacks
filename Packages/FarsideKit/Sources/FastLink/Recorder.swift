@@ -58,9 +58,11 @@ public final class Recorder: @unchecked Sendable {
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(copy, createIfNecessary: true) as? [NSMutableDictionary] {
             attachments.first?[kCMSampleAttachmentKey_NotSync] = !sample.isKeyframe
         }
-        // A frame left out would spoil the ones built on it, so this waits the moment the disk needs.
-        for _ in 0..<50 where !picture.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
-        guard picture.isReadyForMoreMediaData, picture.append(copy) else { return fail() }
+        if !picture.isReadyForMoreMediaData {
+            if writer?.status == .failed { fail() }
+            return
+        }
+        guard picture.append(copy) else { return fail() }
         lastPicture = time
     }
 
@@ -71,21 +73,28 @@ public final class Recorder: @unchecked Sendable {
         append(data)
     }
 
+    private static let oneSecondSilence = Data(count: Int(SoundBuffer.rate) * 4)
+
     /// The encoder closes up gaps, so a silence has to be written as one, or the sound runs ahead of the picture.
+    /// Uses one reusable silence buffer and never sleeps on the queue.
     private func fill(until time: Double, after gap: Double) {
         guard sound != nil, time - soundEnd > gap else { return }
         var frames = Int((time - soundEnd) * SoundBuffer.rate)
+        let maxChunk = Int(SoundBuffer.rate)
         while frames > 0 {
-            let some = min(frames, Int(SoundBuffer.rate))
-            guard append(Data(count: some * 4)) else { return }
+            let some = min(frames, maxChunk)
+            let chunk = some == maxChunk ? Self.oneSecondSilence : Self.oneSecondSilence.prefix(some * 4)
+            guard append(chunk) else { return }
             frames -= some
         }
     }
 
     @discardableResult private func append(_ data: Data) -> Bool {
         guard let sound else { return false }
-        for _ in 0..<50 where !sound.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
-        guard sound.isReadyForMoreMediaData else { return false }
+        guard sound.isReadyForMoreMediaData else {
+            if writer?.status == .failed { fail() }
+            return false
+        }
         let frames = data.count / 4
         var description = AudioStreamBasicDescription(mSampleRate: SoundBuffer.rate, mFormatID: kAudioFormatLinearPCM,
                                                       mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, mBytesPerPacket: 4,
@@ -98,7 +107,11 @@ public final class Recorder: @unchecked Sendable {
               data.withUnsafeBytes({ CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: frames * 4) }) == noErr,
               CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: frames,
                                                                    presentationTimeStamp: Self.time(soundEnd), packetDescriptions: nil, sampleBufferOut: &sample) == noErr,
-              let sample, sound.append(sample) else { return false }
+              let sample else { return false }
+        guard sound.append(sample) else {
+            if writer?.status == .failed { fail() }
+            return false
+        }
         soundEnd += Double(frames) / SoundBuffer.rate
         return true
     }

@@ -102,6 +102,7 @@ public final class SSHTunnel: @unchecked Sendable {
     private let channel: any Channel
     /// The connection to the jump host that this one runs inside.
     private let outer: SSHTunnel?
+    private let sftpBox = SFTPBox()
     private init(_ channel: any Channel, outer: SSHTunnel? = nil) { self.channel = channel; self.outer = outer }
 
     /// Stops before sending any password when the Mac is new or has changed: `newHost` and `changedHost` carry its
@@ -200,12 +201,12 @@ public final class SSHTunnel: @unchecked Sendable {
     public var isOpen: Bool { channel.isActive }
 
     /// Runs one command and returns what it printed.
-    public func run(_ command: String, input: Data = Data(), seconds: Int = 10) async throws -> Data {
+    public func run(_ command: String, input: Data = Data(), seconds: Int = 10, limit: Int = 1024 * 1024) async throws -> Data {
         let done = channel.eventLoop.makePromise(of: Data.self)
         do {
             let child = try await child(.session) { child in
                 child.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).flatMapThrowing {
-                    try child.pipeline.syncOperations.addHandler(CommandHandler(command, input, done))
+                    try child.pipeline.syncOperations.addHandler(CommandHandler(command, input, limit, done))
                 }
             }
             let timeout = channel.eventLoop.scheduleTask(in: .seconds(Int64(seconds))) { child.close(promise: nil) }
@@ -231,6 +232,23 @@ public final class SSHTunnel: @unchecked Sendable {
         } catch { throw TunnelError.closed }
     }
 
+    /// Opens an SSH subsystem such as `"sftp"` until either side closes it.
+    func openSubsystem(_ name: String) async throws -> any ByteTransport {
+        let stream = SSHStream()
+        do {
+            let child = try await child(.session) { child in
+                child.setOption(ChannelOptions.autoRead, value: false).flatMapThrowing {
+                    try child.pipeline.syncOperations.addHandlers(SubsystemHandler(name), StreamHandler(stream))
+                }
+            }
+            stream.start(child)
+            return stream
+        } catch { throw TunnelError.closed }
+    }
+
+    func sftp() async throws -> SFTPClient { try await sftpBox.client(using: self) }
+    func invalidateSFTP(_ client: SFTPClient) async { await sftpBox.invalidate(client) }
+
     // Without a UTF-8 locale both tools turn accented letters into question marks.
     public func readClipboard() async throws -> String {
         String(decoding: try await run("LC_CTYPE=UTF-8 /usr/bin/pbpaste -Prefer txt"), as: UTF8.self)
@@ -254,6 +272,7 @@ public final class SSHTunnel: @unchecked Sendable {
     }
 
     public func close() {
+        Task { await sftpBox.invalidate() }
         channel.close(promise: nil)
         outer?.close()
     }
@@ -430,14 +449,26 @@ private final class ExecHandler: ChannelInboundHandler {
     }
 }
 
+private final class SubsystemHandler: ChannelInboundHandler {
+    typealias InboundIn = SSHChannelData
+    private let subsystem: String
+    init(_ subsystem: String) { self.subsystem = subsystem }
+    func channelActive(context: ChannelHandlerContext) {
+        context.triggerUserOutboundEvent(SSHChannelRequestEvent.SubsystemRequest(subsystem: subsystem, wantReply: false), promise: nil)
+        context.fireChannelActive()
+    }
+}
+
 private final class CommandHandler: ChannelInboundHandler {
     typealias InboundIn = SSHChannelData
     typealias OutboundOut = SSHChannelData
-    private static let limit = 1024 * 1024
+    private let limit: Int
     private let command: String, input: Data, done: EventLoopPromise<Data>
     private var output = Data(), status: Int?
 
-    init(_ command: String, _ input: Data, _ done: EventLoopPromise<Data>) { self.command = command; self.input = input; self.done = done }
+    init(_ command: String, _ input: Data, _ limit: Int, _ done: EventLoopPromise<Data>) {
+        self.command = command; self.input = input; self.limit = limit; self.done = done
+    }
 
     func channelActive(context: ChannelHandlerContext) {
         context.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: false), promise: nil)
@@ -450,7 +481,7 @@ private final class CommandHandler: ChannelInboundHandler {
         let data = unwrapInboundIn(data)
         guard case .channel = data.type, case .byteBuffer(let bytes) = data.data else { return }
         output.append(contentsOf: bytes.readableBytesView)
-        if output.count > Self.limit { context.close(promise: nil) }
+        if output.count > limit { context.close(promise: nil) }
     }
 
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
@@ -459,7 +490,38 @@ private final class CommandHandler: ChannelInboundHandler {
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        if status == 0, output.count <= Self.limit { done.succeed(output) } else { done.fail(status.map(TunnelError.commandFailed) ?? .closed) }
+        if status == 0, output.count <= limit { done.succeed(output) } else { done.fail(status.map(TunnelError.commandFailed) ?? .closed) }
     }
     func errorCaught(context: ChannelHandlerContext, error: any Error) { context.close(promise: nil) }
+}
+
+private actor SFTPBox {
+    private var client: SFTPClient?
+    private var opening: Task<SFTPClient, any Error>?
+    private var unavailable = false
+
+    func client(using tunnel: SSHTunnel) async throws -> SFTPClient {
+        if unavailable { throw TunnelError.closed }
+        if let client, await client.isOpen { return client }
+        if let opening { return try await opening.value }
+        let task = Task { try await SFTPClient.open(over: tunnel) }
+        opening = task
+        do {
+            let opened = try await task.value
+            client = opened
+            opening = nil
+            return opened
+        } catch {
+            opening = nil
+            if !(error is CancellationError), tunnel.isOpen { unavailable = true }
+            throw error
+        }
+    }
+
+    func invalidate(_ bad: SFTPClient? = nil) async {
+        if let bad, client !== bad { return }
+        let old = client
+        client = nil
+        await old?.close()
+    }
 }

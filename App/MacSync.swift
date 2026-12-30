@@ -20,6 +20,8 @@ struct SharedMac: Codable, Equatable {
     var wakesForNetwork: Bool?
     /// So that every device lists the Macs in the same order. The latest use anywhere wins.
     var lastUsed: Date?
+    /// When the Mac's details were last edited, so newer edits win over stale cards with old addresses.
+    var updatedAt: Date?
 
     init(_ mac: Computer) {
         (name, host, username) = (mac.name, mac.host, mac.username)
@@ -27,6 +29,14 @@ struct SharedMac: Codable, Equatable {
         (jumpHost, otherHosts, hardwareAddresses, wakesForNetwork) = (mac.jumpHost, mac.otherHosts, mac.hardwareAddresses, mac.wakesForNetwork)
         remoteHost = mac.remoteHost
         lastUsed = mac.lastUsed
+        updatedAt = mac.updatedAt
+    }
+
+    func hasSameDetails(as other: SharedMac) -> Bool {
+        var a = self, b = other
+        (a.lastUsed, a.updatedAt) = (nil, nil)
+        (b.lastUsed, b.updatedAt) = (nil, nil)
+        return a == b
     }
 
     /// How a password would get there.
@@ -48,9 +58,11 @@ struct SharedMac: Codable, Equatable {
             && usesTunnel == other.usesTunnel && (jumpHost ?? "") == (other.jumpHost ?? "")
     }
 
-    /// Two cards for one Mac made into one. The card that knows more ways there leads, and no address is lost.
+    private var recency: Date { [updatedAt, lastUsed].compactMap { $0 }.max() ?? .distantPast }
+
+    /// Two cards for one Mac made into one. The newer edit or use leads, breaking ties by known addresses, and no address is lost.
     func combined(with other: SharedMac) -> SharedMac {
-        var (lead, rest) = other.addresses.count > addresses.count ? (other, self) : (self, other)
+        var (lead, rest) = (other.recency, other.addresses.count) > (recency, addresses.count) ? (other, self) : (self, other)
         var seen: Set<String> = [lead.host.lowercased()]
         let others = ((lead.otherHosts ?? []) + [rest.host] + (rest.otherHosts ?? [])).filter { seen.insert($0.lowercased()).inserted }
         lead.otherHosts = others.isEmpty ? nil : others
@@ -59,6 +71,7 @@ struct SharedMac: Codable, Equatable {
         lead.hardwareAddresses = lead.hardwareAddresses ?? rest.hardwareAddresses
         lead.wakesForNetwork = lead.wakesForNetwork ?? rest.wakesForNetwork
         lead.lastUsed = [lead.lastUsed, rest.lastUsed].compactMap { $0 }.max()
+        lead.updatedAt = [lead.updatedAt, rest.updatedAt].compactMap { $0 }.max()
         return lead
     }
 
@@ -72,6 +85,7 @@ struct SharedMac: Codable, Equatable {
         (mac.jumpHost, mac.otherHosts, mac.hardwareAddresses, mac.wakesForNetwork) = (jumpHost, otherHosts, hardwareAddresses, wakesForNetwork)
         mac.remoteHost = remoteHost
         mac.lastUsed = [mac.lastUsed, lastUsed].compactMap { $0 }.max()
+        mac.updatedAt = [mac.updatedAt, updatedAt].compactMap { $0 }.max()
     }
 }
 
@@ -94,6 +108,7 @@ private extension Computer {
         isMuted = isMuted ?? other.isMuted
         showsInFiles = showsInFiles ?? other.showsInFiles
         lastUsed = [lastUsed, other.lastUsed].compactMap { $0 }.max()
+        updatedAt = [updatedAt, other.updatedAt].compactMap { $0 }.max()
     }
 }
 

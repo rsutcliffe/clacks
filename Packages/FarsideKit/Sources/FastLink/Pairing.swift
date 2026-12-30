@@ -107,7 +107,9 @@ public final class PairingHost: @unchecked Sendable {
     }
 
     public func start() throws {
-        let listener = try NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: port)!)
+        let parameters = NWParameters.tcp
+        parameters.allowLocalEndpointReuse = true
+        let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!)
         listener.newConnectionHandler = { [weak self] in self?.accept($0) }
         listener.stateUpdateHandler = { [weak self] state in
             if case .failed(let error) = state { self?.finish(.failed("Pairing could not start: \(error.localizedDescription)")) }

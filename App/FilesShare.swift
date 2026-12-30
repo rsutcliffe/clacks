@@ -18,6 +18,8 @@ import FileProvider
     static func details(of computer: Computer) throws -> FilesMac? {
         guard computer.showsInFiles == true, computer.usesTunnel, let identity = computer.identity, !computer.username.isEmpty else { return nil }
         var mac = FilesMac(host: computer.host, port: computer.sshPort, username: computer.username, identity: identity)
+        let otherHosts = MacRoute.addresses(of: computer).filter { $0 != computer.host }
+        mac.otherHosts = otherHosts.isEmpty ? nil : otherHosts
         let jump = (computer.jumpHost ?? "").isEmpty ? nil : computer.jump
         mac.jumpHost = jump?.host
         mac.jumpPort = jump?.port
