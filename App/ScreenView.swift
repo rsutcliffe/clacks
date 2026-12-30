@@ -86,6 +86,9 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
         hasMacPointer = false
         addGestures()
         addInteraction(UIPointerInteraction(delegate: self))
+        #if !os(visionOS)
+        addInteraction(UIPencilInteraction(delegate: self))        // also keeps the system's undo palette off the Mac's screen
+        #endif
         addInteraction(UIDropInteraction(delegate: self))
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         isAccessibilityElement = true
@@ -190,6 +193,15 @@ final class ScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate, UIPoint
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { !(touch.type == .pencil && takesPen) }
+
+    /// A squeeze is a right-click: where the pencil is held above the glass, or else where the pointer is.
+    func squeezed(at place: CGPoint?) {
+        guard !dragging else { return }
+        if let place { movePointer(to: viewport.unit(at: place)) }
+        press(.right, true)
+        press(.right, false)
+        onActivity()
+    }
 
     // MARK: Game controller
 
@@ -702,3 +714,13 @@ private final class TouchWatcher: UIGestureRecognizer {
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { touched(); state = .failed }
 }
+
+#if !os(visionOS)
+extension ScreenView: UIPencilInteractionDelegate {
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        guard squeeze.phase == .ended, UIPencilInteraction.preferredSqueezeAction != .ignore else { return }
+        used()
+        squeezed(at: squeeze.hoverPose?.location)
+    }
+}
+#endif
