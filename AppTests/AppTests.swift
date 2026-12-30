@@ -128,6 +128,16 @@ struct GlideTests {
         #expect(spy.typed == ["=", "=", "-", "-"])
     }
 
+    @Test func aPencilSqueezeIsARightClick() {
+        let view = ScreenView(frame: CGRect(x: 0, y: 0, width: 1000, height: 625)), spy = Spy()
+        view.remote = spy
+        view.squeezed(at: nil)
+        #expect(spy.buttons == ["right down", "right up"])
+        view.isViewOnly = true
+        view.squeezed(at: nil)
+        #expect(spy.buttons.count == 2)
+    }
+
     @Test func aGameControllerPressesKeysOnceAndLetsGoOfThem() {
         let view = ScreenView(frame: CGRect(x: 0, y: 0, width: 1000, height: 625)), spy = Spy()
         view.remote = spy
@@ -188,7 +198,8 @@ struct GlideTests {
         var total = CGPoint.zero
         var keys: [KeyPress] = [], typed: [String] = []
         func move(to p: CGPoint) {}
-        func button(_ button: PointerButton, down: Bool, clicks: Int, at p: CGPoint) {}
+        var buttons: [String] = []
+        func button(_ button: PointerButton, down: Bool, clicks: Int, at p: CGPoint) { buttons.append("\(button) \(down ? "down" : "up")") }
         func scroll(dx: CGFloat, dy: CGFloat, at p: CGPoint) { total.x += dx; total.y += dy }
         func key(_ key: KeyPress, down: Bool, isRepeat: Bool) { keys.append(key) }
         func type(_ text: String, modifiers: KeyModifiers) { typed.append(text) }
