@@ -4,9 +4,10 @@ import Foundation
 /// Learning how to wake a Mac, and waking others from it, with nothing installed on it.
 extension SSHTunnel {
     public func wakeInfo() async throws -> WakeInfo {
-        let out = String(decoding: try await run("/sbin/ifconfig; echo farside-pmset; /usr/bin/pmset -g"), as: UTF8.self)
+        let out = String(decoding: try await run("/sbin/ifconfig; echo farside-pmset; /usr/bin/pmset -g; echo farside-pmset; \(WakeInfo.portsCommand.path) \(WakeInfo.portsCommand.argument)"), as: UTF8.self)
         let parts = out.components(separatedBy: "farside-pmset")
-        return WakeInfo.parse(ifconfig: parts[0], pmset: parts.count > 1 ? parts[1] : "")
+        return WakeInfo.parse(ifconfig: parts[0], pmset: parts.count > 1 ? parts[1] : "",
+                              ports: parts.count > 2 ? parts[2] : "")
     }
 
     public func wake(_ addresses: [String]) async throws { _ = try await run(Self.wakeCommand(addresses, to: "255.255.255.255", port: 9)) }
