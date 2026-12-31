@@ -155,6 +155,8 @@ public final class FastServer: @unchecked Sendable {
     private let serviceName: String?
     private var listener: NWListener?
     private var quicListener: NWListener?
+    private let closing = DispatchGroup()      // listeners cancelled but still holding the port
+    private var starts = 0
     private var keys: [PairedKey] = []
     private var fingerprint: Data?
     private let quicReplay = Quic.ReplayCache()
@@ -181,22 +183,37 @@ public final class FastServer: @unchecked Sendable {
         queue.async { [self] in
             stopNow()
             guard !keys.isEmpty else { return }
-            do {
-                let parameters = linkParameters(keys: keys)
-                parameters.allowLocalEndpointReuse = true
-                parameters.includePeerToPeer = peerToPeer
-                let next = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!)
-                if let serviceName { next.service = NWListener.Service(name: serviceName, type: FastLinkInfo.serviceType) }
-                next.newConnectionHandler = { [weak self] in self?.accept($0) }
-                next.stateUpdateHandler = { [weak self] state in
-                    if case .failed(let error) = state { self?.report("Clacks cannot listen for your iPad: \(error.localizedDescription)") }
-                }
-                next.start(queue: queue)
-                listener = next
-                self.keys = keys
-                listenForQuic()
-            } catch { report("Clacks cannot listen for your iPad: \(error.localizedDescription)") }
+            let start = starts
+            // Binding before the old listener has let go fails with "address already in use".
+            closing.notify(queue: queue) { [self] in if start == starts { listen(keys: keys) } }
         }
+    }
+
+    private func listen(keys: [PairedKey]) {
+        do {
+            let parameters = linkParameters(keys: keys)
+            parameters.allowLocalEndpointReuse = true
+            parameters.includePeerToPeer = peerToPeer
+            let next = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!)
+            if let serviceName { next.service = NWListener.Service(name: serviceName, type: FastLinkInfo.serviceType) }
+            next.newConnectionHandler = { [weak self] in self?.accept($0) }
+            next.stateUpdateHandler = { [weak self] state in
+                if case .failed(let error) = state { self?.report("Clacks cannot listen for your iPad: \(error.localizedDescription)") }
+            }
+            next.start(queue: queue)
+            listener = next
+            self.keys = keys
+            listenForQuic()
+        } catch { report("Clacks cannot listen for your iPad: \(error.localizedDescription)") }
+    }
+
+    private func cancel(_ old: NWListener?) {
+        guard let old else { return }
+        closing.enter()
+        old.stateUpdateHandler = { [closing] state in
+            if case .cancelled = state { old.stateUpdateHandler = nil; closing.leave() }
+        }
+        old.cancel()
     }
 
     public func stop() { queue.async { self.stopNow() } }
@@ -207,9 +224,10 @@ public final class FastServer: @unchecked Sendable {
     public func reconnect() { queue.async { self.visits.forEach { $0.session.close() } } }
 
     private func stopNow() {
-        listener?.cancel()
+        starts += 1
+        cancel(listener)
         listener = nil
-        quicListener?.cancel()
+        cancel(quicListener)
         quicListener = nil
         fingerprint = nil
         if !visits.isEmpty {
