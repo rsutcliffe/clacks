@@ -218,6 +218,21 @@ private final class Decoder: @unchecked Sendable {
         return (server, client, key)
     }
 
+    @Test func startingAgainAtOnceStillListens() async throws {       // the helper does this as it starts
+        let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make(), heard = Box(false)
+        let server = FastServer(port: 48_073, serviceName: nil) { FakeScreen(desktop: desktop) }
+        server.start(keys: [key])
+        try await Task.sleep(for: .milliseconds(200))
+        server.start(keys: [key])
+        server.start(keys: [key])
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(500))
+        let client = FastClient(host: "127.0.0.1", port: 48_073, key: key, deviceName: "Test") { if case .size = $0 { heard.set(true) } }
+        defer { client.close() }
+        try await client.connect(timeout: 5)
+        try await eventually("a picture") { heard.now }
+    }
+
     @Test func aPairedMacIsFoundByLookingNearby() async throws {
         let desktop = FakeDesktop(width: 640, height: 400), key = PairedKey.make(), heard = Box(false)
         let server = FastServer(port: 48_065, serviceName: "Nearby test") { FakeScreen(desktop: desktop) }
