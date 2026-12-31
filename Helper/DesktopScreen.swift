@@ -141,13 +141,22 @@ final class DesktopScreen: NSObject, SharedScreen, SCStreamOutput, SCStreamDeleg
     func fit(width: Int, height: Int) {
         // Sent again when one window is asked for. Only the first one of a visit shapes a screen.
         let first = lock.withLock { defer { hasFitted = true }; viewer = (width, height); return !hasFitted }
-        guard options.fitsViewer, first else { return }
+        guard first else { return }
         Task { @MainActor in
-            guard let id = await Stage.fit(FittedScreen.sizes(width: width, height: height), for: self), !lock.withLock({ stopped }) else { return }
+            guard options.fitsViewer || Self.lidShutAlone(), let id = await Stage.fit(FittedScreen.sizes(width: width, height: height), for: self), !lock.withLock({ stopped }) else { return }
             lock.withLock { shown = id }
             size = (0, 0)                     // a new screen, even at the same size
             followResolution()
         }
+    }
+
+    /// A laptop shut with no monitor sleeps about ten seconds after it is woken, whatever is asked of it, unless
+    /// there is another screen. A made one counts, on mains power.
+    @MainActor private static func lidShutAlone() -> Bool {
+        let power = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        defer { IOObjectRelease(power) }
+        let shut = IORegistryEntryCreateCFProperty(power, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool
+        return shut == true && VirtualDisplay.online().allSatisfy { CGDisplayIsBuiltin($0) != 0 || Stage.ids.contains($0) }
     }
 
     func tune(framesPerSecond: Int, fullColour: Bool, highRange: Bool) {
