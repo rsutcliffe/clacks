@@ -8,17 +8,35 @@ public struct WakeInfo: Equatable, Sendable {
     public var wakes: Bool?
     public init(addresses: [String], wakes: Bool?) { self.addresses = addresses; self.wakes = wakes }
 
-    /// From what `ifconfig` and `pmset -g` print on a Mac.
-    public static func parse(ifconfig: String, pmset: String) -> WakeInfo {
+    /// The commands whose output `parse` reads.
+    public static let portsCommand = (path: "/usr/sbin/networksetup", argument: "-listallhardwareports")
+    /// What macOS 27.3 gives in place of an address it will not tell.
+    static let hidden = "02:00:00:00:00:00"
+
+    /// From what `ifconfig`, `pmset -g` and the list of hardware ports print on a Mac. A connection has the
+    /// address it uses now, and on Wi-Fi a different one built in: a sleeping Mac may answer to either.
+    /// `current` is what the system says each connection uses, for where `ifconfig` will not.
+    public static func parse(ifconfig: String, pmset: String, ports: String = "", current: [String: String] = [:]) -> WakeInfo {
+        var builtIn: [String: String] = [:], device = ""
+        for line in ports.split(separator: "\n") {
+            if line.hasPrefix("Device: ") { device = String(line.dropFirst(8)) }
+            if line.hasPrefix("Ethernet Address: ") { builtIn[device] = String(line.dropFirst(18)) }
+        }
         var found: [String] = [], name = "", ether: String?, hasAddress = false
-        func keep() { if name.hasPrefix("en"), hasAddress, let ether, found.count < 4 { found.append(ether) } }
+        func keep() {
+            guard name.hasPrefix("en"), hasAddress else { return }
+            for address in [ether == hidden ? current[name] : ether ?? current[name], builtIn[name]].compactMap({ $0?.lowercased() })
+            where address != hidden && WakeSignal.bytes(address) != nil && !found.contains(address) && found.count < 4 {
+                found.append(address)
+            }
+        }
         for line in ifconfig.split(separator: "\n") {
             if let first = line.first, first != "\t", first != " " {
                 keep()
                 name = String(line.prefix { $0 != ":" }); ether = nil; hasAddress = false
             }
             let words = line.split(whereSeparator: \.isWhitespace)
-            if words.count > 1, words[0] == "ether", WakeSignal.bytes(String(words[1])) != nil { ether = String(words[1]) }
+            if words.count > 1, words[0] == "ether" { ether = String(words[1]) }
             if words.first == "inet" { hasAddress = true }
         }
         keep()
@@ -33,7 +51,7 @@ public struct WakeInfo: Equatable, Sendable {
     }
     static func decode(_ data: Data) throws -> WakeInfo {
         guard let first = data.first, (data.count - 1) % 6 == 0, data.count <= 25 else { throw LinkError.truncated }
-        return WakeInfo(addresses: WakeSignal.addresses(Data(data.dropFirst())), wakes: first == 2 ? nil : first == 1)
+        return WakeInfo(addresses: WakeSignal.addresses(Data(data.dropFirst())).filter { $0 != hidden }, wakes: first == 2 ? nil : first == 1)
     }
 }
 

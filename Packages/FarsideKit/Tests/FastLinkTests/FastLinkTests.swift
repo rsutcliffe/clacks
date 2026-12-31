@@ -1130,7 +1130,7 @@ private final class Decoder: @unchecked Sendable {
         #expect(FittedScreen.sizes(width: 0, height: 0).isEmpty)
     }
 
-    @Test func wakingDetailsAreReadFromAMac() {
+    @Test func wakingDetailsAreReadFromAMac() throws {
         let ifconfig = """
         lo0: flags=8049<UP,LOOPBACK,RUNNING> mtu 16384
         \tinet 127.0.0.1 netmask 0xff000000
@@ -1143,6 +1143,14 @@ private final class Decoder: @unchecked Sendable {
         """
         #expect(WakeInfo.parse(ifconfig: ifconfig, pmset: " sleep 1\n womp                 1\n") == WakeInfo(addresses: ["02:00:00:00:00:0a"], wakes: true))
         #expect(WakeInfo.parse(ifconfig: "", pmset: "") == WakeInfo(addresses: [], wakes: nil))
+        // macOS 27.3 hides an app's own addresses behind a placeholder. The port list and the system still tell.
+        let hidden = "en0: flags=8863<UP> mtu 1500\n\tether 02:00:00:00:00:00\n\tinet 10.1.2.3\n"
+        let ports = "Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: 02:00:00:00:00:0c\n"
+        #expect(WakeInfo.parse(ifconfig: hidden, pmset: "").addresses == [])
+        #expect(WakeInfo.parse(ifconfig: hidden, pmset: "", ports: ports, current: ["en0": "02:00:00:00:00:0d"]).addresses
+                == ["02:00:00:00:00:0d", "02:00:00:00:00:0c"])
+        #expect(WakeInfo.parse(ifconfig: ifconfig, pmset: "", ports: ports).addresses == ["02:00:00:00:00:0a", "02:00:00:00:00:0c"])
+        #expect(try WakeInfo.decode(Data([1, 2, 0, 0, 0, 0, 0])).addresses == [])
         let packet = WakeSignal.packet("02:00:00:00:00:0a")!
         #expect(packet.count == 102 && packet.prefix(6) == Data(repeating: 0xFF, count: 6) && packet.suffix(6) == Data([2, 0, 0, 0, 0, 10]))
         #expect(WakeSignal.packet("nonsense") == nil)
