@@ -16,13 +16,12 @@ import UIKit
         case unknown = "Connect to the Mac once to find out."
         case current = "Up to date"
         case older = "Update available"
-        case newer = "The Mac's helper is newer than this app's"
+        case newer = "The Mac's helper is newer than this app's. Update Clacks on this device."
 
         var button: String {
             switch self {
             case .unknown, .older: "Update Helper"
-            case .current: "Reinstall Helper"
-            case .newer: "Replace With This App's Helper"
+            case .current, .newer: "Reinstall Helper"     // greyed out for a newer one, which is never replaced
             }
         }
     }
