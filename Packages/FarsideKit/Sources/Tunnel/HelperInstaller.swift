@@ -6,7 +6,7 @@ import Foundation
 /// Applications folder, so no administrator password is involved.
 public struct HelperInstaller: Sendable {
     public enum Failure: Int, Error, LocalizedError {
-        case nobodyLoggedIn = 3, damaged, unsigned, notMoved, notOpened
+        case nobodyLoggedIn = 3, damaged, unsigned, notMoved, notOpened, newer
 
         public var errorDescription: String? {
             switch self {
@@ -15,6 +15,7 @@ public struct HelperInstaller: Sendable {
             case .unsigned: "The Mac did not accept the helper's signature, so nothing was changed."
             case .notMoved: "The helper could not be put in the Applications folder in your home folder."
             case .notOpened: "The helper was installed but did not open. Open it from Applications in your home folder on the Mac."
+            case .newer: "The Mac already has a newer helper, so nothing was changed. Update Clacks on this device."
             }
         }
     }
@@ -48,6 +49,10 @@ public struct HelperInstaller: Sendable {
         codesign -dv "$t/new/\(Self.app)" 2>&1 | grep -qx "Identifier=\(Self.identifier)" || exit 5
         d="\(applications)"
         mkdir -p "$d" || exit 6
+        # An app that is behind must not put its older helper over a newer one.
+        have=$(plutil -extract CFBundleVersion raw "$d/\(Self.app)/Contents/Info.plist" 2>/dev/null) || have=0
+        mine=$(plutil -extract CFBundleVersion raw "$t/new/\(Self.app)/Contents/Info.plist" 2>/dev/null) || mine=0
+        [ "$have" -le "$mine" ] || exit 8
         """
         if runs { script += "\n" + Self.quit }
         script += "\n[ ! -e \"$d/\(Self.formerly).app\" ] || mv \"$d/\(Self.formerly).app\" \"$t/former\""

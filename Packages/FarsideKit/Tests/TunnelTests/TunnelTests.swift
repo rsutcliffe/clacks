@@ -434,13 +434,14 @@ private final class Pixels: @unchecked Sendable {
     @Test func theHelperIsInstalledReplacedAndRemoved() async throws {
         let work = URL.temporaryDirectory.appending(path: "farside-install-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: work) }
-        func zip(_ content: String, identifier: String = HelperInstaller.identifier, signed: Bool = true) throws -> Data {
+        func zip(_ content: String, identifier: String = HelperInstaller.identifier, signed: Bool = true,
+                 build: Int = 1) throws -> Data {
             let app = work.appending(path: "\(UUID().uuidString)/Clacks Helper.app"), contents = app.appending(path: "Contents")
             try FileManager.default.createDirectory(at: contents.appending(path: "MacOS"), withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: contents.appending(path: "Resources"), withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: URL(filePath: "/usr/bin/true"), to: contents.appending(path: "MacOS/Clacks Helper"))
             try Data(content.utf8).write(to: contents.appending(path: "Resources/version"))
-            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": identifier, "CFBundleExecutable": "Clacks Helper"],
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": identifier, "CFBundleExecutable": "Clacks Helper", "CFBundleVersion": "\(build)"],
                                                format: .xml, options: 0).write(to: contents.appending(path: "Info.plist"))
             func tool(_ path: String, _ arguments: [String]) throws {
                 let done = DispatchSemaphore(value: 0)
@@ -475,6 +476,10 @@ private final class Pixels: @unchecked Sendable {
                 await #expect(throws: HelperInstaller.Failure.self) { try await installer.install(zip: bad, pairing: nil) }
             }
             #expect(try String(contentsOf: version, encoding: .utf8) == "two")        // the old one still stands
+
+            try await installer.install(zip: try zip("newest", build: 2_701_011_200), pairing: nil)
+            await #expect(throws: HelperInstaller.Failure.newer) { try await installer.install(zip: try zip("stale", build: 2_612_281_126), pairing: nil) }
+            #expect(try String(contentsOf: version, encoding: .utf8) == "newest")
 
             try Data("x".utf8).write(to: file)                                          // readable by others: not believed
             try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)

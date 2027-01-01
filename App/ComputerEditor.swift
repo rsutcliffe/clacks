@@ -85,7 +85,7 @@ struct ComputerEditor: View {
                 Section {
                     if HelperSetup.zip != nil {
                         if let working { HStack { ProgressView(); Text(working) } } else {
-                            Button(computer.isPaired ? standing.button : "Install Helper") { asksToInstall = true }.disabled(!canInstall)
+                            Button(computer.isPaired ? standing.button : "Install Helper") { asksToInstall = true }.disabled(!canInstall || computer.isPaired && standing == .newer)
                             if computer.isPaired { Button("Remove Helper From the Mac", role: .destructive) { uninstall() }.disabled(!canInstall) }
                         }
                         if !canInstall { Text("To install it from here, turn on the secure tunnel and save this Mac first.").font(.subheadline).foregroundStyle(.secondary) }
@@ -188,7 +188,7 @@ struct ComputerEditor: View {
     private func install() {
         overTunnel("Installing the helper") { tunnel in
             try await HelperSetup.install(over: tunnel, for: computer.id)
-            computer.helperVersion = nil
+            computer.helperVersion = HelperSetup.bundled      // what was just copied there
             try setPaired(true)
             toast = .success("Installed. Connect to the Mac, choose Allow there, then click the Clacks icon in its menu bar and allow both permissions.")
         }
